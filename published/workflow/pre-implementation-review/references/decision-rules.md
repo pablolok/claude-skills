@@ -18,7 +18,10 @@ change touches before writing the note.
   after it. The same for a **claim about an outside system** (its protocol, its gate, its limit) in a comment, an older
   document or an entry: probe the system itself before designing around the claim or copying it into a new document —
   comments describe the day they were written (a header saying "no token needed" outlived the site change by months, and
-  the live code beneath it did the opposite).
+  the live code beneath it did the opposite). A third-party library's detection rule is such a claim too: when the
+  system ships its own client (a web page's scripts, an official app), that client is the reference — read it before
+  choosing the protocol, and take the tests' expected values from running it, not from a fake written from the same
+  reading (a key-size fingerprint picked a login the device refused, while its own page named the right one).
 - **The field's standard method before your own.** When the change enters a problem the project has not solved before
   and the industry solves a known way (a rendering or modelling technique, a sync protocol, a scheduling algorithm),
   find that method first — a short research with sources — and design from it. Home-made attempts fail one at a time for
