@@ -21,6 +21,8 @@ you meant to write — and trace every hunk to the ask. A behaviour change nobod
 2. **Read the real diff, whole.** `git diff` for what is unstaged, `git diff --staged` for what will be committed,
    and every new untracked file (`git status --porcelain`, then read each one). Never a summary, never through
    `head`/`tail` — the hunk you cut off is the one you did not mean. A large diff is read file by file, but every file.
+   When others work in the same checkout at the same time, the index may hold their staged work: commit by path
+   (`git commit -- <your files>`), and read `git show --stat HEAD` after the commit.
 3. **Classify each hunk.**
    - (a) **required by the ask**;
    - (b) **a necessary consequence** — a caller updated for a changed signature, a test for the new behaviour;
