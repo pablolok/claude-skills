@@ -40,6 +40,8 @@ you meant to write — and trace every hunk to the ask. A behaviour change nobod
    - permissions, file modes, environment variables read or set;
    - generated files, formatting churn, whitespace-only hunks that bury the real ones;
    - leftovers: debug prints, commented-out code, new TODOs, temp files, local absolute paths, secrets or tokens.
+   - an approved decision in a document (a spec, a design, a plan) deleted because this change postpones it: moved
+     to a "later" section, never deleted — a deletion explained in the hand-back still loses the owner's decision.
 5. **Follow each change across files.** For every public symbol, default, flag or message the diff changed, search
    the repository for its OLD name or value: callers, docs, tests, configs, fixtures that still assume it. A rename
    the diff finished in one file and not in another is a break the tests may not reach.

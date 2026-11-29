@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.3] - 2026-11-29
+- Harmless-looking deltas: an approved decision in a document that the change only postpones is moved to a "later" section, never deleted.
+
+
 ## [1.0.2] - 2026-11-24
 - Antigravity plugin manifest and install line removed: the plugins run in Claude Code; Gemini is used only through savvy-flow's relay tier.
 
