@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.0.2] - 2026-11-29
+- README: the Antigravity prohibition reduced to one line
+
+
 ## [2.0.1] - 2026-11-29
 - BACKLOG: SF-1 and SF-6 marked as no longer applying to Gemini or agy
 

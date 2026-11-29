@@ -1,9 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, CommandRunInput, EngineInterface, Register, SessionMessage, SessionRateLimit } from 'claude-code'
 
-import type { AgentRun, BudgetPolicy, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, Flow, GeminiStatus, ModelHints, Panel, Phase, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, TierEstimates, UsageReadings, WindowHistory } from '../types'
+import type { AgentRun, BudgetPolicy, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, Flow, ModelHints, Panel, Phase, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, TierEstimates, UsageReadings, WindowHistory } from '../types'
 import { readsAsRecipe, saysWhyNotTools } from './fit'
-import { CLAY, INK, codexBadge, codexBody, crabBody, geminiBadge, geminiBody, pixels, stamp, withBody } from './sprite'
+import { CLAY, INK, codexBadge, codexBody, crabBody, pixels, stamp, withBody } from './sprite'
 import type { Fill } from './sprite'
 import { DRESSES, THEMES, THEME_CSS, THEME_LABEL, THEME_LABEL_IT, costumeIn, themeOf, themeOn } from './themes'
 import type { Dress, Theme } from './themes'
@@ -113,7 +113,7 @@ const STRINGS = {
     windowReset: 'reset',
     ago: (minutes: number) => minutes < 60 ? `${minutes}m ago` : minutes < 1440 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 1440)}d ago`,
     budget: 'Budget',
-    budgetUsage: 'Usage: /savvy-budget <claude|codex|gemini|agy> <within|full|pace|once>',
+    budgetUsage: 'Usage: /savvy-budget <claude|codex> <within|full|pace|once>',
     goUntil: (family: string, time: string) => `${family}: go until ${time}.`,
     decided: (family: string, until: string) => `ok: ${family} go until ${until}`,
     pacing: (family: string) => `ok: ${family} pace`,
@@ -122,7 +122,7 @@ const STRINGS = {
     savvyTheme: "Pick the figures' theme (a holiday, a period, a season, classic) or auto for the calendar; no name lists them",
     themeHint: '[theme|auto]',
     savvyBudget: 'Set a family budget policy: within the rolling windows, full when you accept using a reset, pace to keep working by re-tiering without asking, once for costly work until the next reset; no arguments lists policies',
-    budgetHint: '[claude|codex|gemini|agy] [within|full|pace|once]',
+    budgetHint: '[claude|codex] [within|full|pace|once]',
     themeNote: (theme: string, id: string) => `savvy-progress: the theme is now ${theme} (\`${id}\`); savvy-flow's chat follows it from the next message.`,
     ignoredFlow: 'ignored: only the main session reports the flow',
     ignoredSteps: 'ignored: only subagents report steps',
@@ -131,13 +131,12 @@ const STRINGS = {
       `Your step counter on the agents panel still reads ${done}/${total}. Before you stop, call mcp__savvy-progress__step once with done: ${total} and skipped set to the planned steps you left undone (leave skipped out when there are none). ` +
       'Then end with your final report again, in full and unchanged: your last message is what the orchestrator receives.',
     ignoredDecision: "ignored: only the main session records the user's decision",
-    badFamily: 'family must be claude, codex, gemini or agy',
+    badFamily: 'family must be claude or codex',
     badAnswer: "answer must quote the user's own words",
     staleAnswer: "Not recorded: those words are not a reply to this gate's refusal (the user said them earlier, or never). Ask the user now, and quote their reply.",
     badModel: 'model and effort must be strings',
     badStatus: 'codexStatus must be a safe filename stem',
-    badGeminiStatus: 'geminiStatus must be a safe filename stem',
-    badTier: 'tier must be fable, astra or carbon, and match the family when one is given',
+    badTier: 'tier must be fable or astra, and match the family when one is given',
     badUses: 'uses must be 1, a positive whole number or "session"',
     topDecided: (tier: string, uses: string) => `ok: ${tier} allowed for ${uses}`,
     topUsesOne: '1 launch', topUsesMany: (n: number) => `${n} launches`, topUsesSession: 'the session',
@@ -157,7 +156,7 @@ const STRINGS = {
       '- Light: mechanical edits, builds, tests. Medium: standard work in a few files.',
       '- Careful: a clear approach, delicate to carry out. Heavy: unfamiliar or messy work, an unclear cause, a new or broken recipe.',
       "- Fable: plans only, on the user's yes.",
-      '- Codex: Luna = Light, Terra = Medium, Sol = Careful-Heavy; if the user asked to balance, share by headroom. Never Gemini or agy.',
+      '- Codex: Luna = Light, Terra = Medium, Sol = Careful-Heavy; if the user asked to balance, share by headroom.',
       '- You: design, judging images, the final review.',
     ].join('\n'),
     gate: (g: GateText) =>
@@ -214,7 +213,7 @@ const STRINGS = {
     windowReset: 'azzerata',
     ago: (minutes: number) => minutes < 60 ? `${minutes} min fa` : minutes < 1440 ? `${Math.floor(minutes / 60)} h fa` : `${Math.floor(minutes / 1440)} g fa`,
     budget: 'Budget',
-    budgetUsage: 'Uso: /savvy-budget <claude|codex|gemini|agy> <entro|pieno|ritmo|una-volta>',
+    budgetUsage: 'Uso: /savvy-budget <claude|codex> <entro|pieno|ritmo|una-volta>',
     goUntil: (family: string, time: string) => `${family}: via libera fino a ${time}.`,
     decided: (family: string, until: string) => `ok: ${family} via libera fino a ${until}`,
     pacing: (family: string) => `ok: ${family} ritmo`,
@@ -223,7 +222,7 @@ const STRINGS = {
     savvyTheme: 'Sceglie il tema delle figure (una festa, un periodo, una stagione, classico) o auto per il calendario; senza nome li elenca',
     themeHint: '[tema|auto]',
     savvyBudget: 'Imposta il budget di una famiglia: entro le finestre, pieno se accetti di usare un azzeramento, una-volta per il lavoro costoso fino al prossimo azzeramento; senza argomenti li elenca',
-    budgetHint: '[claude|codex|gemini|agy] [entro|pieno|una-volta]',
+    budgetHint: '[claude|codex] [entro|pieno|una-volta]',
     themeNote: (theme: string, id: string) => `savvy-progress: il tema ora è ${theme} (\`${id}\`); la chat di savvy-flow lo segue dal prossimo messaggio.`,
     ignoredFlow: 'ignorato: solo la sessione principale riporta il flusso',
     ignoredSteps: 'ignorato: solo i sottoagenti riportano i passi',
@@ -232,13 +231,12 @@ const STRINGS = {
       `Il tuo contatore dei passi nel pannello agenti segna ancora ${done}/${total}. Prima di fermarti, chiama una volta mcp__savvy-progress__step con done: ${total} e skipped uguale ai passi pianificati che non hai fatto (omettilo se non ce ne sono). ` +
       "Poi chiudi ripetendo il tuo resoconto finale, completo e invariato: l'orchestratore riceve il tuo ultimo messaggio.",
     ignoredDecision: "ignorato: solo la sessione principale registra la decisione dell'utente",
-    badFamily: 'family deve essere claude, codex, gemini o agy',
+    badFamily: 'family deve essere claude o codex',
     badAnswer: "answer deve riportare le parole dell'utente",
     staleAnswer: "Non registrato: quelle parole non sono una risposta al blocco appena avvenuto (l'utente le ha dette prima, o mai). Chiedi ora all'utente, e riporta la sua risposta.",
     badModel: 'model ed effort devono essere stringhe',
     badStatus: 'codexStatus deve essere un nome di file sicuro',
-    badGeminiStatus: 'geminiStatus deve essere un nome di file sicuro',
-    badTier: 'tier deve essere fable, astra o carbon, coerente con la famiglia se indicata',
+    badTier: 'tier deve essere fable o astra, coerente con la famiglia se indicata',
     badUses: 'uses deve essere 1, un intero positivo o "session"',
     topDecided: (tier: string, uses: string) => `ok: ${tier} consentito per ${uses}`,
     topUsesOne: '1 avvio', topUsesMany: (n: number) => `${n} avvii`, topUsesSession: 'la sessione',
@@ -258,7 +256,7 @@ const STRINGS = {
       '- Light: modifiche meccaniche, build, test. Medium: lavoro ordinario in pochi file.',
       '- Careful: approccio chiaro, esecuzione delicata. Heavy: lavoro sconosciuto o confuso, causa non chiara, ricetta nuova o rotta.',
       "- Fable: solo piani, col sì dell'utente.",
-      "- Codex: Luna = Light, Terra = Medium, Sol = Careful-Heavy; in equilibrio: per margine. Mai Gemini né agy.",
+      "- Codex: Luna = Light, Terra = Medium, Sol = Careful-Heavy; in equilibrio: per margine.",
       '- Tu: il design, il giudizio sulle immagini, la revisione finale.',
     ].join('\n'),
     gate: (g: GateText) =>
@@ -426,7 +424,7 @@ const PICK_HOLD_MS = 5 * 60_000
 async function showPanel($: EngineInterface, isForced = false): Promise<void> {
   const since = await read($, picking)
   if (!isForced && since && (await $.clock.now()) - since < PICK_HOLD_MS) return
-  const { cacheReadAt: _, statusMtimes: __, claudeCacheReadAt: ___, geminiCacheReadAt: _g, geminiStatusMtimes: _gm, geminiProbeAt: _gp, geminiProbeFailedAt: _gf, ...usage } = await read($, usageReadings)
+  const { cacheReadAt: _, statusMtimes: __, claudeCacheReadAt: ___, ...usage } = await read($, usageReadings)
   const view = { flow: await read($, flow), agents: await read($, agents), now: hasPlans(usage) ? await $.clock.now() : await read($, now), models: shownModels(await read($, models)), usage }
   const last = await read($, shown)
   if (JSON.stringify(last) !== JSON.stringify(view)) await update($, shown, () => view)
@@ -642,16 +640,6 @@ const TIER_COLOR: Record<string, string> = {
   'codex-terra': '#6E9B4A',
   'codex-sol': '#E0A526',
   'codex-astra': '#9B7BE0',
-  // The Gemini relays, one per intensity: bolt, bulb, sign, drop, gem.
-  'gemini-flash': '#D4B21C',
-  'gemini-argon': '#D2559A',
-  'gemini-neon': '#F2542D',
-  'gemini-hydrogen': '#2BA6C6',
-  'gemini-carbon': '#3F51B5',
-  // The Antigravity relays for its Claude and GPT models, on that quota of its own.
-  'agy-opus': '#B5651D',
-  'agy-sonnet': '#C98B5A',
-  'agy-gpt': '#5E8C7B',
   other: '#888780',
 }
 
@@ -669,14 +657,6 @@ const TIER_MODEL: Record<string, string> = {
   'codex-terra': 'Codex · Terra',
   'codex-sol': 'Codex · Sol',
   'codex-astra': 'Codex · Astra',
-  'gemini-flash': 'Gemini · Flash',
-  'gemini-argon': 'Gemini · Argon',
-  'gemini-neon': 'Gemini · Neon',
-  'gemini-hydrogen': 'Gemini · Hydrogen',
-  'gemini-carbon': 'Gemini · Carbon',
-  'agy-opus': 'Agy · Opus',
-  'agy-sonnet': 'Agy · Sonnet',
-  'agy-gpt': 'Agy · GPT-OSS',
 }
 
 // A Claude tier with no costume of its own wears that of the tier on its model and effort, in its own color.
@@ -697,37 +677,8 @@ export const codexModelName = (slug: string): string => {
   return m?.[2] ? `${m[2].charAt(0).toUpperCase()}${m[2].slice(1)} ${m[1]}` : slug
 }
 
-// A Gemini figure, likewise, wears the costume of the Claude tier its intensity matches.
-const GEMINI_WEARS: Record<string, string> = {
-  'gemini-carbon': 'fable',
-  'gemini-hydrogen': 'careful',
-  'gemini-neon': 'careful',
-  'gemini-argon': 'medium',
-  'gemini-flash': 'light',
-}
-
-// An Antigravity Claude or GPT figure wears the costume of the Claude tier its model and effort match, on the crab.
-const AGY_WEARS: Record<string, string> = {
-  'agy-opus': 'careful',
-  'agy-sonnet': 'medium',
-  'agy-gpt': 'light',
-}
-const AGY_EFFORT: Record<string, string> = { opus: 'high', sonnet: 'medium', gpt: 'medium' }
-const AGY_LABEL: Record<string, string> = { opus: 'Opus', sonnet: 'Sonnet', gpt: 'GPT-OSS' }
-// Every relay that runs `agy -p` and writes ~/.gemini/savvy-status: its row's state, tokens and model come from there.
-const AGY_RELAYS: Record<string, string> = { ...GEMINI_WEARS, ...AGY_WEARS }
-
-// What each Gemini relay passes to `agy --effort`.
-const GEMINI_EFFORT: Record<string, string> = { flash: 'low', argon: 'medium', neon: 'medium', hydrogen: 'high', carbon: 'high' }
-
-// `gemini-4-argon` → `Argon 4`, `gemini-3.8-flash` → `Flash 3.8`; any other slug as given.
-export const geminiModelName = (slug: string): string => {
-  const m = /^gemini-(\d+(?:\.\d+)*?)-(flash|argon|neon|hydrogen|carbon)$/.exec(slug)
-  return m?.[2] ? `${m[2].charAt(0).toUpperCase()}${m[2].slice(1)} ${m[1]}` : slug
-}
-
 // The Claude tier whose costume a tier's figure wears (one of CLAUDE_WEARS, or a relay of either family), or undefined.
-const wornBy = (tier: string): string | undefined => CLAUDE_WEARS[tier] ?? CODEX_WEARS[tier] ?? GEMINI_WEARS[tier] ?? AGY_WEARS[tier]
+const wornBy = (tier: string): string | undefined => CLAUDE_WEARS[tier] ?? CODEX_WEARS[tier]
 
 // Same rule as the relays: the lowest priority among visible models of the family.
 export const codexModelsFrom = (cache: unknown): Record<string, string> => {
@@ -753,23 +704,6 @@ const codexModel = (tier: string, hints: ModelHints, declared?: string, effort?:
   const label = slug ? codexModelName(slug) : family.charAt(0).toUpperCase() + family.slice(1)
   return `${label}${withEffort && (slug || effort) ? ` · ${effort || CODEX_EFFORT[family]}` : ''}`
 }
-
-// Gemini has no models cache to predict from: a run names its declared slug, else the bare intensity.
-const geminiModel = (tier: string, declared?: string, effort?: string, withEffort = true): string => {
-  const family = tier.replace(/^gemini-/, '')
-  const label = declared ? geminiModelName(declared) : family.charAt(0).toUpperCase() + family.slice(1)
-  return `${label}${withEffort && (declared || effort) ? ` · ${effort || GEMINI_EFFORT[family]}` : ''}`
-}
-
-// An Antigravity Claude or GPT relay names its declared model (`claude-opus-5-5` → `Opus 5.5`), else its bare model.
-const agyModel = (tier: string, declared?: string, effort?: string, withEffort = true): string => {
-  const family = tier.replace(/^agy-/, '')
-  const gpt = declared ? /^gpt-oss-(\d+)b$/i.exec(declared) : null
-  const label = gpt ? `GPT-OSS ${gpt[1]}B` : declared ? modelName(declared) : AGY_LABEL[family] ?? family
-  return `${label}${withEffort && (declared || effort) ? ` · ${effort || AGY_EFFORT[family]}` : ''}`
-}
-const relayModel = (tier: string, declared?: string, effort?: string, withEffort = true): string =>
-  tier in AGY_WEARS ? agyModel(tier, declared, effort, withEffort) : geminiModel(tier, declared, effort, withEffort)
 
 // Cache attempts, including failures, are limited across ticks and module reloads.
 async function refreshCodexModels($: EngineInterface): Promise<void> {
@@ -829,7 +763,7 @@ const RECENT_SPAN_MS: Readonly<Record<PlanWindowKey, number>> = { fiveHour: 30 *
 const RECENT_MIN_COVERAGE: Readonly<Record<PlanWindowKey, number>> = { fiveHour: 0.5, week: 0.9 }
 const PROJECTION_MIN_ELAPSED_MS = 5 * MINUTE_MS
 // The average pace never divides by less than an hour (short window) or a day (week): a window minutes old,
-// as Gemini's are when its windows start at first use, projected 3% of a week at 50 times the limit.
+// as a window that starts at first use is, projected 3% of a week at 50 times the limit.
 const PROJECTION_FLOOR_MS: Readonly<Record<PlanWindowKey, number>> = { fiveHour: 60 * MINUTE_MS, week: 24 * 60 * MINUTE_MS }
 // One sample per minute for the short window, one per five minutes for the week: at most 31 and 289 samples.
 const HISTORY_BUCKET_MS: Readonly<Record<PlanWindowKey, number>> = { fiveHour: MINUTE_MS, week: 5 * MINUTE_MS }
@@ -838,7 +772,7 @@ const historyMaxSamples = (key: PlanWindowKey): number => RECENT_SPAN_MS[key] / 
 // processes spent more, or the provider reset the window early), so it shows its age and decides no verdict.
 export const READING_STALE_MS = 30 * MINUTE_MS
 const PLAN_WINDOWS: readonly PlanWindowKey[] = ['fiveHour', 'week']
-const PLAN_FAMILIES: readonly PlanFamily[] = ['claude', 'codex', 'gemini', 'agy']
+const PLAN_FAMILIES: readonly PlanFamily[] = ['claude', 'codex']
 const BUDGET_RED = '#D0453F'
 const BUDGET_AMBER = '#E0A526'
 const PLAN_TEXT_SIZE = 11
@@ -859,8 +793,8 @@ const recordWindow = (previous: WindowHistory | undefined, value: PlanWindow, ke
   return { resetsAt: value.resetsAt, samples: [...(sameBucket ? samples.slice(0, -1) : samples), sample].slice(-historyMaxSamples(key)) }
 }
 
-const READ_AT: Readonly<Record<PlanFamily, 'claudeReadAt' | 'codexReadAt' | 'geminiReadAt' | 'agyReadAt'>> = {
-  claude: 'claudeReadAt', codex: 'codexReadAt', gemini: 'geminiReadAt', agy: 'agyReadAt',
+const READ_AT: Readonly<Record<PlanFamily, 'claudeReadAt' | 'codexReadAt'>> = {
+  claude: 'claudeReadAt', codex: 'codexReadAt',
 }
 
 // Pure: all histories live in the existing usage atom, never module-level mutable state.
@@ -916,11 +850,11 @@ const windowVerdict = (policy: BudgetPolicy, key: PlanWindowKey, value: PlanWind
   return projection.fits ? 'ok' : policy === 'within' ? 'ask' : 'over'
 }
 
-// When the family's reading was observed: for Codex and Gemini the source's own timestamp, never when this session read the file.
+// When the family's reading was observed: for Codex the source's own timestamp, never when this session read the file.
 export const isStale = (readAt: number | undefined, at: number): boolean => readAt !== undefined && at - readAt > READING_STALE_MS
 
 export const budgetSummary = (usage: UsageReadings, at: number): BudgetSummary => {
-  const summary: BudgetSummary = { claude: {}, codex: {}, gemini: {}, agy: {} }
+  const summary: BudgetSummary = { claude: {}, codex: {} }
   for (const family of PLAN_FAMILIES) {
     const policy = budgetPolicy(usage, family)
     const readAt = usage[READ_AT[family]]
@@ -950,10 +884,8 @@ const CLAUDE_TIERS: readonly string[] = ['fable', 'heavy', 'careful', 'medium', 
 // The costly tiers each family's ask verdict holds back until the user decides.
 const GATED_TIERS: Readonly<Record<string, PlanFamily>> = {
   fable: 'claude', heavy: 'claude', careful: 'claude', 'codex-sol': 'codex', 'codex-astra': 'codex',
-  'gemini-neon': 'gemini', 'gemini-hydrogen': 'gemini', 'gemini-carbon': 'gemini',
-  'agy-opus': 'agy', 'agy-sonnet': 'agy',
 }
-const FAMILY_NAME: Readonly<Record<PlanFamily, string>> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', agy: 'Agy' }
+const FAMILY_NAME: Readonly<Record<PlanFamily, string>> = { claude: 'Claude', codex: 'Codex' }
 const WINDOW_NAME: Readonly<Record<PlanWindowKey, string>> = { fiveHour: '5h', week: 'week' }
 const roundTo = (n: number, digits: number): number => Math.round(n * 10 ** digits) / 10 ** digits
 
@@ -998,15 +930,14 @@ export const decideBudget = (usage: UsageReadings, family: PlanFamily, at: numbe
     [family]: { until: soonestReset(usage, family, at), at, by, ...(said ? { words: said } : {}) } } }
 }
 
-// Fable, Codex Astra and Gemini Carbon are for plans only: each launch, and each resume, needs the user's recorded yes.
+// Fable and Codex Astra are for plans only: each launch, and each resume, needs the user's recorded yes.
 // `key` is the decide tool's name for the tier.
 const TOP_TIERS: Readonly<Record<string, { family: PlanFamily; name: string; alternative: string; key: string }>> = {
   fable: { family: 'claude', name: 'Claude Fable', alternative: 'Heavy (Claude)', key: 'fable' },
   'codex-astra': { family: 'codex', name: 'Codex Astra', alternative: 'Sol (Codex)', key: 'astra' },
-  'gemini-carbon': { family: 'gemini', name: 'Gemini Carbon', alternative: 'Hydrogen (Gemini)', key: 'carbon' },
 }
 const TOP_TIER_NAMES: Readonly<Record<string, string>> = {
-  fable: 'fable', astra: 'codex-astra', 'codex-astra': 'codex-astra', carbon: 'gemini-carbon', 'gemini-carbon': 'gemini-carbon',
+  fable: 'fable', astra: 'codex-astra', 'codex-astra': 'codex-astra',
 }
 
 // An Agent launch or a SendMessage resume of a top tier, refused unless a recorded yes still has uses left.
@@ -1172,24 +1103,10 @@ export const codexRun = (a: AgentRun, usage: UsageReadings, at: number): AgentRu
     ...(status?.action ? { stepNote: status.action } : {}) }
 }
 
-// The Gemini mirror of codexRun: an independently running Gemini keeps its relay's row live.
-export const geminiRun = (a: AgentRun, usage: UsageReadings, at: number): AgentRun => {
-  if (!a.geminiStatus) return a
-  const status = usage.geminiStatuses?.[a.geminiStatus]
-  const relayStatus = a.relayStatus ?? a.status
-  const relayEndedAt = a.relayEndedAt ?? a.endedAt
-  const geminiState = status?.state === 'running' && at - status.updatedAt > STATUS_STALE_MS ? undefined : status?.state
-  const state = geminiState === 'running' ? 'running' : relayStatus === 'running' ? 'running'
-    : geminiState === 'failed' ? 'failed' : relayStatus
-  return { ...a, relayStatus, relayEndedAt, status: state, geminiState,
-    endedAt: state === 'running' ? undefined : relayEndedAt ?? at,
-    ...(status?.action ? { stepNote: status.action } : {}) }
-}
-
-// A row relayed to Codex or Gemini: its own state is the relay's, merged with the other model's.
-const isRelayed = (a: AgentRun): boolean => Boolean(a.codexStatus || a.geminiStatus)
+// A row relayed to Codex: its own state is the relay's, merged with the other model's.
+const isRelayed = (a: AgentRun): boolean => Boolean(a.codexStatus)
 const relayRun = (a: AgentRun, usage: UsageReadings, at: number): AgentRun =>
-  a.codexStatus ? codexRun(a, usage, at) : a.geminiStatus ? geminiRun(a, usage, at) : a
+  a.codexStatus ? codexRun(a, usage, at) : a
 
 async function syncRelayRuns($: EngineInterface): Promise<void> {
   const usage = await read($, usageReadings)
@@ -1262,167 +1179,22 @@ async function refreshCodexUsage($: EngineInterface, force = false): Promise<voi
   await syncRelayRuns($)
 }
 
-// agy's `/usage` data ({ groups: [{ name, buckets: [{ window, remaining_fraction, reset_time }] }] }): the Gemini
-// family is the group named "Gemini Models"; the agy family is "Claude and GPT models", Antigravity's own quota for
-// the third-party models it serves. A window not started yet has `reset_time` 1970-01-01: a reset passed, so it reads unused.
-const GEMINI_GROUP = 'Gemini Models'
-const AGY_GROUP = 'Claude and GPT models'
-const GEMINI_WINDOWS: Readonly<Record<string, PlanWindowKey>> = { '5h': 'fiveHour', weekly: 'week' }
-
-export const geminiLimitsFrom = (data: unknown, name = GEMINI_GROUP): PlanUsage | undefined => {
-  const groups = (data as { groups?: unknown } | null | undefined)?.groups
-  if (!Array.isArray(groups)) return undefined
-  const group = groups.find(g => g && typeof g === 'object' && (g as { name?: unknown }).name === name) as { buckets?: unknown } | undefined
-  if (!Array.isArray(group?.buckets)) return undefined
-  const plan: PlanUsage = {}
-  for (const bucket of group.buckets as { window?: unknown; remaining_fraction?: unknown; reset_time?: unknown }[]) {
-    const key = typeof bucket?.window === 'string' ? GEMINI_WINDOWS[bucket.window] : undefined
-    const left = bucket?.remaining_fraction
-    const reset = typeof bucket?.reset_time === 'string' ? Date.parse(bucket.reset_time) : NaN
-    if (!key || plan[key] || !nonnegative(left) || left > 1 || !Number.isFinite(reset)) continue
-    plan[key] = { percentUsed: Math.round((1 - left) * 100), resetsAt: new Date(reset).toISOString() }
-  }
-  return plan.fiveHour || plan.week ? plan : undefined
-}
-
-export const agyLimitsFrom = (data: unknown): PlanUsage | undefined => geminiLimitsFrom(data, AGY_GROUP)
-
-// The whole output of `agy -p "/usage" --output-format json`.
-export const geminiUsageFrom = (text: string, name = GEMINI_GROUP): PlanUsage | undefined => {
-  try {
-    const value = JSON.parse(text)
-    return value?.command?.name === 'usage' ? geminiLimitsFrom(value.command.data, name) : undefined
-  } catch { return undefined }
-}
-export const agyUsageFrom = (text: string): PlanUsage | undefined => geminiUsageFrom(text, AGY_GROUP)
-
-const nullableCount = (n: unknown): boolean => n === undefined || n === null || nonnegative(n)
-
-export const geminiStatusFrom = (text: string): GeminiStatus | undefined => {
-  try {
-    if (text.length > STATUS_MAX_BYTES) return undefined
-    const value = JSON.parse(text)
-    const u = value?.totalTokenUsage
-    // cache_read_tokens is apart from input_tokens in agy's usage, so it may exceed it.
-    if (value?.version !== 1 || !['running', 'done', 'failed'].includes(value.state) ||
-        !(value.sessionId === null || typeof value.sessionId === 'string' && value.sessionId.length <= 120) ||
-        !(value.model === null || typeof value.model === 'string' && value.model.length <= 120) ||
-        typeof value.action !== 'string' || [...value.action].length > 60 || !nonnegative(value.updatedAt) ||
-        !u || ![u.input_tokens, u.output_tokens, u.cache_read_tokens].every(nonnegative) ||
-        !nullableCount(u.thinking_tokens) || !nullableCount(u.total_tokens)) return undefined
-    return { version: 1, sessionId: value.sessionId, model: value.model, state: value.state, action: value.action,
-      totalTokenUsage: { input_tokens: u.input_tokens, output_tokens: u.output_tokens, cache_read_tokens: u.cache_read_tokens,
-        thinking_tokens: u.thinking_tokens ?? null, total_tokens: u.total_tokens ?? null },
-      rateLimits: geminiLimitsFrom(value.rateLimits), agyRateLimits: agyLimitsFrom(value.rateLimits), updatedAt: value.updatedAt }
-  } catch { return undefined }
-}
-
-// A manual snapshot has no run state, session id or token counters.
-export const geminiPlanFrom = (text: string): { rateLimits: PlanUsage; updatedAt: number } | undefined => {
-  try {
-    if (text.length > STATUS_MAX_BYTES) return undefined
-    const value = JSON.parse(text)
-    if (!value || !nonnegative(value.updatedAt) ||
-        !(value.model === null || typeof value.model === 'string' && value.model.length <= 120)) return undefined
-    if ('version' in value) {
-      const status = geminiStatusFrom(text)
-      return status?.rateLimits ? { rateLimits: status.rateLimits, updatedAt: status.updatedAt } : undefined
-    }
-    const rateLimits = geminiLimitsFrom(value.rateLimits)
-    return rateLimits ? { rateLimits, updatedAt: value.updatedAt } : undefined
-  } catch { return undefined }
-}
-
-// The agy family's reading in the same file: a relay's status or a manual snapshot.
-export const agyPlanFrom = (text: string): { rateLimits: PlanUsage; updatedAt: number } | undefined => {
-  try {
-    if (text.length > STATUS_MAX_BYTES) return undefined
-    const value = JSON.parse(text)
-    if (!value || !nonnegative(value.updatedAt)) return undefined
-    if ('version' in value) {
-      const status = geminiStatusFrom(text)
-      return status?.agyRateLimits ? { rateLimits: status.agyRateLimits, updatedAt: status.updatedAt } : undefined
-    }
-    if (!(value.model === null || typeof value.model === 'string' && value.model.length <= 120)) return undefined
-    const rateLimits = agyLimitsFrom(value.rateLimits)
-    return rateLimits ? { rateLimits, updatedAt: value.updatedAt } : undefined
-  } catch { return undefined }
-}
-
-// The Codex reader's mirror for ~/.gemini/savvy-status, with its own statuses and poll stamp.
-async function refreshGeminiUsage($: EngineInterface, force = false): Promise<void> {
-  const at = await $.clock.now()
-  const previous = await read($, usageReadings)
-  if (!force && previous.geminiCacheReadAt !== undefined && at - previous.geminiCacheReadAt < STATUS_POLL_MS) return
-  await update($, usageReadings, prev => ({ ...prev, geminiCacheReadAt: at }))
-  const statuses: Record<string, GeminiStatus> = {}, statusMtimes: Record<string, number> = {}
-  let latest: { rateLimits: PlanUsage; updatedAt: number; source: { name: string; mtimeMs: number } } | undefined
-  // The agy family's newest reading, from the same files.
-  let latestAgy: { rateLimits: PlanUsage; updatedAt: number } | undefined
-  try {
-    const home = (await $.env.get('HOME')) || (await $.env.get('USERPROFILE'))
-    if (home) {
-      const directory = `${home.replace(/[\\/]+$/, '')}/.gemini/savvy-status`
-      const files = (await $.fs.list(directory)).filter(f => f.kind === 'file' && !f.isLink &&
-        f.name.endsWith('.json') && STATUS_NAME.test(f.name.slice(0, -5)) && f.size <= STATUS_MAX_BYTES)
-        .sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name))
-      const wanted = new Set((await read($, agents)).map(a => a.geminiStatus).filter(Boolean))
-      wanted.add('snapshot')
-      for (const file of files) {
-        const name = file.name.slice(0, -5)
-        // An older file adds nothing: agy's /usage writes both groups into every file, the agy one when the account has it.
-        if (!wanted.has(name) && latest && file.mtimeMs <= latest.updatedAt) continue
-        const cached = previous.geminiStatuses?.[name]
-        let status = cached
-        let plan = cached?.rateLimits ? { rateLimits: cached.rateLimits, updatedAt: cached.updatedAt } : undefined
-        let agyPlan = cached?.agyRateLimits ? { rateLimits: cached.agyRateLimits, updatedAt: cached.updatedAt } : undefined
-        const savedSnapshot = name === 'snapshot' && previous.gemini && previous.geminiUpdatedAt !== undefined &&
-          previous.geminiSource?.name === name && previous.geminiSource.mtimeMs === file.mtimeMs
-        if (savedSnapshot) plan = { rateLimits: previous.gemini!, updatedAt: previous.geminiUpdatedAt! }
-        else if (!cached || cached.state === 'running' || previous.geminiStatusMtimes?.[name] !== file.mtimeMs) {
-          try {
-            const text = await $.fs.read(`${directory}/${file.name}`)
-            status = geminiStatusFrom(text)
-            plan = geminiPlanFrom(text)
-            agyPlan = agyPlanFrom(text)
-          } catch { status = undefined; plan = undefined; agyPlan = undefined }
-        }
-        if (status) { statuses[name] = status; statusMtimes[name] = file.mtimeMs }
-        if (plan && (!latest || plan.updatedAt > latest.updatedAt)) latest = { ...plan, source: { name, mtimeMs: file.mtimeMs } }
-        if (agyPlan && (!latestAgy || agyPlan.updatedAt > latestAgy.updatedAt)) latestAgy = agyPlan
-      }
-    }
-  } catch { /* Keep the panel's last plan reading across filesystem gaps. */ }
-  // A session that never saw a Gemini snapshot keeps its usage as it was.
-  const seen = Object.keys(statuses).length > 0 || previous.geminiStatuses !== undefined
-  await update($, usageReadings, prev => {
-    const refreshed = seen ? { ...prev, geminiStatuses: statuses, geminiStatusMtimes: statusMtimes } : prev
-    const withGemini = latest && (prev.geminiUpdatedAt === undefined || latest.updatedAt > prev.geminiUpdatedAt)
-      ? { ...recordPlanUsage(refreshed, 'gemini', latest.rateLimits, latest.updatedAt),
-          geminiReadAt: latest.updatedAt, geminiUpdatedAt: latest.updatedAt, geminiSource: latest.source } : refreshed
-    return latestAgy && (prev.agyReadAt === undefined || latestAgy.updatedAt > prev.agyReadAt)
-      ? recordPlanUsage(withGemini, 'agy', latestAgy.rateLimits, latestAgy.updatedAt) : withGemini
-  })
-  if (seen) await syncRelayRuns($)
-}
-
 const hasPlan = (plan?: PlanUsage): boolean => Boolean(plan?.fiveHour || plan?.week)
-const hasPlans = (usage: Pick<UsageReadings, 'claude' | 'codex' | 'gemini' | 'agy'>): boolean =>
-  hasPlan(usage.claude) || hasPlan(usage.codex) || hasPlan(usage.gemini) || hasPlan(usage.agy)
+const hasPlans = (usage: Pick<UsageReadings, 'claude' | 'codex'>): boolean =>
+  hasPlan(usage.claude) || hasPlan(usage.codex)
 
 // Keep the observed usage at the reset instant; it becomes expired strictly after it.
 const isReset = (value: PlanUsage['fiveHour'], at: number): boolean => Boolean(value?.resetsAt && at > Date.parse(value.resetsAt))
 const planAt = (plan: PlanUsage | undefined, at: number): PlanUsage | undefined => plan && Object.fromEntries(
   Object.entries(plan).map(([key, value]) => [key, isReset(value, at) ? { ...value, percentUsed: 0 } : value]))
 
-export const planUsageText = (usage: Pick<UsageReadings, 'claude' | 'codex' | 'gemini' | 'agy' | 'policies' | 'history'>, at = 0): string => {
+export const planUsageText = (usage: Pick<UsageReadings, 'claude' | 'codex' | 'policies' | 'history'>, at = 0): string => {
   if (!hasPlans(usage)) return ''
   const budget = budgetSummary({ ...usage, statuses: {} }, at)
   // A family with no reading is left out, as its plan tile is.
   const family = (name: string, key: PlanFamily, plan?: PlanUsage) => hasPlan(plan)
     ? `${name}${Object.values(budget[key]).some(window => window.verdict === 'ask') ? '!' : ''} ${plan?.fiveHour?.percentUsed ?? '—'}/${plan?.week?.percentUsed ?? '—'}%` : ''
-  return [family('Claude', 'claude', planAt(usage.claude, at)), family('Codex', 'codex', planAt(usage.codex, at)),
-    family('Gemini', 'gemini', planAt(usage.gemini, at)), family('Agy', 'agy', planAt(usage.agy, at))].filter(Boolean).join('  ')
+  return [family('Claude', 'claude', planAt(usage.claude, at)), family('Codex', 'codex', planAt(usage.codex, at))].filter(Boolean).join('  ')
 }
 
 const codexAccount = (a: AgentRun, usage: UsageReadings) => {
@@ -1431,17 +1203,10 @@ const codexAccount = (a: AgentRun, usage: UsageReadings) => {
     cost: codexCostOf(status.model || a.codexModel || tierOf(a.type), status.totalTokenUsage) } : { tokens: undefined, cost: undefined }
 }
 
-// No verified Gemini price table: its cost stays unknown, its tokens are input, cache reads and output.
-const geminiAccount = (a: AgentRun, usage: UsageReadings) => {
-  const status = a.geminiStatus && usage.geminiStatuses?.[a.geminiStatus]
-  return status ? { tokens: status.totalTokenUsage.input_tokens + status.totalTokenUsage.cache_read_tokens + status.totalTokenUsage.output_tokens,
-    cost: undefined as number | undefined } : { tokens: undefined, cost: undefined }
-}
 
 const hasClaudeUsage = (a: AgentRun): boolean => a.steps > 0 || a.tokens > 0 || a.contextTokens > 0 || a.costUsd > 0
 
 const rowAccount = (a: AgentRun, usage: UsageReadings) => tierOf(a.type) in CODEX_WEARS ? codexAccount(a, usage)
-  : tierOf(a.type) in AGY_RELAYS ? geminiAccount(a, usage)
   : { tokens: hasClaudeUsage(a) ? a.contextTokens : undefined, cost: hasClaudeUsage(a) ? a.costUsd : undefined }
 
 const accountText = (a: AgentRun, usage: UsageReadings): string => {
@@ -1532,7 +1297,6 @@ async function rememberClaudeModels($: EngineInterface, ids: string[]): Promise<
 export const runModel = (a: AgentRun, withEffort = true, hints: ModelHints = EMPTY_MODELS): string => {
   const tier = tierOf(a.type)
   if (tier in CODEX_WEARS) return codexModel(tier, hints, a.codexModel, a.codexEffort, withEffort)
-  if (tier in AGY_RELAYS) return relayModel(tier, a.geminiModel, a.geminiEffort, withEffort)
   return withEffort && a.effort ? `${modelName(a.model)} · ${a.effort}` : modelName(a.model)
 }
 
@@ -1574,7 +1338,6 @@ export const plannedModel = (p: PlannedTask, hints: ModelHints = EMPTY_MODELS): 
   const tier = plannedTier(p)
   const ofTier = TIER_MODEL[tier] ?? ''
   if (tier in CODEX_WEARS) return codexModel(tier, hints, undefined, undefined, false)
-  if (tier in AGY_RELAYS) return relayModel(tier, undefined, undefined, false)
   const [model = '', effort = ''] = ofTier.split(' · ')
   const declared = p.model ? `${p.model.charAt(0).toUpperCase()}${p.model.slice(1)}` : model
   return [hints.claude[declared.toLowerCase()] || declared, p.effort ?? effort].filter(Boolean).join(' · ')
@@ -1611,46 +1374,20 @@ export const totals = (list: AgentRun[], at: number, usage: UsageReadings = EMPT
     codex.tokens = (codex.tokens ?? 0) + own.tokens
     if (own.cost !== undefined) codex.cost = (codex.cost ?? 0) + own.cost
   }
-  // Gemini likewise: the largest cumulative snapshot of each conversation, counted once.
-  const gemini: { cost: number | undefined; tokens: number | undefined } = { cost: undefined, tokens: undefined }
-  const conversations = new Map<string, number>()
-  for (const a of list) {
-    const status = a.geminiStatus && usage.geminiStatuses?.[a.geminiStatus]
-    if (!(tierOf(a.type) in GEMINI_WEARS) || !status || !status.sessionId) continue
-    const own = geminiAccount(a, usage).tokens
-    if (own !== undefined && own >= (conversations.get(status.sessionId) ?? -1)) conversations.set(status.sessionId, own)
-  }
-  for (const tokens of conversations.values()) gemini.tokens = (gemini.tokens ?? 0) + tokens
-  // The Antigravity Claude and GPT relays likewise, on their own line: another quota.
-  const agy: { cost: number | undefined; tokens: number | undefined } = { cost: undefined, tokens: undefined }
-  const agyConversations = new Map<string, number>()
-  for (const a of list) {
-    const status = a.geminiStatus && usage.geminiStatuses?.[a.geminiStatus]
-    if (!(tierOf(a.type) in AGY_WEARS) || !status || !status.sessionId) continue
-    const own = geminiAccount(a, usage).tokens
-    if (own !== undefined && own >= (agyConversations.get(status.sessionId) ?? -1)) agyConversations.set(status.sessionId, own)
-  }
-  for (const tokens of agyConversations.values()) agy.tokens = (agy.tokens ?? 0) + tokens
   const start = Math.min(...list.map(a => a.startedAt))
   const end = Math.max(...list.map(a => a.endedAt ?? Math.max(at, a.startedAt)))
   // Codex shows only where it is used: a Codex worker in the list or a Codex plan reading.
   const showsCodex = list.some(a => tierOf(a.type) in CODEX_WEARS) || hasPlan(usage.codex)
-  const showsGemini = list.some(a => tierOf(a.type) in GEMINI_WEARS) || hasPlan(usage.gemini)
-  const showsAgy = list.some(a => tierOf(a.type) in AGY_WEARS)
-  return { claude, codex, gemini, agy, showsCodex, showsGemini, showsAgy, time: list.length ? end - start : 0 }
+  return { claude, codex, showsCodex, time: list.length ? end - start : 0 }
 }
 
 const knownCost = (cost?: number): string => cost === undefined ? '—' : fmtCost(cost)
 const knownTokens = (tokens?: number): string => tokens === undefined ? '—' : fmtTokens(tokens)
 const codexCost = (t: ReturnType<typeof totals>): string => t.showsCodex ? `Codex ${knownCost(t.codex.cost)}` : ''
 const codexTokens = (t: ReturnType<typeof totals>): string => t.showsCodex ? `Codex ${knownTokens(t.codex.tokens)}` : ''
-const geminiCost = (t: ReturnType<typeof totals>): string => t.showsGemini ? `Gemini ${knownCost(t.gemini.cost)}` : ''
-const geminiTokens = (t: ReturnType<typeof totals>): string => t.showsGemini ? `Gemini ${knownTokens(t.gemini.tokens)}` : ''
-const agyCost = (t: ReturnType<typeof totals>): string => t.showsAgy ? `Agy ${knownCost(t.agy.cost)}` : ''
-const agyTokens = (t: ReturnType<typeof totals>): string => t.showsAgy ? `Agy ${knownTokens(t.agy.tokens)}` : ''
 // The relays' families, on the line beneath Claude's.
-const relayCosts = (t: ReturnType<typeof totals>): string => [codexCost(t), geminiCost(t), agyCost(t)].filter(Boolean).join(' · ')
-const relayTokens = (t: ReturnType<typeof totals>): string => [codexTokens(t), geminiTokens(t), agyTokens(t)].filter(Boolean).join(' · ')
+const relayCosts = (t: ReturnType<typeof totals>): string => [codexCost(t)].filter(Boolean).join(' · ')
+const relayTokens = (t: ReturnType<typeof totals>): string => [codexTokens(t)].filter(Boolean).join(' · ')
 const familyCosts = (t: ReturnType<typeof totals>) => [`Claude ${knownCost(t.claude.cost)}`, relayCosts(t)].filter(Boolean).join(' · ')
 const familyTokens = (t: ReturnType<typeof totals>) => [`Claude ${knownTokens(t.claude.tokens)}`, relayTokens(t)].filter(Boolean).join(' · ')
 
@@ -1752,7 +1489,7 @@ const CRAB_SCALE = 1.1
 // Body and props nest inside `bd` so a prop rides the bob and adds its own motion;
 // legs stay outside it and step on their own.
 // In a theme every figure moves: a running one at full pace, any other idles.
-// A Codex or Gemini figure wears its tier's costume and moves as that tier does.
+// A Codex figure wears its tier's costume and moves as that tier does.
 const crab = (x: number, y: number, costume: string, dim = false, isWalking = false, scale = CRAB_SCALE, dress: Dress | null = dressOf() ?? null): string => {
   const { f, groups } = pixels()
   const wears = wornBy(costume)
@@ -1762,9 +1499,6 @@ const crab = (x: number, y: number, costume: string, dim = false, isWalking = fa
   if (costume in CODEX_WEARS) {
     withBody(codexBody, () => draw(f, colorOf(costume)))
     codexBadge(f, costume.replace(/^codex-/, ''), colorOf(costume))
-  } else if (costume in GEMINI_WEARS) {
-    withBody(geminiBody, () => draw(f, colorOf(costume)))
-    geminiBadge(f, costume.replace(/^gemini-/, ''), colorOf(costume))
   } else draw(f, colorOf(costume))
   const group = (cls: string) => `<g class="${cls}">${(groups.get(cls) ?? []).join('')}</g>`
   const props = [...groups.keys()].filter(k => k !== 'bd' && k !== 'la' && k !== 'lb')
@@ -1890,9 +1624,7 @@ ${metricTile(0, s.cost + ' ≈', `Claude ${knownCost(t.claude.cost)}`, relayCost
 type PlanRow = [string, PlanUsage | undefined, string, number | undefined, PlanFamily]
 
 const planFamilies = (usage: UsageReadings): PlanRow[] =>
-  ([['Claude', usage.claude, CLAY, usage.claudeReadAt, 'claude'], ['Codex', usage.codex, colorOf('codex-sol'), usage.codexReadAt, 'codex'],
-    ['Gemini', usage.gemini, colorOf('gemini-hydrogen'), usage.geminiReadAt, 'gemini'],
-    ['Agy Claude/GPT', usage.agy, colorOf('agy-opus'), usage.agyReadAt, 'agy']] as PlanRow[])
+  ([['Claude', usage.claude, CLAY, usage.claudeReadAt, 'claude'], ['Codex', usage.codex, colorOf('codex-sol'), usage.codexReadAt, 'codex']] as PlanRow[])
     .filter(([, plan]) => hasPlan(plan))
 
 const headerHeight = (title: string, W: number, usage: UsageReadings): number => {
@@ -1944,7 +1676,7 @@ const stepLine = (a: AgentRun, at: number): string => {
 }
 
 export const progressOf = (a: AgentRun): number | null => {
-  const waiting = a.codexState === 'running' || a.geminiState === 'running' || a.isWaiting || a.pendingCompletion
+  const waiting = a.codexState === 'running' || a.isWaiting || a.pendingCompletion
   if (a.stepTotal) return Math.min(waiting ? RUNNING_CAP : 1, (a.stepDone ?? 0) / a.stepTotal)
   if (waiting) return 0
   return a.status === 'done' ? 1 : null
@@ -2382,7 +2114,7 @@ export const register: Register = (on, options) => {
                 title: { type: 'string', description: 'A few words; reused verbatim as the Agent description.' },
                 tier: {
                   type: 'string',
-                  enum: [...CLAUDE_TIERS, ...Object.keys(GEMINI_WEARS), ...Object.keys(CODEX_WEARS), ...Object.keys(AGY_WEARS), 'other'],
+                  enum: [...CLAUDE_TIERS, ...Object.keys(CODEX_WEARS), 'other'],
                   description: 'The savvy tier; `other` for an agent of the project that is no savvy worker, named in `agent`.',
                 },
                 after: { type: 'array', items: { type: 'integer' }, description: 'Numbers of the tasks this one waits for.' },
@@ -2417,7 +2149,7 @@ export const register: Register = (on, options) => {
       description: 'Record the user\'s yes to costly work on a family whose budget verdict is ask: it opens the budget gate on that family\'s ' +
         'costly tiers (Fable, Heavy, Careful; Codex Sol, Astra) until the family\'s next reset. Call it only after the user said yes in chat, ' +
         'quoting their words in answer (an option they picked or wrote in AskUserQuestion counts, quoted as they chose it); never on your own judgment. Main session only. ' +
-        "With tier (fable, astra or carbon) it instead records the user's yes to launching that top tier, which is for PLANS only: it holds for one launch " +
+        "With tier (fable or astra) it instead records the user's yes to launching that top tier, which is for PLANS only: it holds for one launch " +
         'or resume by default, uses sets a number or "session" when the user\'s words allow more; it does not open the budget gate. ' +
         'With policy "pace" (and family) it instead records the user\'s standing word to keep working inside the budget by re-tiering, ' +
         'without asking: the family\'s policy becomes pace and stays until the user changes it with /savvy-budget; answer quotes their words.',
@@ -2427,7 +2159,7 @@ export const register: Register = (on, options) => {
           family: { type: 'string', enum: [...PLAN_FAMILIES] },
           answer: { type: 'string', description: "The user's own words that said yes." },
           policy: { type: 'string', enum: ['pace'], description: 'Record the pace policy for the family, from the user\'s own words; it persists.' },
-          tier: { type: 'string', enum: ['fable', 'astra', 'carbon'], description: 'Top tier the yes is for; Fable, Astra and Carbon are for plans only.' },
+          tier: { type: 'string', enum: ['fable', 'astra'], description: 'Top tier the yes is for; Fable and Astra are for plans only.' },
           uses: { description: 'With tier: launches or resumes the yes covers; 1 by default, or "session".', oneOf: [{ type: 'integer', minimum: 1 }, { type: 'string', enum: ['session'] }] },
         },
         required: ['answer'],
@@ -2450,7 +2182,6 @@ export const register: Register = (on, options) => {
           model: { type: 'string', description: 'Codex relays: the exact model slug passed to codex exec (for example gpt-6.1-sol).' },
           effort: { type: 'string', description: 'Codex relays: the reasoning effort passed to codex exec.' },
           codexStatus: { type: 'string', pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$', description: 'Codex relays: the unique name of this invocation in ~/.codex/savvy-status/<name>.json.' },
-          geminiStatus: { type: 'string', pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$', description: 'Legacy field, unused: savvy-flow no longer launches the Antigravity CLI.' },
           skipped: {
             type: 'integer',
             minimum: 0,
@@ -2481,7 +2212,6 @@ export const register: Register = (on, options) => {
     await refreshCodexModels($)
     await refreshClaudeUsage($, true)
     await refreshCodexUsage($, true)
-    await refreshGeminiUsage($, true)
     await rememberClaudeModels($, (await read($, agents)).map(a => a.model))
     await update($, flow, f => (f?.isFinished ? null : f))
     try {
@@ -2497,7 +2227,6 @@ export const register: Register = (on, options) => {
         await refreshCodexModels($)
         await refreshClaudeUsage($)
         await refreshCodexUsage($)
-        await refreshGeminiUsage($)
         const list = await read($, agents)
         if (list.some(a => a.status === 'running')) {
           const at = await $.clock.now()
@@ -2561,12 +2290,11 @@ export const register: Register = (on, options) => {
 
   // A worker's own progress: the call runs in the worker's loop, so agentId names it.
   on('tool.call', { tool: STEP_TOOL }, async ($, e) => {
-    const input = e as unknown as { done?: number; total?: number; note?: string; skipped?: number; model?: string; effort?: string; codexStatus?: string; geminiStatus?: string }
+    const input = e as unknown as { done?: number; total?: number; note?: string; skipped?: number; model?: string; effort?: string; codexStatus?: string }
     if ((input.model !== undefined && typeof input.model !== 'string') || (input.effort !== undefined && typeof input.effort !== 'string')) {
       return { deny: tr().badModel }
     }
     if (input.codexStatus !== undefined && (typeof input.codexStatus !== 'string' || !STATUS_NAME.test(input.codexStatus))) return { deny: tr().badStatus }
-    if (input.geminiStatus !== undefined && (typeof input.geminiStatus !== 'string' || !STATUS_NAME.test(input.geminiStatus))) return { deny: tr().badGeminiStatus }
     const agentId = e.agentId
     if (!agentId) return { result: tr().ignoredSteps }
     // Set on every run of the updater, which may run again on a conflict.
@@ -2588,11 +2316,6 @@ export const register: Register = (on, options) => {
             ...(input.model?.trim() ? { codexModel: input.model.trim() } : {}),
             ...(input.effort?.trim() ? { codexEffort: input.effort.trim() } : {}),
             ...(input.codexStatus?.trim() ? { codexStatus: input.codexStatus.trim() } : {}),
-          } : {}),
-          ...(tierOf(a.type) in AGY_RELAYS ? {
-            ...(input.model?.trim() ? { geminiModel: input.model.trim() } : {}),
-            ...(input.effort?.trim() ? { geminiEffort: input.effort.trim() } : {}),
-            ...(input.geminiStatus?.trim() ? { geminiStatus: input.geminiStatus.trim() } : {}),
           } : {}),
           // A worker that skipped nothing keeps the row it always had.
           ...(skipped ? { stepSkipped: skipped } : {}),

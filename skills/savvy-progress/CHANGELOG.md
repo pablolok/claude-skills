@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.29.0] - 2026-11-29
+- Gemini and agy removed from the panel: families, rows, gates, figures, types and status readers
+
+
 ## [1.28.1] - 2026-11-29
 - The routing card injected into the orchestrator names Codex only and says never Gemini or agy; the README marks its Gemini and agy parts as legacy
 

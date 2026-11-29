@@ -101,9 +101,7 @@ The recorded local CLI probe and the separate documentation sample used by the t
 
 ## No Antigravity CLI
 
-The flow never launches the Antigravity CLI (`agy`), not even as a sign-in or quota probe, and has no Gemini
-or Antigravity relays: Google's consumer terms forbid another agent delegating work to a personal Antigravity
-login, and an account can be suspended for it. The other families are Claude and, when signed in, Codex.
+The flow never launches `agy` nor routes work to Gemini: Google's terms forbid it and an account can be suspended.
 
 ## Themes
 
