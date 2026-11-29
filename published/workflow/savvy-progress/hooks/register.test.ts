@@ -4241,7 +4241,7 @@ test('a call that sets tasks ends with the routing card, short, after the budget
   expect(card).toContain('- Tools')
   expect(card).toContain('judging images')
   // The other families keep their tier twins on the card, so a resumed plan does not drift back to Claude alone.
-  expect(card).toContain('Sol/Hydrogen = Careful-Heavy')
+  expect(card).toContain('Sol = Careful-Heavy'); expect(card).not.toContain('Hydrogen')
 })
 
 test('the routing card speaks the panel language, within the same bound', { options: { language: 'it' } }, async ($, on) => {

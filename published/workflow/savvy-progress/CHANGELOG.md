@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.28.1] - 2026-11-29
+- The routing card injected into the orchestrator names Codex only and says never Gemini or agy; the README marks its Gemini and agy parts as legacy
+
+
 ## [1.28.0] - 2026-11-29
 - The panel no longer launches agy -p /usage (tick, budget tool and gate): savvy-flow has no Gemini or Antigravity relays any more; tool descriptions drop them
 

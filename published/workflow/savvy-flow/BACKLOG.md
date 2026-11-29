@@ -14,6 +14,9 @@ and the direction of the fix. Nothing here is implemented yet.
 
 ## SF-1 — A family with headroom stays idle while the session's family nears its cap
 
+**Status (2.0.0).** The Gemini and Antigravity relays are gone: the flow never launches `agy`. What this entry
+says about moving work to Gemini or agy no longer applies; only its Codex part, if any, stays open.
+
 **Observed (2026-11-29).**
 
 - The Claude 5-hour window was above 80 % and projected over 100 %. The Gemini window was at about 35 % and projected
@@ -104,6 +107,9 @@ user's task. A hit cap is recoverable (the flow resumes), but lost wall-clock ti
 - Ask the user once, at the start, how they want a 5-hour cap handled. Record the answer with `decide`.
 
 ## SF-6 — A relay does the task itself instead of running its external model
+
+**Status (2.0.0).** The Gemini and Antigravity relays are gone: the flow never launches `agy`. What this entry
+says about moving work to Gemini or agy no longer applies; only its Codex part, if any, stays open.
 
 **Observed.**
 

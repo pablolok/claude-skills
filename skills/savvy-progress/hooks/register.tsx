@@ -157,7 +157,7 @@ const STRINGS = {
       '- Light: mechanical edits, builds, tests. Medium: standard work in a few files.',
       '- Careful: a clear approach, delicate to carry out. Heavy: unfamiliar or messy work, an unclear cause, a new or broken recipe.',
       "- Fable: plans only, on the user's yes.",
-      '- Codex, Gemini: Luna/Flash = Light, Terra/Argon = Medium, Sol/Hydrogen = Careful-Heavy; if the user asked to balance, share by headroom.',
+      '- Codex: Luna = Light, Terra = Medium, Sol = Careful-Heavy; if the user asked to balance, share by headroom. Never Gemini or agy.',
       '- You: design, judging images, the final review.',
     ].join('\n'),
     gate: (g: GateText) =>
@@ -258,7 +258,7 @@ const STRINGS = {
       '- Light: modifiche meccaniche, build, test. Medium: lavoro ordinario in pochi file.',
       '- Careful: approccio chiaro, esecuzione delicata. Heavy: lavoro sconosciuto o confuso, causa non chiara, ricetta nuova o rotta.',
       "- Fable: solo piani, col sì dell'utente.",
-      "- Codex, Gemini: Luna/Flash = Light, Terra/Argon = Medium, Sol/Hydrogen = Careful-Heavy; in equilibrio: per margine.",
+      "- Codex: Luna = Light, Terra = Medium, Sol = Careful-Heavy; in equilibrio: per margine. Mai Gemini né agy.",
       '- Tu: il design, il giudizio sulle immagini, la revisione finale.',
     ].join('\n'),
     gate: (g: GateText) =>

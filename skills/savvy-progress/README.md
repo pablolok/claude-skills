@@ -3,6 +3,10 @@
 A Claude Code mod: a progress bar above the prompt and a live panel of subagents. Made for the savvy-flow plugin, and
 useful with any subagents. It holds no skill: the plugin is its hooks module alone.
 
+**No Antigravity CLI.** The panel never launches `agy`, and savvy-flow 2.0 has no Gemini or Antigravity relays
+(Google's consumer terms forbid another agent delegating to a personal Antigravity login). What this README says
+about Gemini or `agy` rows, tiers, gates and totals is legacy: it only reads status files older runs left.
+
 Originally by johnnyvizz (github.com/johnnyvizz/claude-kit), MIT; imported from main on 2026-10-11. The licence and
 its copyright notice are in `LICENSE` and stay with every copy of this folder.
 

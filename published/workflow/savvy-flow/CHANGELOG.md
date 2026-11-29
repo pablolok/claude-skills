@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.0.1] - 2026-11-29
+- BACKLOG: SF-1 and SF-6 marked as no longer applying to Gemini or agy
+
+
 ## [2.0.0] - 2026-11-29
 - Gemini and Antigravity relays removed (savvy-gemini-*, savvy-agy-*, references/gemini.md, gemini-status.mjs): the flow never launches agy, since Google's consumer terms forbid another agent delegating to a personal Antigravity login
 
