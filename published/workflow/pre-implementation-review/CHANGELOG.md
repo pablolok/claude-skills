@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.2.17] - 2026-11-29
+- A read that confirms a write to a remote service waits for the service to show it, allows a second read, and reports the unconfirmed case as sent, not failed
+
+
 ## [1.2.16] - 2026-11-28
 - A third-party library's detection rule is a claim about the outside system: when the system ships its own client, read it first and take the tests' expected values from running it
 

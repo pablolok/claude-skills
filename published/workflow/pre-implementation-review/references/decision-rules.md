@@ -97,6 +97,10 @@ change touches before writing the note.
   after an insert, a notice after a payment: when the follow-up fails, log it (codes and ids, no row values) and answer
   success. An error makes the caller retry: with no idempotency key the record is created twice, with one the retry
   answers "already done" and the follow-up never happens. If the follow-up matters, make it retryable on its own.
+- **A read that confirms a write to a remote service waits for the service to show it.** A cloud that accepts a write
+  often serves the old value for a while: one readback right after the success reported "not confirmed" for a command
+  that had worked, and the next scheduled read showed it applied. Wait before the readback, allow a second one within
+  the call's budget and any quota, and word the unconfirmed case as "sent, not shown yet", never as a failure.
 - **A choice offered to a person is checked against every limit its write will enforce, before it is offered.**
   Classify first by what makes the action impossible (a text longer than the column, a value of the wrong kind), then
   by what makes it a preference: an item classed as a conflict offered "keep this" and "use that", both of which had

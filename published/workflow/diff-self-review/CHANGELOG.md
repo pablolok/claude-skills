@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.4] - 2026-11-29
+- In a shared checkout, commit by path: the index may hold others' staged work; read git show --stat HEAD after the commit
+
+
 ## [1.0.3] - 2026-11-29
 - Harmless-looking deltas: an approved decision in a document that the change only postpones is moved to a "later" section, never deleted.
 
