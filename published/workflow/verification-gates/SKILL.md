@@ -113,6 +113,9 @@ unverified, not a fresh green. One reviewer per diff is the default unless the p
   on-screen keyboard or an installed web app is proven on a simulator or device with that input — an emulated
   viewport, a desktop browser or a layout-only probe cannot show it. With none available, the change ships with the
   platform check named as pending, never as verified; a fix that passed every desktop gate shipped with the defect.
+- **A layout change is looked at rendered, at the narrowest width it must fit, before it ships**: tests and a fit
+  computed from font metrics are a prediction. A tile computed to fit with 2 px to spare wrapped its label once a
+  small glyph was added; another, measured nowhere, cut its value short.
 - **A feature built to run over long real input** (a simulation, a batch, a migration, a replay) gets one run on the
   real full-length input before "done", its result read — not only "it finished". Fixtures sized for unit tests end
   before the behaviour that appears after a while: a one-time stop meant for live use froze a long replay early, and

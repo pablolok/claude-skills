@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.1.6] - 2026-11-29
+- A layout change is looked at rendered, at the narrowest width it must fit, before it ships: a computed fit is a prediction
+
+
 ## [1.1.5] - 2026-11-24
 - Antigravity plugin manifest and install line removed: the plugins run in Claude Code; Gemini is used only through savvy-flow's relay tier.
 
