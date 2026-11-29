@@ -21,23 +21,12 @@ SOURCE = REPO / "skills" / SKILL
 PUBLISHED = REPO / "published" / "workflow" / SKILL
 MARKETPLACE = REPO / ".claude-plugin" / "marketplace.json"
 CODEX_RELAYS = ("savvy-codex-astra", "savvy-codex-luna", "savvy-codex-sol", "savvy-codex-terra")
-#: The relays that run Gemini through the Antigravity CLI, each pinned to one model and its default effort.
-GEMINI_MODELS = {"savvy-gemini-argon": ("gemini-4-argon", "medium"), "savvy-gemini-carbon": ("gemini-4-carbon", "high"),
-                 "savvy-gemini-flash": ("gemini-3.8-flash", "low"),
-                 "savvy-gemini-hydrogen": ("gemini-4-hydrogen", "high"), "savvy-gemini-neon": ("gemini-4-neon", "medium")}
-#: The relays that run Claude and GPT models through the Antigravity CLI, on its "Claude and GPT models" quota.
-AGY_MODELS = {"savvy-agy-gpt": ("gpt-oss-120b", "medium"), "savvy-agy-opus": ("claude-opus-5-5", "high"),
-              "savvy-agy-sonnet": ("claude-sonnet-5-5", "medium")}
-AGY_RELAYS = tuple(AGY_MODELS)
-#: Every relay that runs `agy -p`, with the same status writer and the same settings.
-ANTIGRAVITY_MODELS = {**GEMINI_MODELS, **AGY_MODELS}
-GEMINI_RELAYS = tuple(GEMINI_MODELS)
-WORKERS = (*AGY_RELAYS, "savvy-careful", *CODEX_RELAYS, "savvy-fable", *GEMINI_RELAYS, "savvy-heavy", "savvy-light",
+WORKERS = ("savvy-careful", *CODEX_RELAYS, "savvy-fable", "savvy-heavy", "savvy-light",
            "savvy-medium", "savvy-tools")
 #: The tiers that run with a tool allowlist rather than every tool the parent has.
 LEAN_WORKERS = ("savvy-light", "savvy-medium")
-#: The relays that run Codex or Gemini: lean too, and they edit no project file themselves.
-RELAY_WORKERS = (*AGY_RELAYS, *CODEX_RELAYS, *GEMINI_RELAYS)
+#: The relays that run Codex: lean too, and they edit no project file themselves.
+RELAY_WORKERS = CODEX_RELAYS
 #: The MIT licence asks for its copyright and permission notice to stay with every copy.
 COPYRIGHT = "Copyright (c) 2026 johnnyvizz"
 PERMISSION = "The above copyright notice and this permission notice shall be included in all"
@@ -51,18 +40,6 @@ PANEL_MANIFEST = REPO / "skills" / "savvy-progress" / ".claude-plugin" / "plugin
 PANEL_NON_THEMES = {"auto", "classic"}
 #: The chat themes, out of the skill's core: one section per month, read a section or a row at a time.
 THEMES = pathlib.Path("references") / "themes.md"
-#: The Gemini tier's rules, out of the skill's core.
-GEMINI = pathlib.Path("references") / "gemini.md"
-#: A read-only Gemini run: every file write, the git commands that change state and the destructive shell commands
-#: denied by permission action; no allow rule, so tests and read-only commands run inside the sandbox.
-GEMINI_READ_ONLY = ('{"permissions":{"deny":["write_file(*)","command(git add)","command(git commit)",'
-                    '"command(git push)","command(git reset)","command(git checkout)","command(git switch)",'
-                    '"command(git restore)","command(git stash)","command(git rebase)","command(git merge)",'
-                    '"command(git tag)","command(git clean)","command(git rm)","command(git mv)","command(git apply)",'
-                    '"command(git am)","command(git cherry-pick)","command(git revert)","command(git pull)",'
-                    '"command(rm)","command(rmdir)","command(unlink)","command(mv)","command(cp)","command(ln)",'
-                    '"command(chmod)","command(chown)","command(dd)","command(truncate)","command(tee)",'
-                    '"command(shred)","command(sed -i)","command(perl -i)"]}}')
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
           "December")
 #: A feast that moves with Easter names no month in its window: the months the panel's calendar can put it in
@@ -126,17 +103,6 @@ class TestCodexStatusScript(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
-@unittest.skipUnless(shutil.which("node"), "node is not installed")
-class TestGeminiStatusScript(unittest.TestCase):
-    def test_node_suite_passes(self) -> None:
-        script = SOURCE / "scripts" / "gemini-status.test.mjs"
-        result = subprocess.run(
-            ["node", "--test", "--test-isolation=none", str(script)], cwd=REPO,
-            capture_output=True, text=True, encoding="utf-8", check=False, timeout=30,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-
 class TestWorkers(unittest.TestCase):
     """The workers ship in the plugin's `agents/` folder, as the source has them."""
 
@@ -192,67 +158,6 @@ class TestWorkers(unittest.TestCase):
         self.assertIn("`-s read-only`", body)
         self.assertIn("`codex exec --json resume <session id> -o <last.md> - < <prompt> 2> <stderr> | node <root>/scripts/codex-status.mjs <new name> <resolved slug> > <log>`", body)
         self.assertIn("`codexStatus: <name>`", body, "the relay declares its status file to the agents panel")
-
-    def test_the_gemini_relays_run_agy_and_edit_nothing_themselves(self) -> None:
-        for name, (model, effort) in ANTIGRAVITY_MODELS.items():
-            with self.subTest(relay=name):
-                fields = frontmatter(_read(PUBLISHED / "agents" / f"{name}.md"))
-                tools = _flow_list(fields.get("tools", ""))
-                self.assertEqual(fields.get("model"), "sonnet", "the relay is cheap: the work is Gemini's")
-                self.assertEqual(tools, _flow_list(frontmatter(_read(PUBLISHED / "agents" / "savvy-codex-sol.md"))["tools"]),
-                                 "the Gemini relays carry the Codex relays' lean tools")
-                body = _flat(_read(PUBLISHED / "agents" / f"{name}.md"))
-                self.assertIn(f"Your model is **`{model}`**, effort `{effort}` unless the brief names another", body)
-                self.assertIn("`<agy> models < /dev/null`", body, "the preflight proves the sign-in without spending quota")
-                self.assertIn("else `$HOME/.local/bin/agy`", body)
-                self.assertIn("Never run `agy -p` before this check passes", body)
-                self.assertIn("Never `--dangerously-skip-permissions`, and never `--mode auto`", body)
-                self.assertIn(f"`{GEMINI_READ_ONLY}`", body)
-                self.assertNotIn('"command(*)"', body, "a read-only second opinion still runs tests and read-only git")
-                self.assertIn("Add no `allow` rule", body, "an allow rule lets a command leave the sandbox")
-                self.assertIn("You may run the tests and read-only commands", body)
-                self.assertIn("A cache the tests write in an ignored folder is fine.", body)
-                self.assertIn("also save `git diff` and `git diff --cached`", body,
-                              "the status alone misses a further edit to a file already modified")
-                self.assertIn("never something you restore, check out or overwrite", body,
-                              "a change during a second opinion is reported, not undone")
-                self.assertIn("Never add `\"agentMode\":\"\"`", body, "it soft-denies commands and outside reads")
-                self.assertIn('"command(git commit)"', body, "a task's settings deny the git commands that change state")
-                self.assertIn("`<agy> -p \"$(cat <prompt>)\" --model <model> --effort <effort> --sandbox "
-                              "--settings <settings> --output-format stream-json --print-timeout <N>m < /dev/null "
-                              "2> <stderr> | node <root>/scripts/gemini-status.mjs <name> <model> > <log>`", body)
-                self.assertIn("`<agy> -p \"$(cat <prompt>)\" --conversation <conversation id>", body,
-                              "a follow-up is a relay's run too")
-                self.assertIn("--conversation <conversation id>", body, "a follow-up continues the conversation")
-                self.assertIn("`grep -c '\"state\":\"ERROR\"' <log>`", body, "a refused tool still exits 0")
-                self.assertIn("`denied_actions`", body)
-                self.assertIn("`git status --porcelain` and `git rev-parse HEAD`", body)
-                self.assertIn("`geminiStatus: <name>`", body, "the relay declares its status file to the agents panel")
-                self.assertIn("names a model wins", body)
-                self.assertNotIn("SAVVY_RELAY", body, "no hook guard: the run is an ordinary headless agy -p")
-
-    def test_the_antigravity_claude_and_gpt_relays_read_their_own_quota(self) -> None:
-        # The Claude and GPT models agy serves draw on the "Claude and GPT models" group, apart from Gemini's windows.
-        for name, (model, _) in AGY_MODELS.items():
-            with self.subTest(relay=name):
-                body = _flat(_read(PUBLISHED / "agents" / f"{name}.md"))
-                self.assertIn('the group named "Claude and GPT models" (not "Gemini Models"', body)
-                self.assertIn("`1970-01-01T00:00:00Z` means the window has not started", body)
-                self.assertIn(f"`{model}-<effort>` missing from the list", body)
-                self.assertNotIn("Gemini does", body, "the relay names the model it runs, not Gemini")
-
-    def test_the_antigravity_claude_and_gpt_tier_is_documented_and_budgeted_apart(self) -> None:
-        gemini = _flat(_read(PUBLISHED / GEMINI))
-        routing = _flat(_read(PUBLISHED / "references" / "routing.md"))
-        skill = _flat(_read(PUBLISHED / "SKILL.md"))
-        for name in AGY_RELAYS:
-            self.assertIn(f"`{name}`", skill, "the tier table lists every relay")
-        self.assertIn("### The Antigravity Claude and GPT tier", gemini)
-        self.assertIn("is not a second opinion from another family", gemini)
-        self.assertIn("budget family `agy`", gemini)
-        self.assertIn("Careful ↔ Gemini Hydrogen (Neon for a long review pass) ↔ Codex Sol ↔ Agy Opus", routing)
-        self.assertIn("The `agy` family's percent is not comparable to the others'", routing,
-                      "a free agy window is small for Opus and Sonnet: headroom alone would send it the largest share")
 
     def test_every_worker_closes_its_step_count_before_reporting(self) -> None:
         # The report itself is rarely reported as a step: without a closing call a finished worker stays at 5/7.
@@ -340,14 +245,11 @@ class TestModels(unittest.TestCase):
         self.assertGreater(self.text.index("## Themes"), self.text.index("## 6. Close"))
 
     def test_fable_runs_only_with_the_user_s_yes_and_a_reason(self) -> None:
-        self.assertIn("**`savvy-fable`, `savvy-codex-astra` and `savvy-gemini-carbon` are for plans only**", self.text)
+        self.assertIn("**`savvy-fable` and `savvy-codex-astra` are for plans only**", self.text)
         self.assertIn("**Each launch, and each resume, runs on the user's explicit yes**, whatever model you are", self.text)
         self.assertIn("why Fable rather than Heavy", self.text)
-        self.assertIn("record their words with the `decide` tool (`tier: \"fable\"`, `\"astra\"` or `\"carbon\"`",
-                      self.text)
-        self.assertIn("goes to Heavy, or Sol for Codex, Hydrogen for Gemini, unless the user explicitly asks for Fable",
-                      self.text)
-        self.assertIn("**Plans only**, each launch on the user's explicit yes, recorded with `decide` (`tier: \"carbon\"`)",
+        self.assertIn("record their words with the `decide` tool (`tier: \"fable\"` or `\"astra\"`;", self.text)
+        self.assertIn("goes to Heavy, or Sol for Codex, unless the user explicitly asks for Fable",
                       self.text)
         self.assertIn("**Spend**: split every piece by kind of work", self.text)
         self.assertIn("One fresh worker per step, never one worker resumed for hours", self.text)
@@ -371,7 +273,7 @@ class TestModels(unittest.TestCase):
         self.assertIn("Pass it as `model` / `effort` in each such task's Agent call", self.text)
         self.assertIn("declare it in the bar (the task's `effort`, `model`), never in the title", self.text)
         self.assertIn("A worker already running keeps what it started with", self.text)
-        self.assertIn("A Codex or Gemini task takes it in its brief", self.text)
+        self.assertIn("A Codex task takes it in its brief", self.text)
         self.assertIn("plus `effort`, `model` and `agent` where section \"Models\" says so, repeated every time", self.text)
 
     def test_an_agent_the_project_requires_is_a_task_of_the_plan_and_of_the_bar(self) -> None:
@@ -387,41 +289,25 @@ class TestModels(unittest.TestCase):
         self.assertIn("A Codex task is marked as such in the plan you present before it is delegated, with its intensity.", self.text)
         self.assertIn("Its work gets the same adversarial review as any other tier.", self.text)
 
-    def test_gemini_is_optional_marked_in_the_plan_and_reviewed(self) -> None:
-        gemini = _flat(_read(PUBLISHED / GEMINI))
-        self.assertIn("one shell call at the start, `agy models < /dev/null`", self.text)
-        self.assertIn("references/gemini.md", self.text)
-        self.assertIn("a Gemini task marked as such before it is delegated", gemini)
-        self.assertIn("Its work gets the same adversarial review as any other tier.", gemini)
-        self.assertIn("**Gemini does not load Claude Code's skills or `CLAUDE.md`.**", gemini)
-        self.assertIn("reaches it only when the brief names its `SKILL.md` by absolute path", gemini)
+    def test_the_flow_never_launches_the_antigravity_cli(self) -> None:
+        self.assertIn("**No Antigravity CLI.** Never launch `agy` from this flow", self.text)
+        self.assertNotIn("agy -p", self.text)
+        self.assertNotIn("savvy-gemini", self.text)
+        self.assertNotIn("savvy-agy", self.text)
+        self.assertFalse(list((PUBLISHED / "agents").glob("savvy-gemini-*.md")))
+        self.assertFalse(list((PUBLISHED / "agents").glob("savvy-agy-*.md")))
 
     def test_a_second_opinion_comes_from_another_family(self) -> None:
-        gemini = _flat(_read(PUBLISHED / GEMINI))
-        self.assertIn("take it from another family, Codex Sol or Gemini Hydrogen, whichever is available, or both for a "
-                      "high-risk diff", self.text)
-        self.assertIn("never move work there on your own to spare Claude", gemini)
-        self.assertIn("each launch on the user's explicit yes recorded with `decide` (`tier: \"carbon\"`)", gemini)
+        self.assertIn("take it from another family: Codex Sol, when it is available.", self.text)
 
     def test_a_balanced_plan_gives_every_signed_in_family_its_share_tier_for_tier(self) -> None:
         routing = _flat(_read(PUBLISHED / "references" / "routing.md"))
-        gemini = _flat(_read(PUBLISHED / GEMINI))
         self.assertIn("## Balancing the families", routing)
-        self.assertIn("Light ↔ Gemini Flash ↔ Codex Luna ↔ Agy GPT; Medium ↔ Gemini Argon ↔ Codex Terra ↔ Agy Sonnet", routing)
+        self.assertIn("Light ↔ Codex Luna; Medium ↔ Codex Terra; Careful ↔ Codex Sol", routing)
         self.assertIn("U means unmeasured, not weaker.", routing)
         self.assertIn("the families' weekly projections at reset come out close to one another", routing)
         self.assertIn("a window marked `stale: true` is an old reading", routing)
-        self.assertIn("Gemini takes its share of the plan at each tier", gemini)
         self.assertIn("every signed-in family takes its share", self.text)
-
-    def test_a_gemini_second_opinion_runs_tests_and_read_only_git_but_writes_nothing(self) -> None:
-        gemini = _flat(_read(PUBLISHED / GEMINI))
-        self.assertIn("a second opinion runs read-only, with `--sandbox` and settings that deny every file write "
-                      "(`write_file(*)`)", gemini)
-        self.assertIn("Gemini runs the tests and read-only commands (`git diff`, `git log`, `git status`, listing, "
-                      "reading) in the sandbox", gemini)
-        self.assertIn("any difference is a finding it reports, never something it restores", gemini)
-        self.assertNotIn("`command(*)`", gemini, "denying every command left a reviewer only reading files")
 
     def test_codex_gets_the_claude_skills_it_needs_by_path(self) -> None:
         self.assertIn("**Codex does not load Claude Code's skills or `CLAUDE.md`.**", self.text)
@@ -453,10 +339,10 @@ class TestQualitySkills(unittest.TestCase):
 
     def test_code_leaves_the_lean_tiers_except_for_dictated_mechanical_edits(self) -> None:
         self.assertIn("**Code goes to a tier that can load them.**", self.text)
-        self.assertIn("goes to Careful or above, or to a Codex or Gemini relay from Terra or Argon up with each "
+        self.assertIn("goes to Careful or above, or to a Codex relay from Terra up with each "
                       "skill's `SKILL.md` by absolute path", self.text)
         self.assertIn("the purely mechanical edit whose every line the brief dictates", self.text)
-        self.assertIn("A code task cut below Careful goes to Terra or Argon with the paths, or waits", self.text)
+        self.assertIn("A code task cut below Careful goes to Terra with the paths, or waits", self.text)
         self.assertIn("The floor wins over every other pick of a tier: the budget's cuts", self.text)
 
     def test_review_checks_them_and_the_orchestrator_applies_them_to_itself(self) -> None:

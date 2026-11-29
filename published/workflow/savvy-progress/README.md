@@ -81,15 +81,11 @@ the mod needs.
   `~/.gemini/savvy-status/<name>.json` file's `rateLimits`: agy's `/usage` data, whose `Gemini Models` group is the
   Gemini family and whose `Claude and GPT models` group is the `agy` family (Antigravity's own quota for the Claude
   and GPT models it serves, tile `Agy Claude/GPT`), each window used as `round((1 - remaining_fraction) * 100)` %; a
-  window not started yet (`reset_time` 1970-01-01) reads unused. The `agy -p /usage` reread below refreshes both. For Codex and Gemini the age is the
+  window not started yet (`reset_time` 1970-01-01) reads unused. For Codex and Gemini the age is the
   time the file says the reading was taken (`updatedAt`), never when this session read it: a file two days old reads
-  `2d ago`. Relays write one only when they run, so once a Gemini reading is five minutes old the panel asks
-  `agy -p /usage --output-format json` itself (no model call, about four seconds, `~/.local/bin/agy` or `agy.exe` first,
-  else the one on `PATH`; stdin empty, 10-second limit): from the tick in the background, and before the `progress` and
-  `budget` tools answer and before the gate judges a Gemini tier; those three wait for a run the tick has already
-  started, so they answer with what agy said. At most once per five minutes, never while one of the session's Gemini
-  relays runs, and only once a Gemini reading exists. After a failed run (signed out, missing, too slow) the tick stops
-  asking until a newer reading arrives; the tools and the gate still try. A reading older than half an hour is stale:
+  `2d ago`. The panel never launches `agy` itself, and savvy-flow no longer runs Gemini or Antigravity
+  relays (Google's consumer terms forbid another agent delegating to a personal Antigravity login): the Gemini and
+  `agy` readings come only from status files older runs left. A reading older than half an hour is stale:
   its tile shows its age and no projection, and its windows decide no verdict until a fresh one comes, except a window
   already at 100 %, which still asks (within a window usage only grows). Wide tiles show local reset times: 5-hour uses `↻ 02:00`,
   weekly uses a short weekday and time (`↻ Thu 02:00`). Resets more than six days away use a short date instead (`↻ 20 Nov 02:00`),
@@ -158,7 +154,7 @@ the mod needs.
   pwsh/powershell, cmd or bash wrappers; pre-turn errors and warnings are ignored as actions. The panel lists only the flat `savvy-status` directory, polls running
   snapshots at most once every three seconds and rereads finished snapshots only when their modification time
   changes. It never reads Codex rollouts: the engine's `$.fs.read` rejects files larger than 4 MiB.
-  Gemini relays pipe `agy --output-format stream-json` through savvy-flow's `scripts/gemini-status.mjs` into
+  Earlier Gemini relays (savvy-flow no longer ships them) piped `agy` stream-json into
   `~/.gemini/savvy-status/<name>.json`, read the same way: conversation id, model, state, action, cumulative
   `input_tokens`, `output_tokens`, `cache_read_tokens` (apart from the input), optional `thinking_tokens` and
   `total_tokens`, and agy's `/usage` data as `rateLimits`; a plan-only `snapshot.json` works as Codex's does.

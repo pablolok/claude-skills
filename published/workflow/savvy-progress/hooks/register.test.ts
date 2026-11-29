@@ -3894,11 +3894,11 @@ test('the step tool accepts a Gemini status declaration without done, and each f
   expect(byId(state.agents(), 'cx')?.geminiStatus).toBeUndefined()
 })
 
-test('the step schema declares geminiStatus, and the tool rejects a name that escapes its directory', async ($, on) => {
+test('the step schema keeps the legacy geminiStatus field, its description names no Gemini relay, and the tool rejects a name that escapes its directory', async ($, on) => {
   const { registered } = engine(on, { infos: [] })
   await start($)
   expect(registered.find(t => t.name === 'step')?.inputSchema).toMatchObject({ properties: { geminiStatus: { type: 'string' } }, required: [] })
-  expect(registered.find(t => t.name === 'step')?.description).toContain('geminiStatus')
+  expect(registered.find(t => t.name === 'step')?.description).not.toContain('Gemini')
   expect(await stepped($, 'relay', { geminiStatus: '../outside' })).toMatchObject({ deny: 'geminiStatus must be a safe filename stem' })
 })
 
@@ -4658,80 +4658,7 @@ test('case 1: a status file written two days ago is a reading two days old, howe
   expect((await panelOf($)).header).toContain('2d ago')
 })
 
-// `agy -p /usage` as it answered at 21:45Z on 2026-11-26: 84% of the 5 hours left and 96% of the week.
-const agyNow = (fiveHourLeft: number, weekLeft: number) => JSON.stringify({ ...AGY_USAGE, command: { ...AGY_USAGE.command, data: { ...AGY_USAGE.command.data,
-  groups: [{ name: 'Gemini Models', buckets: [
-    { id: 'gemini-weekly', window: 'weekly', remaining_fraction: weekLeft, reset_time: new Date(BUDGET_AT + 7 * 1440 * MINUTE - 20 * MINUTE).toISOString() },
-    { id: 'gemini-5h', window: '5h', remaining_fraction: fiveHourLeft, reset_time: new Date(BUDGET_AT + 280 * MINUTE).toISOString() },
-  ] }, AGY_USAGE.command.data.groups[1]] } } })
 
-const agyAnswers = (on: On, answer: () => string | Error) => {
-  const calls: { argv: readonly string[]; stdin?: string; timeoutMs?: number }[] = []
-  on('process.run', ($, e) => {
-    calls.push({ argv: e.argv, stdin: e.init?.stdin, timeoutMs: e.init?.timeoutMs })
-    const out = answer()
-    if (out instanceof Error) throw out
-    return { value: { exitCode: 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
-  })
-  return calls
-}
-
-test('case 1: the budget tool rereads a stale Gemini reading from agy and shows what agy says', async ($, on) => {
-  const { state } = budgetEngine(on)
-  const calls = agyAnswers(on, () => agyNow(0.84, 0.96))
-  await start($)
-  state.seed('usage', STALE_GEMINI)
-  const gemini = JSON.parse((await readBudget($)).result.split('\n')[0]!.slice('budget: '.length)).gemini
-  expect(calls).toEqual([{ argv: ['agy', '-p', '/usage', '--output-format', 'json'], stdin: '', timeoutMs: 10_000 }])
-  expect(gemini.fiveHour).toMatchObject({ used: 16, stale: false, readAt: new Date(BUDGET_AT).toISOString(), verdict: 'ok' })
-  expect(gemini.week).toMatchObject({ used: 4, stale: false, verdict: 'ok' })
-  expect(state.usage()).toMatchObject({ geminiUpdatedAt: BUDGET_AT, geminiSource: { name: 'agy' } })
-  // Once fresh, no second run within five minutes.
-  await readBudget($)
-  expect(calls).toHaveLength(1)
-})
-
-test('a failed agy keeps the stale reading out of the verdict and is not retried for five minutes', async ($, on) => {
-  const { state, clock } = budgetEngine(on)
-  const calls = agyAnswers(on, () => new Error('agy: command not found'))
-  await start($)
-  state.seed('usage', STALE_GEMINI)
-  const first = JSON.parse((await readBudget($)).result.slice('budget: '.length)).gemini
-  expect(first.week).toMatchObject({ used: 98, stale: true, verdict: 'ok' })
-  await readBudget($)
-  expect(calls).toHaveLength(1)
-  await clock.advance(5 * MINUTE)
-  await readBudget($)
-  expect(calls).toHaveLength(2)
-})
-
-test('the gate rereads Gemini before it judges a Gemini tier, and agy is never asked while a Gemini relay runs', async ($, on) => {
-  const { state } = budgetEngine(on)
-  launching($, on)
-  const calls = agyAnswers(on, () => agyNow(0.97, 0.99))
-  await start($)
-  state.seed('usage', STALE_GEMINI)
-  expect((await launch($, 'review', { subagent_type: 'savvy-flow:savvy-gemini-hydrogen' })).deny).toBeUndefined()
-  expect(calls).toHaveLength(1)
-  expect(state.usage().gemini?.week?.percentUsed).toBe(1)
-  state.seed('usage', { ...STALE_GEMINI, geminiProbeAt: undefined })
-  state.seed(AGENTS, [run('relay', { type: 'savvy-gemini-argon', geminiStatus: 'gem-live', status: 'running' })])
-  await readBudget($)
-  expect(calls).toHaveLength(1)
-})
-
-test('agy is looked for in ~/.local/bin first, agy.exe on Windows', async ($, on) => {
-  const { state } = engine(on, { infos: [] }, BUDGET_AT, { USERPROFILE: 'C:\\Users\\worker' })
-  on('fs.list', ($, e) => ({ value: e.path.replace(/\\/g, '/').endsWith('/.local/bin')
-    ? [{ name: 'agy.exe', kind: 'file', size: 1, mtimeMs: 0, isLink: false }] : [] }))
-  on('session.messages', () => ({ value: [] }))
-  on('session.usage', () => ({ value: { startedAt: BUDGET_AT, context: { window: 1_000_000 }, rateLimits: [] } }))
-  const calls = agyAnswers(on, () => agyNow(0.84, 0.96))
-  await start($)
-  state.seed('usage', STALE_GEMINI)
-  await readBudget($)
-  expect(calls[0]?.argv[0]?.replace(/\\/g, '/')).toBe('C:/Users/worker/.local/bin/agy.exe')
-})
 
 // Case 4: the transcript an AskUserQuestion answer leaves, as Claude Code stores it.
 const asked = (id: string, question: string, answer: string) => [
@@ -4761,41 +4688,6 @@ test('case 4: decide records a yes picked in AskUserQuestion after the gate refu
   expect((await decideWith($, { family: 'claude', answer: 'yes, go on with Heavy' })).deny).toBeDefined()
   expect((await decideWith($, { family: 'claude', answer: 'Sì, procedi con Heavy' })).result).toBe(`ok: Claude go until ${budgetWindow().resetsAt}`)
   expect(state.usage().decisions?.claude).toMatchObject({ words: 'Sì, procedi con Heavy' })
-})
-
-test('the budget tool waits for the agy run a tick has just started, and answers with what agy said', async ($, on) => {
-  const { state, clock } = budgetEngine(on)
-  let runs = 0
-  let release: () => void = () => undefined
-  const agyDone = new Promise<void>(resolve => { release = resolve })
-  on('process.run', async () => {
-    runs++
-    await agyDone
-    return { value: { exitCode: 0, stdout: agyNow(0.77, 0.94), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
-  })
-  await start($)
-  state.seed('usage', STALE_GEMINI)
-  await clock.advance(1000)
-  expect(runs).toBe(1)
-  const answer = readBudget($)
-  release()
-  const gemini = JSON.parse((await answer).result.split('\n')[0]!.slice('budget: '.length)).gemini
-  expect(gemini.fiveHour).toMatchObject({ used: 23, stale: false })
-  expect(runs).toBe(1)
-})
-
-test('after a failed agy run the tick stops asking until a newer reading comes; the budget tool still tries', async ($, on) => {
-  const { state, clock } = budgetEngine(on)
-  const calls = agyAnswers(on, () => new Error('signed out'))
-  await start($)
-  state.seed('usage', STALE_GEMINI)
-  await readBudget($)
-  expect(calls).toHaveLength(1)
-  expect(state.usage().geminiProbeFailedAt).toBe(BUDGET_AT)
-  await clock.advance(30 * MINUTE)
-  expect(calls).toHaveLength(1)
-  await readBudget($)
-  expect(calls).toHaveLength(2)
 })
 
 test('a stale window already at its limit still asks: within a window usage only grows', () => {
@@ -4857,15 +4749,6 @@ test('an account with no Claude and GPT group still reads only the newest status
   expect(state.usage().agy).toBeUndefined()
 })
 
-test("agy's /usage reread records the agy family beside Gemini", async ($, on) => {
-  const { state } = budgetEngine(on)
-  agyAnswers(on, () => agyNow(0.77, 0.94))
-  await start($)
-  state.seed('usage', STALE_GEMINI)
-  await readBudget($)
-  expect(state.usage().agy).toEqual(AGY_PLAN)
-  expect(state.usage().agyReadAt).toBe(BUDGET_AT)
-})
 
 const AGY_ASKS: UsageReadings = { statuses: {}, agy: { fiveHour: budgetWindow() }, policies: { agy: 'within' } }
 

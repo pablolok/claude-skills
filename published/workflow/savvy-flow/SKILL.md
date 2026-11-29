@@ -1,6 +1,6 @@
 ---
 name: savvy-flow
-description: Orchestrated delivery flow. The session model plans, owns design, delegates every task to tiered worker subagents pinned to their own models (savvy-fable / heavy / careful / medium / light; savvy-codex-* for OpenAI models through the Codex CLI; savvy-gemini-* for Gemini and savvy-agy-* for the Claude and GPT models of the Antigravity CLI, each when signed in) and adversarially reviews their output. Invoke with /savvy-flow <task>.
+description: Orchestrated delivery flow. The session model plans, owns design, delegates every task to tiered worker subagents pinned to their own models (savvy-fable / heavy / careful / medium / light; savvy-codex-* for OpenAI models through the Codex CLI, when signed in) and adversarially reviews their output. Invoke with /savvy-flow <task>.
 disable-model-invocation: true
 argument-hint: <task description>
 ---
@@ -14,14 +14,11 @@ Task from the user: $ARGUMENTS
 ## 0. Preconditions
 
 - **You are the session's model.** The orchestrator runs on the model and effort the user selected for the session: Fable when the session is on Fable, Opus when it is on Opus. Never switch the session's model or effort, and never propose another. The flow is designed around a strong model at high effort, but that is the user's call, not a precondition you check. You orchestrate: you do not take the workers' tasks yourself.
-- Worker agents must exist: `savvy-fable`, `savvy-heavy`, `savvy-careful`, `savvy-medium`, `savvy-light`, the Codex relays `savvy-codex-luna`, `savvy-codex-terra`, `savvy-codex-sol`, `savvy-codex-astra`, the Gemini relays `savvy-gemini-flash`, `savvy-gemini-argon`, `savvy-gemini-neon`, `savvy-gemini-hydrogen`, `savvy-gemini-carbon`, and the Antigravity Claude and GPT relays `savvy-agy-opus`, `savvy-agy-sonnet`, `savvy-agy-gpt` (in `~/.claude/agents/`, or shipped with the savvy-flow plugin, in which case the Agent tool lists them as `savvy-flow:savvy-careful` and so on). If the Agent tool does not list them, stop and tell the user.
+- Worker agents must exist: `savvy-fable`, `savvy-heavy`, `savvy-careful`, `savvy-medium`, `savvy-light`, the Codex relays `savvy-codex-luna`, `savvy-codex-terra`, `savvy-codex-sol`, `savvy-codex-astra` (in `~/.claude/agents/`, or shipped with the savvy-flow plugin, in which case the Agent tool lists them as `savvy-flow:savvy-careful` and so on). If the Agent tool does not list them, stop and tell the user.
 - **Codex** (OpenAI models through the Codex CLI): one shell call at the start, `codex login status`. Signed in, the Codex tier (section 3) is available for the rest of the flow; missing or signed out, it does not exist and nothing else changes. A project instruction that keeps code away from other vendors removes it too.
-- **Gemini** (Google's models through the Antigravity CLI): one shell call at the start, `agy models < /dev/null`
-  (`agy` from the PATH, else `~/.local/bin/agy`): exit 0 means signed in, and it spends no quota. Missing or signed
-  out, the Gemini tier (section 3) does not exist and nothing else changes; the same vendor rule removes it.
-  The same call lists the Claude and GPT models the Antigravity account serves on its own quota ("Claude and GPT
-  models", apart from Gemini's): each relay of the Antigravity Claude and GPT tier (section 3) exists only when its
-  model is listed (`claude-opus-5-5-*`, `claude-sonnet-5-5-*`, `gpt-oss-120b-*`); the same vendor rule removes it.
+- **No Antigravity CLI.** Never launch `agy` from this flow, not even a sign-in or quota probe, and never route
+  a task to Gemini or to any model served through an Antigravity sign-in: Google's consumer terms forbid another
+  agent delegating work to a personal Antigravity login, and an account can be suspended for it.
 
 ## Models: every worker runs at its tier's model
 
@@ -34,20 +31,20 @@ Task from the user: $ARGUMENTS
   screenshots, rendered images), small touch-ups. They go to Careful (every tool, vision included) or Medium (files and shell) and return
   findings; you keep the verdict. Work asked for after the plan is done is planned and tiered the same way, never
   sent to a generic agent because it is "not part of the plan".
-- **`savvy-fable`, `savvy-codex-astra` and `savvy-gemini-carbon` are for plans only**: writing a plan or a design-decision document, never
+- **`savvy-fable` and `savvy-codex-astra` are for plans only**: writing a plan or a design-decision document, never
   building, capturing, debugging or reviewing. **Each launch, and each resume, runs on the user's explicit yes**,
   whatever model you are and whatever the budget says. Ask first: the plan, why Fable rather than Heavy, the cost of
-  the choice, your recommendation. On their yes, record their words with the `decide` tool (`tier: "fable"`,
-  `"astra"` or `"carbon"`; it holds for one launch or resume, `uses: "session"` or a number only when the user's words set more).
+  the choice, your recommendation. On their yes, record their words with the `decide` tool (`tier: "fable"`
+  or `"astra"`; it holds for one launch or resume, `uses: "session"` or a number only when the user's words set more).
   The hook refuses the Agent call and the SendMessage resume of those workers until it is recorded, and says so; the
   gate also covers the `model` override (any agent type called with `model: "fable"`) and resumes. The
   user's answer settles that task only, unless they set Fable themselves for more (next rule); the rest of the plan goes on while it is pending. Anything that is not a
-  plan (the hardest bugs, a design feature) goes to Heavy, or Sol for Codex, Hydrogen for Gemini, unless the user explicitly asks for Fable.
+  plan (the hardest bugs, a design feature) goes to Heavy, or Sol for Codex, unless the user explicitly asks for Fable.
 - **Spend**: split every piece by kind of work: design and judgment on Careful or Sol, mechanical work (swap,
   build, export, capture) on Medium or Light. One fresh worker per step, never one worker resumed for hours: a long
   context is rebought on every turn. Monitor usage continuously: read the `budget` summary at every worker return and
   every step, not only before costly launches, and keep each family's projected use at its reset at or under 100 %.
-  When a projection rises past it, cut a tier (Heavy → Careful → Medium, Sol → Terra, Hydrogen or Neon → Argon), shrink briefs, run fewer workers
+  When a projection rises past it, cut a tier (Heavy → Careful → Medium, Sol → Terra), shrink briefs, run fewer workers
   in parallel and prefer the family with headroom; if no cheaper path fits, pause costly work and tell the user the
   projection and the reset time (section 4). Report the projection whenever it changes the plan. Under the `pace`
   policy you do all of this yourself and never ask about the budget (section 4).
@@ -56,12 +53,12 @@ Task from the user: $ARGUMENTS
   change it: never ask again task by task. Setting Fable this way is the yes its rule asks for. Pass it as `model` /
   `effort` in each such task's Agent call, write it beside the tier in the plan you present and declare it in the bar
   (the task's `effort`, `model`), never in the title. A worker already running keeps what it started with, so the
-  task goes to a fresh one. A Codex or Gemini task takes it in its brief: in the Agent call it would only move the relay.
+  task goes to a fresh one. A Codex task takes it in its brief: in the Agent call it would only move the relay.
 - **An agent the project requires** (its own reviewer, its auditor) runs as that type, not as a savvy worker, at the
   model and effort the project or the user set, passed in the Agent call. It is a task of the plan like any other,
   declared in the bar with `tier: "other"`, `agent` (its type) and its `model` and `effort`.
-- A second opinion from your own model family adds cost more than insight: take it from another family, Codex Sol
-  or Gemini Hydrogen, whichever is available, or both for a high-risk diff.
+- A second opinion from your own model family adds cost more than insight: take it from another family: Codex Sol,
+  when it is available.
 
 ## Progress bar
 
@@ -117,12 +114,12 @@ none installed, this section does nothing** and the flow runs as the other secti
   reporting) names only what it uses.
 - **Code goes to a tier that can load them.** Light and Medium load no skills (section 3), and what several skills hold
   does not fit in a few lines: while quality skills are installed, a task that writes or changes code goes to Careful
-  or above, or to a Codex or Gemini relay from Terra or Argon up with each skill's `SKILL.md` by absolute path, as
+  or above, or to a Codex relay from Terra up with each skill's `SKILL.md` by absolute path, as
   section 3 passes any skill to them. Light and Medium keep the work that writes no code, and the purely mechanical
   edit whose every line the brief dictates (a rename, a given value, a version bump): that brief states the rule in a
   few lines, and you run the diff review on its diff before accepting it. The floor wins over every other pick of a
   tier: the budget's cuts (sections "Models" and 4), a `retier` advice, the routing card and `references/routing.md`.
-  A code task cut below Careful goes to Terra or Argon with the paths, or waits.
+  A code task cut below Careful goes to Terra with the paths, or waits.
 - **Check it in review** (section 5): a code task whose report does not name the skills its brief required is
   returned to apply them.
 - **They hold for you too.** Before each commit you make, run the diff review on the staged diff; before you close
@@ -189,14 +186,6 @@ Pick the cheapest tier that will get the task right the first time. Two axes: **
 | Codex Terra | `savvy-codex-terra` | Terra family, effort medium | Medium-sized work |
 | Codex Sol | `savvy-codex-sol` | Sol family, effort high | Careful- or Heavy-sized work; the default for a **second opinion** from another model family (a review of a risky diff, a second diagnosis of a hard bug) |
 | Codex Astra | `savvy-codex-astra` | Astra family, effort high | **Plans only**, each launch on the user's explicit yes, as for Fable (section "Models"); other Fable-sized work goes to Sol |
-| Gemini Flash | `savvy-gemini-flash` | `gemini-3.8-flash` through the Antigravity CLI, effort low; a Sonnet relay | Only when Gemini is signed in (section 0), as below: Light-sized work |
-| Gemini Argon | `savvy-gemini-argon` | `gemini-4-argon`, effort medium | Medium-sized work |
-| Gemini Neon | `savvy-gemini-neon` | `gemini-4-neon`, effort medium | Careful-sized work beside Hydrogen: it reasons longer (slower, fewer tokens on the same review); an exhaustive review or a second opinion where latency does not matter |
-| Gemini Hydrogen | `savvy-gemini-hydrogen` | `gemini-4-hydrogen`, effort high | Careful- or Heavy-sized work; a **second opinion** from another family, beside Codex Sol |
-| Gemini Carbon | `savvy-gemini-carbon` | `gemini-4-carbon`, effort high | **Plans only**, each launch on the user's explicit yes, recorded with `decide` (`tier: "carbon"`), as for Fable; other Fable-sized work goes to Hydrogen |
-| Agy Opus | `savvy-agy-opus` | `claude-opus-5-5` through the Antigravity CLI, effort high (no xhigh); a Sonnet relay | Only when its model is listed (section 0), on the Antigravity "Claude and GPT models" quota: short Careful-sized work off the Claude plan's and Gemini's windows; Opus's check of a Codex or Gemini implementation. Never a second opinion on Claude work (same model family) |
-| Agy Sonnet | `savvy-agy-sonnet` | `claude-sonnet-5-5`, effort medium | Medium-sized work on the same quota (effort low for Light-sized work) |
-| Agy GPT | `savvy-agy-gpt` | `gpt-oss-120b`, effort medium (its only one) | Light-sized mechanical work; nearly free on that quota. No reviews or second opinions until "Observed in use" has evidence |
 
 Light and Medium carry **lean tools**: files, the shell and progress reporting, nothing else (no skills, browser, web
 or other connected tools). Most of a fresh worker's fixed context is the listing of every tool and skill it may call:
@@ -206,12 +195,12 @@ tool (an MCP server, an app the session drives) follows section "Connected tools
 skills, a task that writes code leaves Light and Medium unless it is purely mechanical (section "Quality skills").
 
 Heuristics:
-- Uncertain between two tiers → take the higher one. Exception: Fable, Codex Astra and Gemini Carbon are for plans only and never picked alone (section "Models"): ask, and Heavy (or Sol, Hydrogen) takes anything else.
+- Uncertain between two tiers → take the higher one. Exception: Fable and Codex Astra are for plans only and never picked alone (section "Models"): ask, and Heavy (or Sol) takes anything else.
 - Heavy vs Careful is about the kind of difficulty, not the amount: insight needed → Heavy; thoroughness needed → Careful. A task that needs both is two tasks: Heavy investigates and produces a precise brief, Careful implements it.
-- The same split holds for the top tier (Fable, Codex Astra, Gemini Carbon), on the user's yes: its task is the plan alone (the
+- The same split holds for the top tier (Fable, Codex Astra), on the user's yes: its task is the plan alone (the
   method, the decision), and its brief asks it to return the briefs for the rest (the parameters, the checks and their
   targets). The repeatable execution (rounds of change, run, measure, adjust toward known targets, in code, data or
-  assets) goes to Careful or Medium, or to the Codex or Gemini tier where it is in use (below), each step a fresh worker.
+  assets) goes to Careful or Medium, or to the Codex tier where it is in use (below), each step a fresh worker.
 - A task that is mostly investigation with an unclear outcome is Heavy; split "investigate" and "implement" if the investigation result changes the plan.
 - Never delegate final judgment (section 5) to any tier. Design is delegated only as section 2 allows.
 - The tier sets the difficulty; **the capability the task depends on picks the family** when two could take it
@@ -245,19 +234,6 @@ asked for it or set it as their default, never on your own.
 - **Codex has its own connected tools.** It reaches an MCP server only when the Codex CLI's own configuration
   declares it (`codex mcp list` shows it enabled), whatever the Claude session has. Check before routing a
   connected-tool task to a relay; a server Codex lacks is added there on the user's yes, never by a worker.
-
-### The Gemini tier
-
-Read `references/gemini.md` before planning a task on the Gemini tier: Google's models through the Antigravity CLI
-(`agy -p`), under the user's own Google sign-in, launched by a Claude relay (`savvy-gemini-<intensity>`) the way the
-Codex tier is.
-
-### The Antigravity Claude and GPT tier
-
-The same Antigravity sign-in also serves Claude Opus and Sonnet and OpenAI's GPT-OSS on a quota of their own, the
-"Claude and GPT models" group with its own 5-hour and weekly windows (budget family `agy`), launched by the relays
-`savvy-agy-opus`, `savvy-agy-sonnet` and `savvy-agy-gpt` exactly as the Gemini relays run. That quota is small for
-Claude models: read the Antigravity Claude and GPT section of `references/gemini.md` before planning a task on it.
 
 ### Connected tools
 
@@ -303,7 +279,7 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
 
 - Use the Agent tool with `subagent_type` = the tier agent name exactly as the Agent tool lists it (`savvy-careful` or `savvy-flow:savvy-careful`). Run tasks in sequence through their topic's worker; start parallel workers only for tasks that are independent and long.
 - **Pace the costly tiers against the plan's rolling usage windows.** Before starting or resuming a long worker at
-  Fable, Heavy or Careful (Codex Sol or Astra for Codex's own windows, Gemini Neon, Hydrogen or Carbon for Gemini's, Agy Opus or Sonnet for the `agy` windows), read the `budget` summary returned by the
+  Fable, Heavy or Careful (Codex Sol or Astra for Codex's own windows), read the `budget` summary returned by the
   progress tool; its read-only `budget` tool can refresh your view without changing the bar. Its `estimates` line,
   once a tier has finished runs, gives what one run of that tier has cost as a share of each Claude window. For a
   family with any `ask` verdict (only a family the user set to `within`: `pace` is the default), ask the user before starting or resuming long work on it, giving the projection
@@ -314,16 +290,16 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
   window. The policy is the user's: set `full` or `within` with `/savvy-budget` only when they say so, never on your
   own. With the short window high (say, past half), run one costly worker per family at a time and keep the cheaper
   tiers beside it. If the summary is unavailable, use the host's plan usage or the last relay report.
-  Fable, Codex Astra and Gemini Carbon have their own gate, whatever the verdict: see section "Models".
+  Fable and Codex Astra have their own gate, whatever the verdict: see section "Models".
 - **Under `pace`, the default, the budget is yours to keep, never to ask about.** A family the user never set is on
   `pace`; `within` is what a user sets (`/savvy-budget <family> within`) to be asked. If they set `within` and later
   say work should go on inside the budget without being asked, record their words with `decide` (family and
   `policy: "pace"`, quoted like any yes). A stored policy holds until the user changes it. The gate stops refusing costly
-  tiers for the budget (the Fable, Astra and Carbon gate is unchanged: each launch still needs its own yes). Keep every family's
+  tiers for the budget (the Fable and Astra gate is unchanged: each launch still needs its own yes). Keep every family's
   5-hour and weekly projection at or under 100 %, the week aimed at 90-100 % at its reset, by yourself:
   - read the summary at every worker return; a `retier` verdict carries an `advice`, act on it before the next launch;
-  - cut tiers (Heavy → Careful → Medium, Sol → Terra → Luna, Agy Opus → Sonnet → GPT; with quality skills, code stops at Careful, Terra or
-    Argon, section "Quality skills"); use a costly tier only where only it can do the step
+  - cut tiers (Heavy → Careful → Medium, Sol → Terra → Luna; with quality skills, code stops at Careful or Terra,
+    section "Quality skills"); use a costly tier only where only it can do the step
     (a tool or a depth no cheaper tier has); run one costly worker at a time; shrink briefs;
   - move work to the other family only while that family's own windows stay at or under 100 %;
   - a `spend` verdict (week under 90 % with the reset under two days away) means room: raise a tier or run more in
@@ -338,10 +314,10 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
   the machine's local time and offset first (the shell's date command), convert, and never present a UTC time as
   local. For example: `Claude 5h: 62% at 14:05, runs out 16:40, resets 17:00`. A window with `stale: true` is a
   reading older than half an hour (`readAt` says when): give its time, plan on no projection from it, and read the
-  `budget` tool again (it rereads Gemini and `agy` from `agy -p /usage`); a passed reset reads `used: 0` with `resetsAt: null`.
+  `budget` tool again; a passed reset reads `used: 0` with `resetsAt: null`.
 - **A week projected past its limit is the scarcer budget**, even under `full`: a short window comes back in hours,
   the week in days. While it lasts, take that family's legwork one tier down (Careful work to Medium with a precise
-  brief, Medium to Light), and ask before every Fable, Codex Astra or Gemini Carbon task, whatever was said for the short window (those tiers are plans only in any case).
+  brief, Medium to Light), and ask before every Fable or Codex Astra task, whatever was said for the short window (those tiers are plans only in any case).
   When the Claude week is the one running out and Codex is signed in with room in its own week, offer the Codex tier
   for self-contained tasks (Terra or Sol at their usual sizes); it moves code to another vendor, so it runs only
   with the user's yes (section 3).
@@ -467,7 +443,7 @@ When the session has quality skills, your own commits went through the diff revi
 the verification gates before the report (section "Quality skills"); the report says which skills the workers and
 you applied.
 
-Report to the user in the session's usual style: what changed and where, what was verified, what was left out and why, follow-ups noticed but not touched. Mention which tiers ran, one line, no per-task narration, and the Codex or Gemini usage last reported when that tier ran.
+Report to the user in the session's usual style: what changed and where, what was verified, what was left out and why, follow-ups noticed but not touched. Mention which tiers ran, one line, no per-task narration, and the Codex usage last reported when that tier ran.
 
 ## Themes
 
@@ -494,7 +470,7 @@ choice needs and nothing more, once, when the theme is chosen or changes:
 - a theme named by the user or pinned by the panel: its row alone (the first line starting with its id between
   backticks, `` | `winter` | ``).
 
-- Each tier's mascot leads its tasks in the plan and its name in the close's tiers line; the Codex intensities keep their sky in every theme: 🌙 Luna, 🌍 Terra, ☀️ Sol, ✨ Astra; the Gemini intensities keep theirs: ⚡ Flash, 💡 Argon, 🔆 Neon, 💧 Hydrogen, 💎 Carbon; the Antigravity Claude and GPT relays theirs: 🎼 Opus, 🎵 Sonnet, 🧩 GPT. The mascots follow the
+- Each tier's mascot leads its tasks in the plan and its name in the close's tiers line; the Codex intensities keep their sky in every theme: 🌙 Luna, 🌍 Terra, ☀️ Sol, ✨ Astra. The mascots follow the
   roles: Fable the rare one, Heavy who digs and finds, Careful the delicate work, Medium the everyday work, Light the
   fast one.
 - A review verdict carries its mark: accepted, returned (with its defects), escalated.

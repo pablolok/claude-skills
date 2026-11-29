@@ -34,18 +34,8 @@ S strong, G good, W weaker within this pool, U unknown. Letters name the sources
 | Codex Terra (GPT-6.1) | G [E] | W [F] | G [G] | U | S [E] | G [I] | G [E] | G [E] |
 | Codex Sol (GPT-6.1) | G [D] | G [F] | G [G] | G [H] | G [E] | S [I] | G [D] | G [D] |
 | Codex Astra (GPT-6) | S [A] | G [F] | G [G] | G [H] | S [A] | U | S [A] | W [M] |
-| Gemini Flash (gemini-3.8-flash) | U | U | U | U | U | U | U | U |
-| Gemini Argon (gemini-4-argon) | U | U | U | U | U | U | U | U |
-| Gemini Neon (gemini-4-neon) | U | U | U | U | U | U | U | U |
-| Gemini Hydrogen (gemini-4-hydrogen) | U | U | U | U | U | U | U | U |
-| Gemini Carbon (gemini-4-carbon) | U | U | U | U | U | U | U | U |
-| Agy GPT (gpt-oss-120b) | U | U | U | U | U | U | U | U |
 
-The Gemini rows stay U until a source is read for them or "Observed in use" has evidence; until then a Gemini
-family is picked for a second opinion from another family, because the user asked for it, or for its share when the
-user asked to balance the families (below), not for a rating. U means unmeasured, not weaker. Agy Opus and Agy
-Sonnet are the Opus 5.5 and Sonnet 5.5 rows above, run through the Antigravity CLI on its own quota; Agy GPT is
-OpenAI's open-weight GPT-OSS 120B, unrated.
+U means unmeasured, not weaker.
 
 Numbers behind the main rules: SWE Atlas Fable 80.5, Opus 77.4, Astra 69.4, Sol 65.9 [F]; Arena creative writing
 Opus 1517, Astra 1451, Sol 1449 [H]; Terminal-Bench 4.0 Sonnet 70.6, Opus 66.4 [B]; MultiChallenge Sol 81.95, Terra
@@ -66,40 +56,31 @@ At the tier the task needs:
 8. Images read together with desktop actions → Codex Terra is fast and good; judging a render against a reference
    stays with the orchestrator.
 9. Cheap narrow work → Light (Sonnet) or Codex Luna; Haiku leads Luna on terminal work [C].
-10. A second opinion comes from another family, in the direction where the families differ: Codex Sol or Gemini
-    Hydrogen checks a Claude implementation for edge cases and scope (both, for a high-risk diff); Opus checks a Codex
-    or Gemini implementation for design and fit with the codebase (Careful, or Agy Opus to spare the Claude plan). Agy
-    Opus and Agy Sonnet are Claude models: never the other family for a Claude implementation.
+10. A second opinion comes from another family, in the direction where the families differ: Codex Sol checks a
+    Claude implementation for edge cases and scope; Opus (Careful) checks a Codex implementation for design and fit
+    with the codebase.
 11. Whatever model writes it, "done" means execution evidence: no model's honesty is measured against another's.
 
 ## Balancing the families
 
 When the user has asked to balance work across the families — in words in this flow, or as a standing default in
 their instructions — every signed-in family takes its share of the plan's tasks, not only the second opinions. A flow
-that sends nearly every task to Claude while Gemini or Codex has room is the failure this section exists for.
+that sends nearly every task to Claude while Codex has room is the failure this section exists for.
 
-1. **Calibrate by tier.** The same difficulty maps across families: Light ↔ Gemini Flash ↔ Codex Luna ↔ Agy GPT;
-   Medium ↔ Gemini Argon ↔ Codex Terra ↔ Agy Sonnet; Careful ↔ Gemini Hydrogen (Neon for a long review pass) ↔ Codex Sol ↔ Agy Opus; Heavy ↔ Gemini
-   Hydrogen ↔ Codex Sol. The top tiers (Fable, Astra, Carbon) stay plans only, each on its own yes. The Antigravity
-   Claude and GPT tier (budget family `agy`, `references/gemini.md`) is a family of its own for the budget: its quota
-   is apart from Gemini's, and small for Opus and Sonnet, so it takes short self-contained tasks, Agy GPT the
-   mechanical bulk.
+1. **Calibrate by tier.** The same difficulty maps across families: Light ↔ Codex Luna; Medium ↔ Codex Terra;
+   Careful ↔ Codex Sol; Heavy ↔ Codex Sol. The top tiers (Fable, Astra) stay plans only, each on its own yes.
 2. **Capability first, then balance.** A rule above that names a family for a measured strength keeps it (an
    ambiguous bug → Heavy, visible polish and narrative → Opus, accumulating constraints → Sol). Every other task —
    standard and delicate implementation, tests, scripts, mechanical edits, investigations with a clear brief — may go
-   to any family at its tier. An unrated (U) Gemini intensity takes those tasks like the others, and its first tasks
-   of a kind become evidence for "Observed in use".
+   to any family at its tier.
 3. **Share by headroom.** Read the `budget` summary for every family before the split. Give the self-contained tasks
    so the families' weekly projections at reset come out close to one another, each at or under 100 %: the family with
-   the most room takes the most. The `agy` family's percent is not comparable to the others': its windows are small
-   for Opus and Sonnet (about 440k Opus or 900k Sonnet tokens per 5-hour window, `references/gemini.md`), so a free
-   `agy` window still takes only the Opus and Sonnet tasks that fit it by that measured cost, never the largest share;
-   Agy GPT costs next to nothing there. A family projected over 100 % takes nothing costly until it fits; a window marked
-   `stale: true` is an old reading, so read it again (the `budget` tool rereads Gemini and `agy`) before planning on it, and
+   the most room takes the most. A family projected over 100 % takes nothing costly until it fits; a window marked
+   `stale: true` is an old reading, so read it again (the `budget` tool) before planning on it, and
    never take an old or reset window as full.
 4. **Keep topics whole.** One family per topic (one worker's context is not rebuilt in another family): balance
    across topics, not inside one.
-5. **Say the split.** The plan you present gives the tasks per family (for example `Claude 3 · Gemini 3 · Codex 1 · Agy 2`)
+5. **Say the split.** The plan you present gives the tasks per family (for example `Claude 3 · Codex 2`)
    and one line for a signed-in family that gets none, with the reason (a capability rule, its budget, a vendor rule).
 6. **Review across.** Each family's implementation is reviewed by another family (rule 10), so a balanced plan also
    balances its reviews.
@@ -119,12 +100,6 @@ models have since changed before relying on it.
   1 % of the 5-hour window, against about 4 % for a Careful capture of the same size. Write the expected output of each
   step from a previous run of the same take, not from memory: a wrong count in the recipe is a false stop.
 
-- 2026-11-24 (gemini-4-neon-medium, gemini-4-hydrogen-high, gemini-4-argon-medium, one sample each, read-only, no
-  file edits): a short review of three buggy Python functions. Neon at medium and Hydrogen at high listed the same
-  bugs (37 s and 18.5k tokens against 36 s and 23.6k); Argon at medium found the main ones with no thinking
-  tokens (18 s, 14k); Neon at high took 220 s and 26.3k tokens for the same list. On a small function to
-  write, all three were correct. Neon is placed beside Hydrogen at Careful size, effort medium, not above it: one
-  sample shows no gain in findings. Re-check with a larger task before giving it its own rung.
 - 2026-11: Codex Terra implemented standard engine-editor work correctly, but two of three tasks came back with
   breaches of the named code standards (logic in static classes, the same order kept in three places by position).
   Name the standards' `SKILL.md` in the brief, list the most likely breaches in it, and plan one return round.

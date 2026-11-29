@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.0.0] - 2026-11-29
+- Gemini and Antigravity relays removed (savvy-gemini-*, savvy-agy-*, references/gemini.md, gemini-status.mjs): the flow never launches agy, since Google's consumer terms forbid another agent delegating to a personal Antigravity login
+
+
 ## [1.27.1] - 2026-11-28
 - the agy family's percent headroom is not comparable when balancing: its Opus and Sonnet tasks are sized by the measured cost (about 440k Opus or 900k Sonnet tokens per 5-hour window)
 

@@ -1406,67 +1406,6 @@ async function refreshGeminiUsage($: EngineInterface, force = false): Promise<vo
   if (seen) await syncRelayRuns($)
 }
 
-// agy's own answer, when the Gemini reading is older than five minutes: relays write one only when they run, so a
-// reading two days old stood for the current week after Google had reset it. `agy -p /usage` calls no model and takes
-// a few seconds; it runs at most once per five minutes, never while one of this session's Gemini relays runs (that
-// relay's own snapshot is on its way), and only once a Gemini reading exists (no agy, no Gemini, nothing to reread).
-const GEMINI_REREAD_MS = 5 * MINUTE_MS
-const AGY_TIMEOUT_MS = 10_000
-// The run under way, so the budget tool and the gate wait for the answer a tick has just asked for. Runtime only:
-// a reload starts with none, and the usage atom keeps the readings.
-let agyInFlight: Promise<void> | undefined
-
-// `~/.local/bin/agy` (agy.exe on Windows) where the installer puts it, for a host launched without it on PATH; else PATH's.
-async function agyPath($: EngineInterface): Promise<string> {
-  try {
-    const home = (await $.env.get('HOME')) || (await $.env.get('USERPROFILE'))
-    if (home) {
-      const directory = `${home.replace(/[\\/]+$/, '')}/.local/bin`
-      const names = new Set((await $.fs.list(directory)).filter(f => f.kind === 'file' || f.isLink).map(f => f.name))
-      for (const name of ['agy.exe', 'agy']) if (names.has(name)) return `${directory}/${name}`
-    }
-  } catch { /* No such folder: PATH's agy. */ }
-  return 'agy'
-}
-
-// `fromTick`: the background tick gives up after a failed run until a newer reading arrives (signed out, agy waits
-// for a browser sign-in until it is killed: no session should start it every five minutes for nothing); the budget
-// tool and the gate still try, at most once per five minutes.
-export async function rereadGemini($: EngineInterface, fromTick = false): Promise<void> {
-  if (agyInFlight) return fromTick ? undefined : agyInFlight
-  const at = await $.clock.now()
-  const usage = await read($, usageReadings)
-  if (!(hasPlan(usage.gemini) || hasPlan(usage.agy)) || (usage.geminiUpdatedAt !== undefined && at - usage.geminiUpdatedAt < GEMINI_REREAD_MS)) return
-  if (fromTick && usage.geminiProbeFailedAt !== undefined && usage.geminiProbeFailedAt >= (usage.geminiUpdatedAt ?? 0)) return
-  if ((await read($, agents)).some(a => a.geminiStatus && a.status === 'running')) return
-  let claimed = false
-  await update($, usageReadings, prev => {
-    claimed = prev.geminiProbeAt === undefined || at - prev.geminiProbeAt >= GEMINI_REREAD_MS
-    return claimed ? { ...prev, geminiProbeAt: at } : prev
-  })
-  if (!claimed) return
-  const run = (async () => {
-    let plan: PlanUsage | undefined, agyPlan: PlanUsage | undefined
-    try {
-      const { exitCode, stdout } = await $.process.run([await agyPath($), '-p', '/usage', '--output-format', 'json'],
-        { stdin: '', timeoutMs: AGY_TIMEOUT_MS })
-      plan = exitCode === 0 ? geminiUsageFrom(stdout) : undefined
-      agyPlan = exitCode === 0 ? agyUsageFrom(stdout) : undefined
-    } catch { /* Signed out, missing or slow: the reading keeps its age and, once stale, decides nothing. */ }
-    const done = await $.clock.now()
-    await update($, usageReadings, prev => {
-      if (!plan && !agyPlan) return { ...prev, geminiProbeFailedAt: done }
-      const withGemini = !plan || prev.geminiUpdatedAt !== undefined && prev.geminiUpdatedAt >= done ? prev
-        : { ...recordPlanUsage(prev, 'gemini', plan, done), geminiReadAt: done, geminiUpdatedAt: done,
-            geminiSource: { name: 'agy', mtimeMs: done }, geminiProbeFailedAt: undefined }
-      return !agyPlan || prev.agyReadAt !== undefined && prev.agyReadAt >= done ? withGemini
-        : recordPlanUsage(withGemini, 'agy', agyPlan, done)
-    })
-  })()
-  agyInFlight = run.finally(() => { agyInFlight = undefined })
-  return agyInFlight
-}
-
 const hasPlan = (plan?: PlanUsage): boolean => Boolean(plan?.fiveHour || plan?.week)
 const hasPlans = (usage: Pick<UsageReadings, 'claude' | 'codex' | 'gemini' | 'agy'>): boolean =>
   hasPlan(usage.claude) || hasPlan(usage.codex) || hasPlan(usage.gemini) || hasPlan(usage.agy)
@@ -2299,7 +2238,6 @@ async function runBudgetCommand($: EngineInterface, e: CommandRunInput): Promise
 const formatBudgetText = (budget: BudgetSummary): string => `budget: ${JSON.stringify(budget)}`
 
 async function budgetLines($: EngineInterface): Promise<string> {
-  await rereadGemini($)
   const usage = await read($, usageReadings), at = await $.clock.now()
   const estimates = tierEstimates(await read($, agents), usage, at)
   return [formatBudgetText(budgetSummary(usage, at)),
@@ -2468,7 +2406,7 @@ export const register: Register = (on, options) => {
     })
     await $.tool.register({
       name: 'budget',
-      description: 'Read the current budget summary per family (claude, codex, gemini, agy — Antigravity\'s Claude and GPT models quota) and window (fiveHour, week), without changing the progress bar. ' +
+      description: 'Read the current budget summary per family (claude, codex) and window (fiveHour, week), without changing the progress bar. ' +
         'Returns a string: a budget: line with compact JSON containing used, resetsAt, projectedAtReset, exhaustsAt, pace, policy and verdict (ok, over, ask, retier, spend) and, for retier and spend, an advice string. ' +
         'Null projection fields mean no estimate yet; ask needs the user\'s decision before long work. Policies are set by /savvy-budget, or by decide with policy pace. ' +
         'Once a tier has finished runs, a second line, estimates:, gives per tier the runs, their mean cost in USD and that cost as a percent of each Claude window (null until observed).',
@@ -2477,7 +2415,7 @@ export const register: Register = (on, options) => {
     await $.tool.register({
       name: 'decide',
       description: 'Record the user\'s yes to costly work on a family whose budget verdict is ask: it opens the budget gate on that family\'s ' +
-        'costly tiers (Fable, Heavy, Careful; Codex Sol, Astra; Gemini Hydrogen, Carbon) until the family\'s next reset. Call it only after the user said yes in chat, ' +
+        'costly tiers (Fable, Heavy, Careful; Codex Sol, Astra) until the family\'s next reset. Call it only after the user said yes in chat, ' +
         'quoting their words in answer (an option they picked or wrote in AskUserQuestion counts, quoted as they chose it); never on your own judgment. Main session only. ' +
         "With tier (fable, astra or carbon) it instead records the user's yes to launching that top tier, which is for PLANS only: it holds for one launch " +
         'or resume by default, uses sets a number or "session" when the user\'s words allow more; it does not open the budget gate. ' +
@@ -2502,18 +2440,17 @@ export const register: Register = (on, options) => {
         'Right after reading the brief, call it with `total` (your plan in 3-8 steps) and `done: 0`; ' +
         'call it again at the start of each step, and before any command expected to run longer than a minute, with a note naming the actual action (reading CreatureProbe.cs, running EditMode tests), never working; close with `done` equal to `total` and `skipped` for the steps left undone. ' +
         'Codex relays also declare their exact `model` slug, `effort`, and a unique `codexStatus` filename stem before piping Codex JSON through the status writer (declarations need no done). ' +
-        'Gemini relays likewise declare `model`, `effort` and a unique `geminiStatus` before piping agy stream-json through theirs. ' +
-        'Cheap and silent: it only draws a bar.',
+                'Cheap and silent: it only draws a bar.',
       inputSchema: {
         type: 'object',
         properties: {
           done: { type: 'integer', minimum: 0, description: 'Steps finished so far.' },
           total: { type: 'integer', minimum: 1, description: 'Steps planned; may change if the plan changes.' },
           note: { type: 'string', description: 'The concrete action: reading CreatureProbe.cs or running EditMode tests; never working.' },
-          model: { type: 'string', description: 'Codex and Gemini relays: the exact model slug passed to codex exec or agy (for example gpt-6.1-sol, gemini-4-argon).' },
-          effort: { type: 'string', description: 'Codex and Gemini relays: the reasoning effort passed to codex exec or agy.' },
+          model: { type: 'string', description: 'Codex relays: the exact model slug passed to codex exec (for example gpt-6.1-sol).' },
+          effort: { type: 'string', description: 'Codex relays: the reasoning effort passed to codex exec.' },
           codexStatus: { type: 'string', pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$', description: 'Codex relays: the unique name of this invocation in ~/.codex/savvy-status/<name>.json.' },
-          geminiStatus: { type: 'string', pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$', description: 'Gemini and Antigravity Claude/GPT relays: the unique name of this invocation in ~/.gemini/savvy-status/<name>.json.' },
+          geminiStatus: { type: 'string', pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$', description: 'Legacy field, unused: savvy-flow no longer launches the Antigravity CLI.' },
           skipped: {
             type: 'integer',
             minimum: 0,
@@ -2561,7 +2498,6 @@ export const register: Register = (on, options) => {
         await refreshClaudeUsage($)
         await refreshCodexUsage($)
         await refreshGeminiUsage($)
-        void rereadGemini($, true).catch(() => undefined)
         const list = await read($, agents)
         if (list.some(a => a.status === 'running')) {
           const at = await $.clock.now()
@@ -2748,7 +2684,6 @@ export const register: Register = (on, options) => {
       await noteRefusal($, { tier: topTierKey(subagent, e.model)! })
       return { deny: topRefusal }
     }
-    if (isSavvy(subagent) && ['gemini', 'agy'].includes(GATED_TIERS[tierOf(subagent)] ?? '')) await rereadGemini($)
     const budgetRefusal = budgetGate(subagent, await read($, usageReadings), await read($, agents), await $.clock.now(), lang)
     if (budgetRefusal) {
       await noteRefusal($, { family: GATED_TIERS[tierOf(subagent)]! })

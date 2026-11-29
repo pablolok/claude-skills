@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.28.0] - 2026-11-29
+- The panel no longer launches agy -p /usage (tick, budget tool and gate): savvy-flow has no Gemini or Antigravity relays any more; tool descriptions drop them
+
+
 ## [1.27.1] - 2026-11-28
 - an account with no Claude and GPT group reads only the newest Gemini status file again; the agy /usage reread is tested
 
