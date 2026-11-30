@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.31.1] - 2026-11-30
+- a plan row is measured as the pane draws it (bold, digits, symbols, collapsed spaces), so on a narrow tile it ends within its meter
+
+
 ## [1.31.0] - 2026-11-30
 - the 5-hour cap is shown in /savvy-budget and in the plan tile title (written out, or as a symbol on a narrow tile)
 

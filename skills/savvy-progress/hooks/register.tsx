@@ -551,12 +551,12 @@ const charEm = (ch: string): number =>
 
 export const textWidth = (s: string, size: number): number => [...s].reduce((w, ch) => w + charEm(ch) * size, 0)
 
-// Cuts `s` to fit `maxW` pixels, with an ellipsis when it had to cut.
-const fitText = (s: string, size: number, maxW: number): string => {
-  if (textWidth(s, size) <= maxW) return s
+// Cuts `s` to fit `maxW` pixels, with an ellipsis when it had to cut; `widthOf` is the measure, charEm's by default.
+const fitText = (s: string, size: number, maxW: number, widthOf = (text: string): number => textWidth(text, size)): string => {
+  if (widthOf(s) <= maxW) return s
   let out = ''
   for (const ch of s) {
-    if (textWidth(out + ch + '…', size) > maxW) break
+    if (widthOf(out + ch + '…') > maxW) break
     out += ch
   }
   return out + '…'
@@ -1560,8 +1560,67 @@ const tile = (x: number, y: number, width: number, height: number, label: string
 
 type PlanMarker = { text: string; color?: string }
 
-const tileValue = (x: number, y: number, width: number, value: string, bold = true, suffix = '', marker?: PlanMarker): string =>
-  `<text class="t" x="${x + PLAN_TEXT_INSET}" y="${y}" font-family="${FONT}" font-size="${PLAN_TEXT_SIZE}"${bold ? ' font-weight="600"' : ''} font-variant-numeric="tabular-nums">${xml(fitText(value, PLAN_TEXT_SIZE, width - PLAN_TEXT_INSET * 2 - textWidth((marker?.text ?? '') + suffix, PLAN_TEXT_SIZE)))}${marker ? `<tspan${marker.color ? ` fill="${marker.color}"` : ''}>${xml(marker.text)}</tspan>` : ''}${suffix ? `<tspan class="s" font-weight="400">${xml(suffix)}</tspan>` : ''}</text>`
+type TextWeight = 'regular' | 'bold'
+type GlyphAdvance = Readonly<Record<TextWeight, number>>
+type TextRun = { readonly text: string; readonly weight: TextWeight }
+type TextMeasure = (runs: readonly TextRun[]) => number
+
+// charEm is a rough guess, good enough for a title's slot, and it falls short of a plan row: bold, digits, '%' and
+// '↻' are wider than it says. A plan row must end within its meter, so it is measured as the pane draws it: SF Pro
+// Text at PLAN_TEXT_SIZE, read with getComputedTextLength, in em, each advance rounded up. The digits are
+// proportional (tabular-nums does not take on SVG text), so each has its own advance.
+const PLAN_GLYPH_EM: Readonly<Record<string, GlyphAdvance>> = {
+  ' ': { regular: 0.29, bold: 0.28 },
+  '0': { regular: 0.62, bold: 0.66 }, '1': { regular: 0.47, bold: 0.51 }, '2': { regular: 0.61, bold: 0.64 },
+  '3': { regular: 0.64, bold: 0.67 }, '4': { regular: 0.63, bold: 0.67 }, '5': { regular: 0.63, bold: 0.66 },
+  '6': { regular: 0.64, bold: 0.67 }, '7': { regular: 0.55, bold: 0.58 }, '8': { regular: 0.65, bold: 0.69 },
+  '9': { regular: 0.64, bold: 0.67 },
+  '%': { regular: 0.94, bold: 1.01 }, '↻': { regular: 0.83, bold: 0.84 }, '→': { regular: 0.92, bold: 0.94 },
+  '↯': { regular: 0.61, bold: 0.61 }, '—': { regular: 0.88, bold: 0.91 }, '…': { regular: 0.82, bold: 0.91 },
+  '·': { regular: 0.28, bold: 0.3 }, ':': { regular: 0.31, bold: 0.34 }, '.': { regular: 0.31, bold: 0.34 },
+  ',': { regular: 0.31, bold: 0.34 },
+}
+// Letters by class, each at its widest member: the reset's weekday and month are whatever the locale writes.
+const PLAN_LETTER_CLASS_EM: readonly (readonly [RegExp, GlyphAdvance])[] = [
+  [/[ilì]/, { regular: 0.26, bold: 0.29 }],
+  [/[fjrt]/, { regular: 0.39, bold: 0.43 }],
+  [/[mwMW]/, { regular: 0.95, bold: 0.98 }],
+  [/[A-Z]/, { regular: 0.76, bold: 0.78 }],
+]
+const PLAN_LETTER_EM: GlyphAdvance = { regular: 0.6, bold: 0.63 }
+const WHITESPACE = /\s/
+
+const planGlyphEm = (glyph: string, weight: TextWeight): number =>
+  (PLAN_GLYPH_EM[WHITESPACE.test(glyph) ? ' ' : glyph] ?? PLAN_LETTER_CLASS_EM.find(([letters]) => letters.test(glyph))?.[1] ?? PLAN_LETTER_EM)[weight]
+
+// SVG draws a run of spaces as one space, across tspans too, so the measure counts it once.
+const planTextWidth: TextMeasure = runs => {
+  let em = 0
+  let afterSpace = false
+  for (const run of runs) {
+    for (const glyph of run.text) {
+      const isSpace = WHITESPACE.test(glyph)
+      if (!(isSpace && afterSpace)) em += planGlyphEm(glyph, run.weight)
+      afterSpace = isSpace
+    }
+  }
+  return em * PLAN_TEXT_SIZE
+}
+
+// The metric tiles keep charEm's measure.
+const charEmWidth: TextMeasure = runs => textWidth(runs.map(run => run.text).join(''), PLAN_TEXT_SIZE)
+
+// The value and its marker are drawn in the value's weight; the suffix is always regular.
+const tileValue = (x: number, y: number, width: number, value: string, bold = true, suffix = '', marker?: PlanMarker, measure = charEmWidth): string => {
+  const weight: TextWeight = bold ? 'bold' : 'regular'
+  const trailing = measure([{ text: marker?.text ?? '', weight }, { text: suffix, weight: 'regular' }])
+  const fitted = fitText(value, PLAN_TEXT_SIZE, width - PLAN_TEXT_INSET * 2 - trailing, text => measure([{ text, weight }]))
+  return `<text class="t" x="${x + PLAN_TEXT_INSET}" y="${y}" font-family="${FONT}" font-size="${PLAN_TEXT_SIZE}"${bold ? ' font-weight="600"' : ''} font-variant-numeric="tabular-nums">${xml(fitted)}${marker ? `<tspan${marker.color ? ` fill="${marker.color}"` : ''}>${xml(marker.text)}</tspan>` : ''}${suffix ? `<tspan class="s" font-weight="400">${xml(suffix)}</tspan>` : ''}</text>`
+}
+
+// A plan row as tileValue draws it there: the value (with any marker) bold, the reading age regular.
+const planRowWidth = (value: string, suffix: string): number =>
+  planTextWidth([{ text: value, weight: 'bold' }, { text: suffix, weight: 'regular' }])
 
 const readingAge = (readAt: number, at: number, language: Lang): string =>
   STRINGS[language].ago(Math.max(0, Math.floor((at - readAt) / 60_000)))
@@ -1616,11 +1675,12 @@ export const planTile = (x: number, y: number, width: number, name: string, plan
     const available = width - PLAN_TEXT_INSET * 2
     const candidate = isStale(readAt, at) ? undefined : projectionMarker(projectPlanWindow(value, key, at, options?.history?.[key]), policy, at, options)
     // Drop the projection first; keep the existing reset and reading age whenever they fit.
-    const marker = candidate && textWidth(percent + time + candidate.text + suffix, PLAN_TEXT_SIZE) <= available ? candidate : undefined
-    const text = textWidth(percent + time + suffix, PLAN_TEXT_SIZE) <= available ? percent + time : percent
-    const meterW = width - 18
-    return tileValue(x, y + offset, width, text, true, suffix, marker) + (value
-      ? `<rect class="k" x="${x + 9}" y="${y + offset + 6}" width="${meterW}" height="4" rx="2"/><rect x="${x + 9}" y="${y + offset + 6}" width="${meterW * Math.min(100, Math.max(0, percentUsed!)) / 100}" height="4" rx="2" fill="${percentUsed! >= 90 ? '#D0453F' : color}"/>` : '')
+    const marker = candidate && planRowWidth(percent + time + candidate.text, suffix) <= available ? candidate : undefined
+    const text = planRowWidth(percent + time, suffix) <= available ? percent + time : percent
+    // The meter spans the same inset as the text, so a row that fits `available` ends within it.
+    const meterX = x + PLAN_TEXT_INSET
+    return tileValue(x, y + offset, width, text, true, suffix, marker, planTextWidth) + (value
+      ? `<rect class="k" x="${meterX}" y="${y + offset + 6}" width="${available}" height="4" rx="2"/><rect x="${meterX}" y="${y + offset + 6}" width="${available * Math.min(100, Math.max(0, percentUsed!)) / 100}" height="4" rx="2" fill="${percentUsed! >= 90 ? '#D0453F' : color}"/>` : '')
   }
   return tile(x, y, width, 82, planTileTitle(`${name} · ${s.planWord} · ${s.policy[policy]}`, width, options?.cap, s.cap), hasPlan(plan)
     ? window(s.fiveHour, 'fiveHour', plan?.fiveHour, 33) + window(s.week, 'week', plan?.week, 62)

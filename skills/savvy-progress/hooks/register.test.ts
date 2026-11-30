@@ -1977,17 +1977,17 @@ test('plan tiles format both families with a fixed clock, locale and timezone', 
   }
 })
 
-test('weekly reset and age fit the normal side-by-side tile', () => {
-  const weekday = textWidth('7d  94%  ↻ Thu 02:00 · 0m ago', 11)
-  const date = textWidth('7d  94%  ↻ 20 Nov 02:00 · 0m ago', 11)
-  expect([360, 420, 480, 600].map(w => weekday <= (w - 6) / 2 - 18)).toEqual([true, true, true, true])
-  expect([360, 420, 480, 600].map(w => date <= (w - 6) / 2 - 18)).toEqual([false, true, true, true])
+// The pane draws '7d  94%  ↻ Thu 02:00 · 0m ago' 163 pixels wide and '7d  94%  ↻ 20 Nov 02:00 · 0m ago' 181; the
+// side-by-side tiles of a 360, 420, 480 and 600 panel have meters of 159, 189, 219 and 279.
+test('the weekly reset and age stay on every side-by-side tile whose meter holds them', () => {
   const at = Date.parse('2026-11-12T00:00:00Z')
   const options = { locale: 'en-GB', timeZone: 'UTC' }
   const weekly = (resetsAt: string) => ({ week: { percentUsed: 94, resetsAt } })
-  expect(planTile(0, 0, 177, 'Claude', weekly('2026-11-12T02:00:00Z'), '#000', at, at, options)).toContain('↻ Thu 02:00')
-  expect(planTile(0, 0, 177, 'Claude', weekly('2026-11-20T02:00:00Z'), '#000', at, at, options)).not.toContain('↻')
-  expect(planTile(0, 0, 207, 'Codex', weekly('2026-11-20T02:00:00Z'), '#000', at, at, options)).toContain('↻ 20 Nov 02:00')
+  const keeps = (resetsAt: string, reset: string) =>
+    [360, 420, 480, 600].map(w => planTile(0, 0, (w - 6) / 2, 'Claude', weekly(resetsAt), '#000', at, at, options).includes(reset))
+  expect(keeps('2026-11-12T02:00:00Z', '↻ Thu 02:00')).toEqual([false, true, true, true])
+  expect(keeps('2026-11-20T02:00:00Z', '↻ 20 Nov 02:00')).toEqual([false, true, true, true])
+  expect(planTile(0, 0, 177, 'Claude', weekly('2026-11-12T02:00:00Z'), '#000', at, at, options)).toContain('>7d  94%<tspan class="s" font-weight="400"> · 0m ago</tspan>')
 })
 
 test('each plan window displays its percentage and reset time on one line', async ($, on) => {
@@ -3057,8 +3057,8 @@ test('tiles drop projections before reset text at 360, 420, 480 and 600 pixels',
     const tileWidth = (width - 6) / 2
     const source = planTile(0, 0, tileWidth, 'Claude', { fiveHour: budgetWindow(36) }, '#000', BUDGET_AT, BUDGET_AT, BUDGET_FORMAT)
     expect(source).toContain('↻ 14:30')
-    const fitsMarker = textWidth('5h  36%  ↻ 14:30  → 72% · 0m ago', 11) <= tileWidth - 18
-    expect(source.includes('→ 72%')).toBe(fitsMarker)
+    // '5h  36%  ↻ 14:30  → 72% · 0m ago' is drawn 179 pixels wide: the 159 meter at 360 cannot hold it.
+    expect(source.includes('→ 72%')).toBe(width > 360)
     for (const match of source.matchAll(/<text[^>]*>(.*?)<\/text>/g)) {
       expect(textWidth(match[1]!.replace(/<[^>]*>/g, ''), 11)).toBeLessThanOrEqual(tileWidth - 18)
     }
@@ -3780,6 +3780,29 @@ test('a plan tile with no recorded cap keeps its title unchanged', () => {
     expect(tile).toContain('>Claude · plan · pace<')
     expect(tile).not.toContain('· 5h ')
   }
+})
+
+// The pane draws '7d  20%  ↻ Mon 00:00 · 2m ago' 165 pixels wide (getComputedTextLength, SF Pro Text 11 px, value
+// at weight 600): past the 159 of a 177 tile's meter. At 197 the meter is 179 long and the same row fits.
+const ROW_PLAN: PlanUsage = { fiveHour: budgetWindow(36), week: budgetWindow(20, 'week') }
+const rowTile = (width: number, lang: 'en' | 'it') =>
+  planTile(0, 0, width, 'Codex', ROW_PLAN, '#000', BUDGET_AT, BUDGET_AT - 2 * MINUTE, { ...BUDGET_FORMAT, lang, locale: lang === 'it' ? 'it-IT' : 'en-GB' })
+
+test('on a narrow tile the week reset gives way before the row runs past its meter, and the reading age stays', () => {
+  const tile = rowTile(177, 'en')
+  expect(tile).not.toContain('↻ Mon 00:00')
+  expect(tile).toContain('>7d  20%<tspan class="s" font-weight="400"> · 2m ago</tspan>')
+  expect(tile).toContain('>5h  36%  ↻ 14:30<tspan class="s" font-weight="400"> · 2m ago</tspan>')
+})
+
+test('in Italian the narrow tile drops the week reset as well, keeping the reading age', () => {
+  const tile = rowTile(177, 'it')
+  expect(tile).not.toContain('↻ lun 00:00')
+  expect(tile).toContain('>7g  20%<tspan class="s" font-weight="400"> · 2 min fa</tspan>')
+})
+
+test('a tile whose meter holds the whole week row keeps its reset', () => {
+  expect(rowTile(197, 'en')).toContain('>7d  20%  ↻ Mon 00:00<tspan class="s" font-weight="400"> · 2m ago</tspan>')
 })
 
 test('the panel header passes each family cap to its plan tile', async ($, on) => {
