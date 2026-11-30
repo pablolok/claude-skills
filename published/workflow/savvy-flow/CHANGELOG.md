@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.0.3] - 2026-11-30
+- the backlog names no Gemini or Antigravity route: SF-1 and SF-6 rewritten family-neutral, and a standing line says Gemini and agy are never integrated
+
+
 ## [2.0.2] - 2026-11-29
 - README: the Antigravity prohibition reduced to one line
 

@@ -3,6 +3,9 @@
 Orchestration problems observed in real runs, to fix in the skill. Each entry: what happened, why it is a defect,
 and the direction of the fix. Nothing here is implemented yet.
 
+Gemini and Antigravity (`agy`) are never integrated into savvy-flow: no entry here routes work to them, and none is
+ever to be added (see "No Antigravity CLI" in `SKILL.md`).
+
 | ID   | Status | Title                                                                      |
 | ---- | ------ | -------------------------------------------------------------------------- |
 | SF-1 | open   | A family with headroom stays idle while the session's family nears its cap |
@@ -14,15 +17,12 @@ and the direction of the fix. Nothing here is implemented yet.
 
 ## SF-1 — A family with headroom stays idle while the session's family nears its cap
 
-**Status (2.0.0).** The Gemini and Antigravity relays are gone: the flow never launches `agy`. What this entry
-says about moving work to Gemini or agy no longer applies; only its Codex part, if any, stays open.
-
 **Observed (2026-11-29).**
 
-- The Claude 5-hour window was above 80 % and projected over 100 %. The Gemini window was at about 35 % and projected
-  well under 100 %.
-- The orchestrator held work "until the Claude reset" instead of moving it to Gemini. It delegated to Gemini, and then
-  to the Antigravity Claude/GPT relays, only after the user asked twice.
+- The Claude 5-hour window was above 80 % and projected over 100 %. Another family connected to the flow had ample
+  headroom and was projected well under 100 %.
+- The orchestrator held work "until the Claude reset" instead of moving it to the family with headroom. It delegated
+  only after the user asked twice.
 
 **Why it is a defect.** The budget rule says to prefer the family with headroom, but it is applied as a cut ("cut a
 tier, run fewer workers"). It is not applied as a move. Pausing is chosen before relocating.
@@ -108,16 +108,13 @@ user's task. A hit cap is recoverable (the flow resumes), but lost wall-clock ti
 
 ## SF-6 — A relay does the task itself instead of running its external model
 
-**Status (2.0.0).** The Gemini and Antigravity relays are gone: the flow never launches `agy`. What this entry
-says about moving work to Gemini or agy no longer applies; only its Codex part, if any, stays open.
-
 **Observed.**
 
-- An Antigravity relay (Claude Sonnet via `agy`) was sent a small, fully dictated edit. It judged the change too
-  small, made the edit in its own shell, and never started an `agy` run.
+- A relay was sent a small, fully dictated edit. It judged the change too small, made the edit in its own shell, and
+  never started a run of its external model.
 - The work was correct, and the relay declared the deviation. But the user had asked to load that family
   specifically, and the run spent the session plan's quota instead of the relay's own.
-- Earlier, a GPT relay hit a retryable 503 (no capacity) twice and stopped half-way. That was correct, but the
+- Earlier, a relay hit a retryable 503 (no capacity) twice and stopped half-way. That was correct, but the
   orchestrator then had to pick another model by hand.
 
 **Why it is a defect.**
