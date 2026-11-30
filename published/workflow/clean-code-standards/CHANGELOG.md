@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.1.3] - 2026-11-30
+- fail-fast: a validation limit must come from the system that owns the data, never a borrowed one applied to data read back unchanged
+
+
 ## [1.1.2] - 2026-11-24
 - Antigravity plugin manifest and install line removed: the plugins run in Claude Code; Gemini is used only through savvy-flow's relay tier.
 

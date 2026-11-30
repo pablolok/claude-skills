@@ -53,6 +53,9 @@ unit, the refactor isn't done.
    once and adapted. Do **not** over-generalize a genuinely one-off case.
 8. **Fail-fast inputs & configuration.** Validate inputs and config at the boundary / at startup, not
    lazily deep in a call path. Reject injected collaborators that are null/missing at the seam.
+   A limit must come from the system that owns the data: one borrowed from elsewhere (another client, a
+   library's guess) guards only what this code creates, never data it reads back from the owner and sends
+   back unchanged.
 9. **Logging via an abstraction.** Business-logic tracking goes through an injected logger / event
    sink (its own responsibility) — never scattered raw stdout/console writes. A dedicated log or
    UI-event sink is fine; ad-hoc prints for tracking are not.
