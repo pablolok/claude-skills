@@ -215,6 +215,10 @@ test('on the desktop the overview is drawn as vector cards and its rows stay pre
   expect(await ui.find({ key: 'now-BKLG-002' })).toBeDefined()
   expect(await ui.find({ key: 'phase-BKLG-002-P3' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /BKLG-002 P2: dedupe/ })).toBeDefined()
+  // Each phase's label sits in a column as wide as its block of the track, so the labels line up with the blocks.
+  const cells = await Promise.all(['P1', 'P2', 'P3', 'P4'].map((p) => ui.find({ key: `phase-cell-BKLG-002-${p}` })))
+  expect(cells.every(Boolean)).toBe(true)
+  expect(cells.every((c) => c.props.flexGrow === 1 && c.props.width === cells[0].props.width && c.props.justifyContent === 'center')).toBe(true)
   expect(await ui.find({ key: 'entry-BKLG-002' })).toBeDefined()
   expect(await ui.find({ key: 'next-BKLG-003' })).toBeDefined()
   await ui.press({ key: 'entry-BKLG-002' })

@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.13.3] - 2026-11-30
+- dashboard: the phase labels under the working-on-now track line up with their blocks
+
+
 ## [1.13.2] - 2026-11-30
 - process: when an entry moves to in-progress, turn the doc's steps into the phase table and run phase-tables in the same change
 

@@ -477,6 +477,20 @@ function phaseButton($, el, e, p, label) {
   })
 }
 
+/**
+ * The phases' labels as one column each, all growing from the same base so each is as wide as a block of the track
+ * above, and centred under it, so P1…Pn line up with the blocks they name (a percentage must be whole, so the columns
+ * share the row by `flexGrow` rather than by 100/n %); a surface with no `Svg` has no track and keeps the labels in a plain wrapping row.
+ */
+function phaseLabels($, el, e) {
+  return el.Box({
+    flexDirection: 'row',
+    width: '100%',
+    children: e.phases.map((p) =>
+      el.Box({ key: `phase-cell-${e.id}-${p.name}`, width: '1%', flexGrow: 1, flexDirection: 'row', justifyContent: 'center', children: [phaseButton($, el, e, p, p.name)] })),
+  })
+}
+
 /** The detail of the open phase of an entry: what it is, its state, and the whole note its state cell carries. */
 function phaseDetail($, el, e, width) {
   const p = e.phases.find((x) => isOpenPhase(e, x))
@@ -499,7 +513,7 @@ function nowCard($, el, width, now) {
   if (e.phases.length) {
     if (hasSvg(el)) rows.push(el.Svg({ source: phaseTrack(e), alt: `${e.id}: ${T.phasesOf(e.phaseCounts.done ?? 0, phaseTotal(e.phaseCounts) - (e.phaseCounts.dropped ?? 0))}` }))
     rows.push(
-      el.Box({ flexDirection: 'row', columnGap: 2, flexWrap: 'wrap', children: e.phases.map((p) => phaseButton($, el, e, p, p.name)) }),
+      hasSvg(el) ? phaseLabels($, el, e) : el.Box({ flexDirection: 'row', columnGap: 2, flexWrap: 'wrap', children: e.phases.map((p) => phaseButton($, el, e, p, p.name)) }),
       ...phaseDetail($, el, e, width),
     )
   }
