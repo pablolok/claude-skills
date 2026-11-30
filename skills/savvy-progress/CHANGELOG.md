@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.31.0] - 2026-11-30
+- the 5-hour cap is shown in /savvy-budget and in the plan tile title (written out, or as a symbol on a narrow tile)
+
+
 ## [1.30.0] - 2026-11-30
 - budget advice per window moves ready work to a family with headroom first; the 5-hour window carries cap, recorded with decide cap (resume or hold)
 

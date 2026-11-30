@@ -64,6 +64,9 @@ const LANG_NAME: Record<Lang, string> = { en: 'English', it: 'Italiano' }
 const LOCALE: Record<Lang, string> = { en: 'en-GB', it: 'it-IT' }
 const LANG_OPTION = 'savvy-progress.language'
 
+// The 5-hour cap as the user chose it: written out, or as a symbol where the full words do not fit.
+type CapLabels = Readonly<Record<FiveHourCap, { readonly full: string; readonly short: string }>>
+
 const STRINGS = {
   en: {
     pane: 'Agents',
@@ -108,6 +111,7 @@ const STRINGS = {
     clearFinished: 'Clear finished',
     planWord: 'plan',
     policy: { within: 'within', full: 'full', pace: 'pace' } as Record<BudgetPolicy, string>,
+    cap: { resume: { full: '5h resume', short: '5h ⏵' }, hold: { full: '5h hold', short: '5h ⏸' } } satisfies CapLabels,
     fiveHour: '5h',
     week: '7d',
     windowReset: 'reset',
@@ -211,6 +215,7 @@ const STRINGS = {
     clearFinished: 'Svuota finiti',
     planWord: 'piano',
     policy: { within: 'entro', full: 'pieno', pace: 'ritmo' } as Record<BudgetPolicy, string>,
+    cap: { resume: { full: '5h riprendi', short: '5h ⏵' }, hold: { full: '5h attendi', short: '5h ⏸' } } satisfies CapLabels,
     fiveHour: '5h',
     week: '7g',
     windowReset: 'azzerata',
@@ -1546,10 +1551,12 @@ const statusMark = (x: number, y: number, status: string, color: string): string
 const svg = (W: number, H: number, body: string): string =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${PANE_CSS}${crabCss()}${body}</svg>`
 
+const TILE_LABEL_SIZE = 11
+const TILE_LABEL_INSET = 9
 // The pane's own title already says "Agents": the header names the flow, if any.
 const tile = (x: number, y: number, width: number, height: number, label: string, body: string): string =>
   `<rect class="tile" x="${x}" y="${y}" width="${width}" height="${height}" rx="8"/>
-<text class="s" x="${x + 9}" y="${y + 16}" font-family="${FONT}" font-size="11">${xml(label)}</text>${body}`
+<text class="s" x="${x + TILE_LABEL_INSET}" y="${y + 16}" font-family="${FONT}" font-size="${TILE_LABEL_SIZE}">${xml(label)}</text>${body}`
 
 type PlanMarker = { text: string; color?: string }
 
@@ -1560,7 +1567,15 @@ const readingAge = (readAt: number, at: number, language: Lang): string =>
   STRINGS[language].ago(Math.max(0, Math.floor((at - readAt) / 60_000)))
 
 type PlanFormat = { locale?: string; timeZone?: string; lang?: Lang }
-type PlanTileOptions = PlanFormat & { policy?: BudgetPolicy; history?: PlanHistory }
+type PlanTileOptions = PlanFormat & { policy?: BudgetPolicy; history?: PlanHistory; cap?: FiveHourCap | null }
+
+// The family's 5-hour cap joins the title written out, else as its symbol, else not at all: the rest never changes.
+const planTileTitle = (title: string, width: number, cap: FiveHourCap | null | undefined, labels: CapLabels): string => {
+  if (!cap) return title
+  const available = width - TILE_LABEL_INSET * 2
+  return [labels[cap].full, labels[cap].short].map(label => `${title} · ${label}`)
+    .find(withCap => textWidth(withCap, TILE_LABEL_SIZE) <= available) ?? title
+}
 
 // Six days avoids an ambiguous repeated weekday, including across DST changes.
 const PLAN_WEEKDAY_HORIZON_MS = 6 * 24 * 60 * MINUTE_MS
@@ -1607,7 +1622,7 @@ export const planTile = (x: number, y: number, width: number, name: string, plan
     return tileValue(x, y + offset, width, text, true, suffix, marker) + (value
       ? `<rect class="k" x="${x + 9}" y="${y + offset + 6}" width="${meterW}" height="4" rx="2"/><rect x="${x + 9}" y="${y + offset + 6}" width="${meterW * Math.min(100, Math.max(0, percentUsed!)) / 100}" height="4" rx="2" fill="${percentUsed! >= 90 ? '#D0453F' : color}"/>` : '')
   }
-  return tile(x, y, width, 82, `${name} · ${s.planWord} · ${s.policy[policy]}`, hasPlan(plan)
+  return tile(x, y, width, 82, planTileTitle(`${name} · ${s.planWord} · ${s.policy[policy]}`, width, options?.cap, s.cap), hasPlan(plan)
     ? window(s.fiveHour, 'fiveHour', plan?.fiveHour, 33) + window(s.week, 'week', plan?.week, 62)
     : tileValue(x, y + 33, width, '—'))
 }
@@ -1634,7 +1649,7 @@ const headerSvg = (W: number, title: string, t: ReturnType<typeof totals>, at: n
     const row = stacked ? i : Math.floor(i / 2), column = stacked ? 0 : i % 2
     const spans = !stacked && column === 0 && i === families.length - 1
     return planTile(column * (planW + gap), top + 62 + 88 * row, spans ? W : planW, name, plan, color, at, readAt,
-      { policy: budgetPolicy(usage, family), history: usage.history?.[family], lang, locale: LOCALE[lang] })
+      { policy: budgetPolicy(usage, family), cap: budgetCap(usage, family), history: usage.history?.[family], lang, locale: LOCALE[lang] })
   }).join('')
   return svg(
     W,
@@ -1963,7 +1978,11 @@ async function reconcile($: EngineInterface, stoppingAgentId?: string): Promise<
 
 const describeBudgetPolicies = (usage: UsageReadings, at: number): string => {
   const s = tr()
-  return [`${s.budget}: ${PLAN_FAMILIES.map(family => `${FAMILY_NAME[family]} ${s.policy[budgetPolicy(usage, family)]}`).join(' · ')}.`,
+  const capText = (family: PlanFamily): string => {
+    const cap = budgetCap(usage, family)
+    return cap ? `, ${s.cap[cap].full}` : ''
+  }
+  return [`${s.budget}: ${PLAN_FAMILIES.map(family => `${FAMILY_NAME[family]} ${s.policy[budgetPolicy(usage, family)]}${capText(family)}`).join(' · ')}.`,
     ...PLAN_FAMILIES.filter(family => decisionHolds(usage, family, at)).map(family =>
       s.goUntil(FAMILY_NAME[family], formatPlanTimestamp(usage.decisions![family]!.until, true, at, { locale: LOCALE[lang] })))].join(' ')
 }

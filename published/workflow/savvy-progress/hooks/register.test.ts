@@ -3726,6 +3726,69 @@ test('the decide tool refuses a cap mixed with tier or policy, an unknown cap, n
   expect(state.usage().caps).toEqual({ codex: 'hold' })
 })
 
+// The recorded cap, shown: after the family's policy in /savvy-budget, and in the plan tile title.
+
+test('/savvy-budget lists a recorded 5-hour cap after its family policy, and nothing for a family without one', async ($, on) => {
+  const { state } = budgetEngine(on)
+  await start($)
+  expect(await budgetCommand($)).toMatchObject({ text: 'Budget: Claude pace · Codex pace.' })
+  state.seed('usage', paceUsage({ caps: { claude: 'resume' } }))
+  expect(await budgetCommand($)).toMatchObject({ text: 'Budget: Claude pace, 5h resume · Codex pace.' })
+  expect(await budgetCommand($, 'codex full')).toMatchObject({ text: 'Budget: Claude pace, 5h resume · Codex full.' })
+  state.seed('usage', paceUsage({ caps: { codex: 'hold' } }))
+  expect(await budgetCommand($)).toMatchObject({ text: 'Budget: Claude pace · Codex pace, 5h hold.' })
+})
+
+test('in Italian /savvy-budget lists the 5-hour cap as riprendi or attendi', { options: { language: 'it' } }, async ($, on) => {
+  const { state } = budgetEngine(on)
+  await start($)
+  expect(await budgetCommand($)).toMatchObject({ text: 'Budget: Claude ritmo · Codex ritmo.' })
+  state.seed('usage', paceUsage({ caps: { claude: 'resume', codex: 'hold' } }))
+  expect(await budgetCommand($)).toMatchObject({ text: 'Budget: Claude ritmo, 5h riprendi · Codex ritmo, 5h attendi.' })
+  expect(await budgetCommand($, 'codex pieno')).toMatchObject({ text: 'Budget: Claude ritmo, 5h riprendi · Codex pieno, 5h attendi.' })
+})
+
+const CAP_PLAN: PlanUsage = { fiveHour: budgetWindow(36) }
+const capTile = (width: number, name: string, options: Parameters<typeof planTile>[8]) =>
+  planTile(0, 0, width, name, CAP_PLAN, '#000', BUDGET_AT, BUDGET_AT, { ...BUDGET_FORMAT, ...options })
+
+test('a wide plan tile writes the 5-hour cap out after the policy', () => {
+  expect(capTile(300, 'Claude', { policy: 'pace', cap: 'resume' })).toContain('>Claude · plan · pace · 5h resume<')
+  expect(capTile(300, 'Codex', { policy: 'within', cap: 'hold' })).toContain('>Codex · plan · within · 5h hold<')
+  expect(capTile(300, 'Claude', { policy: 'pace', cap: 'resume', lang: 'it' })).toContain('>Claude · piano · ritmo · 5h riprendi<')
+  expect(capTile(300, 'Codex', { policy: 'pace', cap: 'hold', lang: 'it' })).toContain('>Codex · piano · ritmo · 5h attendi<')
+})
+
+// 177 is a two-column tile at the narrowest two-column panel (360): the written-out cap needs about 200.
+test('a narrow plan tile shows the 5-hour cap as its symbol', () => {
+  expect(capTile(177, 'Claude', { policy: 'within', cap: 'resume' })).toContain('>Claude · plan · within · 5h ⏵<')
+  expect(capTile(177, 'Codex', { policy: 'within', cap: 'hold' })).toContain('>Codex · plan · within · 5h ⏸<')
+  expect(capTile(177, 'Claude', { policy: 'within', cap: 'resume', lang: 'it' })).toContain('>Claude · piano · entro · 5h ⏵<')
+})
+
+// At 150 even 'Claude · plan · pace · 5h ⏵' (about 160) does not fit.
+test('a plan tile too narrow for the cap symbol keeps the title it has without a cap', () => {
+  const capped = capTile(150, 'Claude', { policy: 'pace', cap: 'hold' })
+  expect(capped).toContain('>Claude · plan · pace<')
+  expect(capped).not.toContain('⏸')
+  expect(capped).toBe(capTile(150, 'Claude', { policy: 'pace' }))
+})
+
+test('a plan tile with no recorded cap keeps its title unchanged', () => {
+  for (const cap of [null, undefined]) {
+    const tile = capTile(300, 'Claude', { policy: 'pace', cap })
+    expect(tile).toContain('>Claude · plan · pace<')
+    expect(tile).not.toContain('· 5h ')
+  }
+})
+
+test('the panel header passes each family cap to its plan tile', async ($, on) => {
+  const { state } = budgetEngine(on)
+  await start($)
+  state.seed('usage', paceUsage({ claudeReadAt: BUDGET_AT, caps: { claude: 'resume' } }))
+  expect((await headerOf($)).source).toContain('>Claude · plan · pace · 5h resume<')
+})
+
 test('under pace the top-tier gate still refuses Fable without its own yes', async ($, on) => {
   const { seed } = topGated($, on)
   await start($)

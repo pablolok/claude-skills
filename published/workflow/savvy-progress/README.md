@@ -107,6 +107,8 @@ the mod needs.
   using a reset and running out early; the flow continues, pacing only the short window. A stored policy persists until
   the user changes it. The Fable and Astra gate is unchanged. Only set `within` or `full` when the user says so. Policies persist in the mod's state across reloads, independently per family. The tile
   title includes the policy (`Claude · plan · full`); early exhaustion is red under `within`, amber under `full`.
+  A recorded 5-hour cap is shown after the policy, in the listing (`Claude pace, 5h resume`) and in the tile title
+  (`Claude · plan · pace · 5h hold`, shortened to `5h ⏵`/`5h ⏸` on a narrow tile, left out when even that does not fit).
 - **Budget gate**: while a family's verdict is `ask`, the Agent tool refuses its costly tiers (`savvy-fable`,
   `savvy-heavy`, `savvy-careful` for Claude; `savvy-codex-sol`, `savvy-codex-astra` for Codex) with a message that
   gives the projection, the reset and the way out. Cheaper tiers, other agents and the other family pass, and so
