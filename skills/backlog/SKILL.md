@@ -175,7 +175,8 @@ the highest-priority item, anything in a pending ledger. Full entries only when 
 
 1. Read the entry and its Doc in full. Restate plan + acceptance in one line; confirm scope if it is large or
    ambiguous.
-2. Status → `in-progress — <first step>`; mirror.
+2. Status → `in-progress — <first step>`; in the same change, turn a doc's list of three or more steps into the
+   phase table and run `phase-tables` — a table left for the close is a register that hides the progress; mirror.
 3. Implement with the project's own workflow (its CLAUDE.md, its planning and code-review skills). Keep Status and
    the phase table moving as steps land.
 4. **Verify** the way the preamble / CLAUDE.md says (build, tests, probes, a look at the result). What cannot run

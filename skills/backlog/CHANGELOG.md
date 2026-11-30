@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.13.2] - 2026-11-30
+- process: when an entry moves to in-progress, turn the doc's steps into the phase table and run phase-tables in the same change
+
+
 ## [1.13.1] - 2026-11-24
 - Antigravity plugin manifest and install line removed: the plugins run in Claude Code; Gemini is used only through savvy-flow's relay tier.
 
