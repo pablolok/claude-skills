@@ -71,6 +71,8 @@ task in a tree nobody else writes; never `danger-full-access`), resumes the same
 the git diff and the tests itself, and reports Codex usage from its small status snapshot. Use it for a second opinion
 from another model family, or to run work on OpenAI models. A Codex task is marked in the plan before it goes out: the
 code goes to a second vendor. Without the CLI the tier simply does not exist.
+A relay never does the task itself, however small: no Codex run, no result. On a capacity error (HTTP 503) it moves to
+the next model of its family only when the brief allows a fallback; otherwise it returns the error at once.
 Codex reads `AGENTS.md` and the project's `.agents/skills` on its own, but not Claude Code's skills or `CLAUDE.md`: the
 brief names each `SKILL.md` a task needs by absolute path, and Codex follows it.
 
@@ -132,8 +134,10 @@ own steps to the agents panel. Its budget summary paces the costly tiers against
 windows: while a family the user set to `within` has a projection that asks for their decision, its Agent calls at Fable, Heavy or Careful (Codex
 Sol or Astra) are refused until the user's yes is recorded (`decide`, or `/savvy-budget <family> once`), valid until
 the next reset. The default is the `pace` policy: a family nobody set refuses nothing for the budget, and the
-orchestrator keeps every window at or under 100 % by re-tiering, and never asks (`/savvy-budget <family> within` opts
-back into being asked). Without it those calls are skipped, and the pacing rules fall back to the host's plan usage.
+orchestrator keeps every window at or under 100 % by moving ready tasks to an allowed family with headroom, then
+re-tiering, and asks only once, at the start: how a 5-hour cap is handled (resume after it, or hold, recorded with
+`decide`) and, when Codex is signed in but not yet allowed, whether it may take tasks; `/savvy-budget <family> within`
+opts back into being asked. Without it those calls are skipped, and the pacing rules fall back to the host's plan usage.
 
 ## Tests
 

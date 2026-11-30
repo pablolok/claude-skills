@@ -77,7 +77,8 @@ that sends nearly every task to Claude while Codex has room is the failure this 
    so the families' weekly projections at reset come out close to one another, each at or under 100 %: the family with
    the most room takes the most. A family projected over 100 % takes nothing costly until it fits; a window marked
    `stale: true` is an old reading, so read it again (the `budget` tool) before planning on it, and
-   never take an old or reset window as full.
+   never take an old or reset window as full. During the flow, ready tasks move to an allowed family with headroom
+   before any tier is cut (`SKILL.md`, section 4).
 4. **Keep topics whole.** One family per topic (one worker's context is not rebuilt in another family): balance
    across topics, not inside one.
 5. **Say the split.** The plan you present gives the tasks per family (for example `Claude 3 · Codex 2`)

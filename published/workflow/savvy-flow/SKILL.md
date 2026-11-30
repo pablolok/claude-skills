@@ -16,6 +16,10 @@ Task from the user: $ARGUMENTS
 - **You are the session's model.** The orchestrator runs on the model and effort the user selected for the session: Fable when the session is on Fable, Opus when it is on Opus. Never switch the session's model or effort, and never propose another. The flow is designed around a strong model at high effort, but that is the user's call, not a precondition you check. You orchestrate: you do not take the workers' tasks yourself.
 - Worker agents must exist: `savvy-fable`, `savvy-heavy`, `savvy-careful`, `savvy-medium`, `savvy-light`, the Codex relays `savvy-codex-luna`, `savvy-codex-terra`, `savvy-codex-sol`, `savvy-codex-astra` (in `~/.claude/agents/`, or shipped with the savvy-flow plugin, in which case the Agent tool lists them as `savvy-flow:savvy-careful` and so on). If the Agent tool does not list them, stop and tell the user.
 - **Codex** (OpenAI models through the Codex CLI): one shell call at the start, `codex login status`. Signed in, the Codex tier (section 3) is available for the rest of the flow; missing or signed out, it does not exist and nothing else changes. A project instruction that keeps code away from other vendors removes it too.
+- **Ask once, at the start, in one batch** (with any question the plan needs, section 1 step 4): how a 5-hour cap is
+  handled (section 4, "A 5-hour cap is not a weekly risk"), and, when Codex is signed in but not yet allowed for this
+  work, whether it may take tasks (section 3, "The Codex tier"). These are the only budget questions under `pace`;
+  never hold work later to ask them.
 - **No Antigravity CLI.** Never launch `agy` from this flow, not even a sign-in or quota probe, and never route
   a task to Gemini or to any model served through an Antigravity sign-in: Google's consumer terms forbid another
   agent delegating work to a personal Antigravity login, and an account can be suspended for it.
@@ -44,10 +48,11 @@ Task from the user: $ARGUMENTS
   build, export, capture) on Medium or Light. One fresh worker per step, never one worker resumed for hours: a long
   context is rebought on every turn. Monitor usage continuously: read the `budget` summary at every worker return and
   every step, not only before costly launches, and keep each family's projected use at its reset at or under 100 %.
-  When a projection rises past it, cut a tier (Heavy → Careful → Medium, Sol → Terra), shrink briefs, run fewer workers
-  in parallel and prefer the family with headroom; if no cheaper path fits, pause costly work and tell the user the
-  projection and the reset time (section 4). Report the projection whenever it changes the plan. Under the `pace`
-  policy you do all of this yourself and never ask about the budget (section 4).
+  When a projection rises past it, first move the ready tasks to an allowed family with headroom (section 4), then cut
+  a tier (Heavy → Careful → Medium, Sol → Terra), shrink briefs and run fewer workers in parallel; pausing is the last
+  option, and a 5-hour cap follows the user's answer to the start question (section 4). Report the projection whenever
+  it changes the plan. Under the `pace` policy you do all of this yourself and ask about the budget only at the start
+  (section 0).
 - **A model or an effort the user sets wins over the tier's.** A general instruction (every agent on one model, every
   review at one effort) covers every task it describes, a specific one the tasks it names, and it holds until they
   change it: never ask again task by task. Setting Fable this way is the yes its rule asks for. Pass it as `model` /
@@ -133,16 +138,20 @@ none installed, this section does nothing** and the flow runs as the other secti
 2. Decide whether the task **touches design** (any visible UI, layout, visual hierarchy, copy that users see, interaction flow, colors/typography/spacing). If yes → go to section 2 before any implementation.
 3. Break the work into **tasks** with:
    - a clear, self-contained brief (what, where, constraints, definition of done, how to verify);
-   - explicit dependencies between tasks;
+   - explicit dependencies between tasks, from real ones only: the inputs it needs, the files it touches, the results
+     it reads, the merge order. The order in which the user listed the steps is not by itself a dependency:
+     independent steps run ahead in parallel, each in its own worktree when it writes, and are integrated in the
+     stated order;
    - a **topic**: the area the task works in (the files, the subsystem, the knowledge it must load);
    - a **tier** per task (section 3);
    - the **quality skills** it must load, when the session has any (section "Quality skills"), which may raise its tier.
 
    Then group by topic before delegating. Small tasks that share a topic and a tier become one brief for one worker:
    every fresh worker pays its fixed context again and re-reads the same files, so two near-identical workers cost
-   about twice one. Keep tasks apart only when they need different tiers, or are independent and long enough to be
-   worth running in parallel.
-4. Present the plan to the user in a compact form: numbered tasks, tier, dependency order. If any reading of the request would lead to materially different work, ask before delegating. Otherwise proceed.
+   about twice one. Keep same-topic tasks apart only when they need different tiers, or are independent and long
+   enough to be worth running in parallel.
+4. Present the plan to the user in a compact form: numbered tasks, tier, dependency order, and which steps run ahead of
+   the listed order and why. If any reading of the request would lead to materially different work, ask before delegating. Otherwise proceed.
 
 ## 1a. New project (greenfield)
 
@@ -214,12 +223,15 @@ Heuristics:
 
 Code and context go to a second vendor, OpenAI, under the user's own Codex sign-in. Use it for a second opinion, for a
 self-contained task the user wants done on OpenAI models, or to move work off the Claude limits when the user asks.
-Long repetitive execution (many rounds toward known targets) gains the most from that move: make it when the user has
-asked for it or set it as their default, never on your own.
+Long repetitive execution (many rounds toward known targets) gains the most from that move. Move code there only while
+Codex is **allowed** for this work: the user asked for it, set it as their standing default (balancing the
+families), or said yes in this flow; never on your own. Signed in but not yet allowed, it is asked once at the start
+(section 0), never later while work waits.
 - **Pick the intensity like a Claude tier**, the cheapest that gets it right: Luna for mechanical work, Terra for
   standard work, Sol for delicate or unfamiliar work and for second opinions, Astra for plans only, each launch on the user's yes. The
   relay picks the newest model of its family from Codex's own model list and sets the effort; a brief names a model
-  or an effort only when the user asked for one.
+  or an effort only when the user asked for one. A brief may allow a same-family fallback model: on a retryable
+  capacity error (HTTP 503) the relay then runs the next model of its family; without it, the relay returns the error.
 - A Codex task is marked as such in the plan you present before it is delegated, with its intensity.
 - The relay (`savvy-codex-<intensity>`) runs `codex exec` and returns what Codex did, checked:
   - a second opinion runs read-only (`-s read-only`, or `codex exec review` on the diff);
@@ -277,7 +289,9 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
 
 ## 4. Delegate
 
-- Use the Agent tool with `subagent_type` = the tier agent name exactly as the Agent tool lists it (`savvy-careful` or `savvy-flow:savvy-careful`). Run tasks in sequence through their topic's worker; start parallel workers only for tasks that are independent and long.
+- Use the Agent tool with `subagent_type` = the tier agent name exactly as the Agent tool lists it (`savvy-careful` or `savvy-flow:savvy-careful`). Small tasks of one topic run in sequence through that topic's worker;
+  independent tasks of different topics run in parallel, each in its own worktree when it writes, and are integrated in
+  the stated order (section 1).
 - **Pace the costly tiers against the plan's rolling usage windows.** Before starting or resuming a long worker at
   Fable, Heavy or Careful (Codex Sol or Astra for Codex's own windows), read the `budget` summary returned by the
   progress tool; its read-only `budget` tool can refresh your view without changing the bar. Its `estimates` line,
@@ -286,26 +300,38 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
   (percent at reset or when it runs out), the reset and that estimate; the Agent tool refuses those tiers until the
   answer is recorded. On a yes, record it with the `decide` tool, quoting their words (it holds until the family's
   next reset; `/savvy-budget <family> once` is the user's own way); never record a yes they did not give: a yes is the user's reply to THIS block, never an earlier sentence, and the tool refuses words said before the gate's refusal. Otherwise
-  move the work to the other family or a cheaper tier, or pace it. Under `full`, continue, pacing only the short
-  window. The policy is the user's: set `full` or `within` with `/savvy-budget` only when they say so, never on your
-  own. With the short window high (say, past half), run one costly worker per family at a time and keep the cheaper
+  move the work to an allowed family with headroom, then to a cheaper tier; holding is the last option. Under `full`,
+  continue; a 5-hour cap follows the user's start answer (below). The policy is the user's: set `full` or `within`
+  with `/savvy-budget` only when they say so, never on your own. With the short window high (say, past half), run one costly worker per family at a time and keep the cheaper
   tiers beside it. If the summary is unavailable, use the host's plan usage or the last relay report.
   Fable and Codex Astra have their own gate, whatever the verdict: see section "Models".
-- **Under `pace`, the default, the budget is yours to keep, never to ask about.** A family the user never set is on
-  `pace`; `within` is what a user sets (`/savvy-budget <family> within`) to be asked. If they set `within` and later
+- **Under `pace`, the default, the budget is yours to keep, never to ask about** beyond the start questions (section
+  0). A family the user never set is on `pace`; `within` is what a user sets (`/savvy-budget <family> within`) to be
+  asked. If they set `within` and later
   say work should go on inside the budget without being asked, record their words with `decide` (family and
   `policy: "pace"`, quoted like any yes). A stored policy holds until the user changes it. The gate stops refusing costly
   tiers for the budget (the Fable and Astra gate is unchanged: each launch still needs its own yes). Keep every family's
   5-hour and weekly projection at or under 100 %, the week aimed at 90-100 % at its reset, by yourself:
   - read the summary at every worker return; a `retier` verdict carries an `advice`, act on it before the next launch;
-  - cut tiers (Heavy → Careful → Medium, Sol → Terra → Luna; with quality skills, code stops at Careful or Terra,
+  - at every read, list the open tasks with no unmet dependency. When a family nears or projects over its cap and
+    another **allowed** family has headroom (its own windows at or under 100 %), move those tasks there first, at the
+    floor the quality skills allow (code at Terra or above with the skill paths), before cutting tiers, keeping
+    topics whole where you can (`references/routing.md`, "Balancing the families"). No allowed family with headroom
+    stays idle while such tasks wait. Allowed means the user asked for that family, set it as a standing default
+    (balancing), or said yes in this flow (section 3); with none, go on to the cuts;
+  - then cut tiers (Heavy → Careful → Medium, Sol → Terra → Luna; with quality skills, code stops at Careful or Terra,
     section "Quality skills"); use a costly tier only where only it can do the step
     (a tool or a depth no cheaper tier has); run one costly worker at a time; shrink briefs;
-  - move work to the other family only while that family's own windows stay at or under 100 %;
   - a `spend` verdict (week under 90 % with the reset under two days away) means room: raise a tier or run more in
     parallel for work that is waiting;
-  - when nothing fits, pace: hold the costly work until the short window resets and carry on with what fits, rather
-    than asking.
+  - when nothing fits, pausing is the last option: a 5-hour cap follows the user's answer (next rule), and only the
+    week holds costly work by itself (its own rule, below).
+- **A 5-hour cap is not a weekly risk.** At the start (section 0) ask how a 5-hour cap is handled and record the answer
+  for each family in use with `decide({ family, cap: "resume" | "hold", answer: "<their words>" })`; the budget
+  summary's `fiveHour` window then carries `cap: "resume" | "hold" | null`, and its `retier` advice follows it. When
+  only the 5-hour window would be exceeded and the work is resumable, relocate it (above); otherwise proceed, and a
+  worker stopped by the cap is resumed after the reset (below: resumed, not redone). Hold only when the user chose
+  `hold`. The weekly window keeps its scarcer-budget rules.
 - **Report the budget in the user's local time, to the minute.** Whenever you give the budget to the user (an `ask`,
   a status, the close), write one compact line per window of each family you report (5-hour and weekly): the percent
   used, the time it runs out at the current pace (when it does not before the reset, the percent projected at reset)
@@ -318,9 +344,9 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
 - **A week projected past its limit is the scarcer budget**, even under `full`: a short window comes back in hours,
   the week in days. While it lasts, take that family's legwork one tier down (Careful work to Medium with a precise
   brief, Medium to Light), and ask before every Fable or Codex Astra task, whatever was said for the short window (those tiers are plans only in any case).
-  When the Claude week is the one running out and Codex is signed in with room in its own week, offer the Codex tier
-  for self-contained tasks (Terra or Sol at their usual sizes); it moves code to another vendor, so it runs only
-  with the user's yes (section 3).
+  When the Claude week is the one running out and Codex is allowed (section 3) with room in its own week, move
+  self-contained tasks there (Terra or Sol at their usual sizes); not allowed, it stays out: the start question was
+  the one ask (section 0).
 - **A worker stopped by a usage limit is resumed, not redone.** A `rate_limit` failure (HTTP 429) leaves the
   worker's context intact: take the reset from the error or the `budget` summary and resume the same worker at that
   time (SendMessage, same title, "continue from where you stopped"), through the host's wake-up or scheduling tool
@@ -330,10 +356,16 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
   what reads much to return little: a visual review goes to a worker that captures the screens and reports against
   your checklist in text, and you open the images where the report leaves a doubt (the verdict stays yours,
   section 2); a read-only audit driven by a script or a checklist (search for patterns, run checkers, compare files)
-  fits Medium. Keep your own reading to the diffs and the verdicts.
-- Each brief must be self-contained: the worker has no access to this conversation. Include file paths, the decided design specs, constraints from CLAUDE.md that matter, and the exact verification expected. Spell out any word that has two
+  fits Medium. Keep your own reading to the reports, the diff hunks your verdict needs, and the verdicts: every
+  check goes in a brief (section 5).
+- Each brief must be self-contained: the worker has no access to this conversation. Include file paths, the decided design specs, constraints from CLAUDE.md that matter, and the exact verification expected: each check is a required verification whose evidence the report carries (a
+  query and its result, a diff comparison, a re-run with exit code and totals). Spell out any word that has two
   readings in the task's domain (a view or a part, a field or a column) in words that have only one: the worker
   cannot ask what you meant and takes the reading nearest to hand.
+- **Preflight a recipe before its brief.** Before launching a brief that executes a recipe or a script on given
+  inputs, run a cheap preflight (one command, or a Light or Medium worker): the input files against the recipe's own
+  rules, the target records against the known constraints of the tool or app (required fields, states,
+  permissions). The brief carries the preflight's result; its questions go to the user first, all together.
 - A task that drives a connected tool (an MCP server, an app) is routed and briefed by section "Connected tools":
   mechanical work from a recipe to Tools (or Codex Luna/Terra when Codex has the tool), investigation to Careful or
   Heavy, never Light or Medium, whose lean tools have none.
@@ -357,7 +389,8 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
 - Before delegating a task, check that nobody else already holds it — other people's open pull requests, branches and
   coordination notes when the work is shared; a duplicate is found only after both copies are done.
 - Parallel workers share one machine: anything that measures time (benchmarks, timing probes) runs alone, and each
-  worker runs only the tests of what it touched — the full suite runs once, by the orchestrator, before merging.
+  worker runs only the tests of what it touched — the full suite runs once, by the orchestrator, before merging, its
+  log saved to a file and only the exit code, totals and failures read.
   Parallel full runs turn correct timing-sensitive tests into timeouts. That run also builds: if a live preview or
   device test is serving the working tree's build output, run it in a copy of the final tree (a spare worktree with
   the same diff, compared line by line) so the build does not swap the files under the test.
@@ -402,7 +435,7 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
 - **Never wait idle on a reviewer.** A review agent (the project's reviewer or auditor, or a worker asked for a
   review) gets a narrow brief: the diff, the files it touches and the questions to answer, never a new investigation
   of what the workers already verified or a re-check of every reference. It runs in the background, and meanwhile
-  you do everything that does not depend on its verdict: tracker updates, counts, read-only checks, the commit
+  you do everything that does not depend on its verdict: tracker updates, the commit
   message, the next brief. After the fixes, resume the same reviewer for a targeted check of those points only; a
   fresh full review only when the scope changed.
 - **Stop what checks code that is about to change.** When the user changes the request while a review, an audit or a
@@ -415,11 +448,15 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
 Treat every worker report as a claim to be checked, not a fact.
 
 For each returned task:
-1. Read the actual diff/files, not just the report.
+1. Read the report and the diff hunks your judgment needs, never the report alone.
 2. Check against the brief: scope creep, missing parts, silent assumptions, design deviations, and the quality skills
    it required against the ones the report says were loaded (section "Quality skills").
 3. Look for what a careful reviewer would catch: edge cases, error paths, broken invariants, regressions in neighbouring code, missing verification.
-4. Re-run the verification yourself when it is cheap (build, tests, a quick preview) or when the report is vague.
+4. Every check is the worker's: its brief required each verification with its evidence in the report (a query and
+   its result, a diff comparison, a re-run with exit code and totals). Evidence missing or vague, or a doubt about it,
+   goes back to a cheap worker (Light or Medium) as a targeted check, not to your own tools. The exceptions stay
+   yours: the single full suite before a merge or commit (section 4), the diff review and the final gates (section
+   "Quality skills"), and the visual verdict (section 2).
 5. **A conflict the worker flags** (the reference against a gauge, two sources, two views), and any other choice that
    is the user's, goes to the user with the evidence: the picture and both readings. Never settle it yourself, even
    when one side looks right: a conflict settled silently is built on until the user finds it in the result.

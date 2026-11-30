@@ -1,19 +1,20 @@
 # savvy-flow — backlog
 
 Orchestration problems observed in real runs, to fix in the skill. Each entry: what happened, why it is a defect,
-and the direction of the fix. Nothing here is implemented yet.
+and the direction of the fix. Every entry is implemented in the skill; the entries stay as the record of why
+those rules exist.
 
 Gemini and Antigravity (`agy`) are never integrated into savvy-flow: no entry here routes work to them, and none is
 ever to be added (see "No Antigravity CLI" in `SKILL.md`).
 
 | ID   | Status | Title                                                                      |
 | ---- | ------ | -------------------------------------------------------------------------- |
-| SF-1 | open   | A family with headroom stays idle while the session's family nears its cap |
-| SF-2 | open   | Independent tasks are serialized because the user listed them in order     |
-| SF-3 | open   | The orchestrator does legwork on the most expensive model                  |
-| SF-4 | open   | Briefs are launched without a preflight of their inputs                    |
-| SF-5 | open   | Costly work is held for a reset the user did not ask to wait for           |
-| SF-6 | open   | A relay does the task itself instead of running its external model         |
+| SF-1 | done   | A family with headroom stays idle while the session's family nears its cap |
+| SF-2 | done   | Independent tasks are serialized because the user listed them in order     |
+| SF-3 | done   | The orchestrator does legwork on the most expensive model                  |
+| SF-4 | done   | Briefs are launched without a preflight of their inputs                    |
+| SF-5 | done   | Costly work is held for a reset the user did not ask to wait for           |
+| SF-6 | done   | A relay does the task itself instead of running its external model         |
 
 ## SF-1 — A family with headroom stays idle while the session's family nears its cap
 

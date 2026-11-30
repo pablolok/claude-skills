@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.30.0] - 2026-11-30
+- budget advice per window moves ready work to a family with headroom first; the 5-hour window carries cap, recorded with decide cap (resume or hold)
+
+
 ## [1.29.0] - 2026-11-29
 - Gemini and agy removed from the panel: families, rows, gates, figures, types and status readers
 

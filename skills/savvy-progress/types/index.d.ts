@@ -100,6 +100,8 @@ export type PlanUsage = { fiveHour?: PlanWindow; week?: PlanWindow }
 export type PlanFamily = 'claude' | 'codex'
 export type PlanWindowKey = keyof PlanUsage
 export type BudgetPolicy = 'within' | 'full' | 'pace'
+/** How the user wants a family's 5-hour cap handled: resume stopped workers after the reset, or hold costly work until it. */
+export type FiveHourCap = 'resume' | 'hold'
 /** spentUsd: the family's estimated session spend when the reading was taken, when known. */
 export type UsageSample = { at: number; percentUsed: number; spentUsd?: number }
 export type WindowHistory = { resetsAt?: string; samples: UsageSample[] }
@@ -121,6 +123,8 @@ export type WindowBudget = {
   verdict: 'ok' | 'over' | 'ask' | 'retier' | 'spend'
   /** Under pace, with retier or spend: what to do about it. */
   advice?: string
+  /** fiveHour only: the user's recorded way to handle the 5-hour cap, null when not recorded; absent on week. */
+  cap?: FiveHourCap | null
   /** When the provider reported this reading (ISO), null when unknown. */
   readAt: string | null
   /** Older than half an hour: shown with its age and no projection (so verdict ok) until a fresh reading, unless already at 100 %. */
@@ -156,6 +160,8 @@ export type UsageReadings = {
   /** Bounded observations and user-owned policies persist with the usage atom. */
   history?: Partial<Record<PlanFamily, PlanHistory>>
   policies?: Partial<Record<PlanFamily, BudgetPolicy>>
+  /** The user's standing word on the 5-hour cap, kept like a policy until they change it. */
+  caps?: Partial<Record<PlanFamily, FiveHourCap>>
   decisions?: Partial<Record<PlanFamily, BudgetDecision>>
   topTiers?: Record<string, TopTierPermit>
   /** The most recent refusal per family (budget gate) and per top tier (top-tier gate). */

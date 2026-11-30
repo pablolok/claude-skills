@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, CommandRunInput, EngineInterface, Register, SessionMessage, SessionRateLimit } from 'claude-code'
 
-import type { AgentRun, BudgetPolicy, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, Flow, ModelHints, Panel, Phase, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, TierEstimates, UsageReadings, WindowHistory } from '../types'
+import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, Flow, ModelHints, Panel, Phase, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, TierEstimates, UsageReadings, WindowHistory } from '../types'
 import { readsAsRecipe, saysWhyNotTools } from './fit'
 import { CLAY, INK, codexBadge, codexBody, crabBody, pixels, stamp, withBody } from './sprite'
 import type { Fill } from './sprite'
@@ -118,6 +118,9 @@ const STRINGS = {
     decided: (family: string, until: string) => `ok: ${family} go until ${until}`,
     pacing: (family: string) => `ok: ${family} pace`,
     badPolicy: 'policy must be pace',
+    capped: (family: string, cap: string) => `ok: ${family} 5h cap ${cap}`,
+    badCap: 'cap must be resume or hold',
+    mixedCap: 'cap is recorded alone, never with tier or policy',
     agentsInfo: 'Show or hide the panel of subagents: running, finished and planned, with model, context, cost and time',
     savvyTheme: "Pick the figures' theme (a holiday, a period, a season, classic) or auto for the calendar; no name lists them",
     themeHint: '[theme|auto]',
@@ -218,6 +221,9 @@ const STRINGS = {
     decided: (family: string, until: string) => `ok: ${family} via libera fino a ${until}`,
     pacing: (family: string) => `ok: ${family} ritmo`,
     badPolicy: 'policy deve essere pace',
+    capped: (family: string, cap: string) => `ok: ${family} limite 5h ${cap}`,
+    badCap: 'cap deve essere resume o hold',
+    mixedCap: 'cap si registra da solo, mai con tier o policy',
     agentsInfo: 'Mostra o nasconde il pannello dei sottoagenti: in corso, finiti e pianificati, con modello, contesto, costo e tempo',
     savvyTheme: 'Sceglie il tema delle figure (una festa, un periodo, una stagione, classico) o auto per il calendario; senza nome li elenca',
     themeHint: '[tema|auto]',
@@ -832,13 +838,29 @@ export const projectPlanWindow = (value: PlanWindow | undefined, key: PlanWindow
     pace: recent === undefined ? 'average' : 'recent', fits }
 }
 
-// Under pace the orchestrator re-tiers by itself: over 100% it cuts, a week under 90% near its reset has room.
+// Under pace the orchestrator re-tiers by itself: over 100% it moves work first, a week under 90% near its reset has room.
 const PACE_SPEND_BELOW = 90
 const PACE_SPEND_WITHIN_MS = 2 * 1440 * MINUTE_MS
+// The week is the scarce budget; a 5-hour cap is recoverable, since the flow resumes a stopped worker after the reset.
 const PACE_ADVICE = {
-  retier: 'Projection over 100%: cut a tier, shrink briefs, run fewer workers in parallel; move work to the family with headroom only if that family\'s own windows stay at or under 100%.',
+  weekRetier: 'Weekly projection over 100%: first move ready tasks (no unmet dependency) to a family with headroom whose own windows stay at or under 100%; then cut a tier, shrink briefs, run fewer workers in parallel.',
+  fiveHourResume: '5-hour projection over 100%: first move ready tasks (no unmet dependency) to a family with headroom whose own windows stay at or under 100%; otherwise proceed, and resume the stopped workers after the 5-hour reset (cap: resume).',
+  fiveHourHold: '5-hour projection over 100%: first move ready tasks (no unmet dependency) to a family with headroom whose own windows stay at or under 100%; otherwise hold costly work until the 5-hour reset (cap: hold).',
+  fiveHourUnset: '5-hour projection over 100%: first move ready tasks (no unmet dependency) to a family with headroom whose own windows stay at or under 100%; otherwise ask the user once how a 5-hour cap is handled (resume stopped workers after the reset, or hold costly work until it) and record their words with decide cap.',
   spend: 'Weekly projection under 90% with the reset under two days away: room to use more.',
 } as const
+const FIVE_HOUR_CAPS: readonly FiveHourCap[] = ['resume', 'hold']
+const FIVE_HOUR_RETIER: Readonly<Record<FiveHourCap, string>> = { resume: PACE_ADVICE.fiveHourResume, hold: PACE_ADVICE.fiveHourHold }
+// Each window's retier advice; only the 5-hour window reads the user's cap, and only it carries the cap.
+const RETIER_ADVICE: Readonly<Record<PlanWindowKey, (cap: FiveHourCap | null) => string>> = {
+  fiveHour: cap => cap ? FIVE_HOUR_RETIER[cap] : PACE_ADVICE.fiveHourUnset,
+  week: () => PACE_ADVICE.weekRetier,
+}
+const CAPPED_WINDOWS: ReadonlySet<PlanWindowKey> = new Set<PlanWindowKey>(['fiveHour'])
+const budgetCap = (usage: UsageReadings, family: PlanFamily): FiveHourCap | null => usage.caps?.[family] ?? null
+
+const paceAdvice = (key: PlanWindowKey, verdict: WindowBudget['verdict'], cap: FiveHourCap | null): string | undefined =>
+  verdict === 'retier' ? RETIER_ADVICE[key](cap) : verdict === 'spend' ? PACE_ADVICE.spend : undefined
 
 const windowVerdict = (policy: BudgetPolicy, key: PlanWindowKey, value: PlanWindow, projection: PlanProjection | undefined, at: number): WindowBudget['verdict'] => {
   if (!projection) return 'ok'
@@ -857,6 +879,7 @@ export const budgetSummary = (usage: UsageReadings, at: number): BudgetSummary =
   const summary: BudgetSummary = { claude: {}, codex: {} }
   for (const family of PLAN_FAMILIES) {
     const policy = budgetPolicy(usage, family)
+    const cap = budgetCap(usage, family)
     const readAt = usage[READ_AT[family]]
     const stale = isStale(readAt, at)
     for (const key of PLAN_WINDOWS) {
@@ -866,12 +889,13 @@ export const budgetSummary = (usage: UsageReadings, at: number): BudgetSummary =
       // usage only grows); a passed reset is a new window whose reset is unknown.
       const projection = stale && value.percentUsed < 100 ? undefined : projectPlanWindow(value, key, at, usage.history?.[family]?.[key])
       const verdict = windowVerdict(policy, key, value, projection, at)
+      const advice = paceAdvice(key, verdict, cap)
       const reset = isReset(value, at)
       summary[family][key] = { used: reset ? 0 : value.percentUsed, resetsAt: reset ? null : value.resetsAt ?? null,
         projectedAtReset: projection?.projectedAtReset ?? null, exhaustsAt: projection?.exhaustsAt ?? null,
         pace: projection?.pace ?? null, policy, verdict,
         readAt: readAt === undefined || !Number.isFinite(readAt) ? null : new Date(readAt).toISOString(), stale,
-        ...(verdict === 'retier' || verdict === 'spend' ? { advice: PACE_ADVICE[verdict] } : {}) }
+        ...(advice ? { advice } : {}), ...(CAPPED_WINDOWS.has(key) ? { cap } : {}) }
     }
   }
   return summary
@@ -2055,10 +2079,13 @@ async function recordTopTier($: EngineInterface, e: Record<string, unknown>): Pr
 async function recordDecision($: EngineInterface, e: Record<string, unknown>): Promise<{ result: string } | { deny: string }> {
   // A worker cannot open the gate it is held by: only the main session records the user's answer.
   if (e.agentId) return { result: tr().ignoredDecision }
+  if (e.cap !== undefined && (e.tier !== undefined || e.policy !== undefined)) return { deny: tr().mixedCap }
   if (e.tier !== undefined) return recordTopTier($, e)
   const family = PLAN_FAMILIES.find(value => value === e.family)
   if (!family) return { deny: tr().badFamily }
   if (e.policy !== undefined && e.policy !== 'pace') return { deny: tr().badPolicy }
+  const cap = FIVE_HOUR_CAPS.find(value => value === e.cap)
+  if (e.cap !== undefined && !cap) return { deny: tr().badCap }
   if (typeof e.answer !== 'string' || !e.answer.trim()) return { deny: tr().badAnswer }
   const fault = await quoteFault($, e.answer, (await read($, usageReadings)).refusals?.families?.[family])
   if (fault) return { deny: fault }
@@ -2067,6 +2094,11 @@ async function recordDecision($: EngineInterface, e: Record<string, unknown>): P
     // The user's standing word: the policy persists until they change it, unlike a yes that ends at a reset.
     await update($, usageReadings, prev => ({ ...prev, policies: { ...prev.policies, [family]: 'pace' } }))
     return { result: tr().pacing(FAMILY_NAME[family]) }
+  }
+  if (cap) {
+    // Like a policy, the user's word on the 5-hour cap persists until they change it.
+    await update($, usageReadings, prev => ({ ...prev, caps: { ...prev.caps, [family]: cap } }))
+    return { result: tr().capped(FAMILY_NAME[family], cap) }
   }
   await update($, usageReadings, prev => decideBudget(prev, family, at, 'orchestrator', e.answer as string))
   return { result: tr().decided(FAMILY_NAME[family], (await read($, usageReadings)).decisions![family]!.until) }
@@ -2088,7 +2120,7 @@ export const register: Register = (on, options) => {
         'Returns a string: an ok: acknowledgement first, then a budget: line with compact JSON per family/window ' +
         '(used, resetsAt, projectedAtReset, exhaustsAt, pace, policy, verdict). ' +
         'A verdict of ask needs the user\'s decision before long work (the Agent tool refuses a costly tier of that family until it is recorded); over is accepted by full policy; ' +
-        'under pace the verdict is retier (projection over 100%, with an advice string: re-tier, never ask) or spend (weekly under 90% with the reset under two days away). ' +
+        'under pace the verdict is retier (projection over 100%, with an advice string per window: move ready work to a family with headroom first) or spend (weekly under 90% with the reset under two days away); fiveHour also carries cap (resume, hold, or null when not recorded). ' +
         'Once a tier has finished runs, a third line, estimates:, gives its mean cost and share of each window. ' +
         'A call that sets tasks ends with the routing card, which tier takes what: re-tier each open task against it before its launch. ' +
         'For the main session only: a call from a subagent is ignored (workers report with `step`).',
@@ -2139,7 +2171,7 @@ export const register: Register = (on, options) => {
     await $.tool.register({
       name: 'budget',
       description: 'Read the current budget summary per family (claude, codex) and window (fiveHour, week), without changing the progress bar. ' +
-        'Returns a string: a budget: line with compact JSON containing used, resetsAt, projectedAtReset, exhaustsAt, pace, policy and verdict (ok, over, ask, retier, spend) and, for retier and spend, an advice string. ' +
+        'Returns a string: a budget: line with compact JSON containing used, resetsAt, projectedAtReset, exhaustsAt, pace, policy and verdict (ok, over, ask, retier, spend), for retier and spend an advice string, and on fiveHour cap (resume, hold or null). ' +
         'Null projection fields mean no estimate yet; ask needs the user\'s decision before long work. Policies are set by /savvy-budget, or by decide with policy pace. ' +
         'Once a tier has finished runs, a second line, estimates:, gives per tier the runs, their mean cost in USD and that cost as a percent of each Claude window (null until observed).',
       inputSchema: { type: 'object', properties: {}, required: [] },
@@ -2152,13 +2184,16 @@ export const register: Register = (on, options) => {
         "With tier (fable or astra) it instead records the user's yes to launching that top tier, which is for PLANS only: it holds for one launch " +
         'or resume by default, uses sets a number or "session" when the user\'s words allow more; it does not open the budget gate. ' +
         'With policy "pace" (and family) it instead records the user\'s standing word to keep working inside the budget by re-tiering, ' +
-        'without asking: the family\'s policy becomes pace and stays until the user changes it with /savvy-budget; answer quotes their words.',
+        'without asking: the family\'s policy becomes pace and stays until the user changes it with /savvy-budget; answer quotes their words. ' +
+        'With cap "resume" or "hold" (and family; never with tier or policy) it instead records how the user wants that family\'s 5-hour cap handled: ' +
+        'resume stopped workers after the reset, or hold costly work until it; it persists like policy, and answer quotes their words.',
       inputSchema: {
         type: 'object',
         properties: {
           family: { type: 'string', enum: [...PLAN_FAMILIES] },
           answer: { type: 'string', description: "The user's own words that said yes." },
           policy: { type: 'string', enum: ['pace'], description: 'Record the pace policy for the family, from the user\'s own words; it persists.' },
+          cap: { type: 'string', enum: [...FIVE_HOUR_CAPS], description: 'How the family\'s 5-hour cap is handled, from the user\'s own words; it persists. Not with tier or policy.' },
           tier: { type: 'string', enum: ['fable', 'astra'], description: 'Top tier the yes is for; Fable and Astra are for plans only.' },
           uses: { description: 'With tier: launches or resumes the yes covers; 1 by default, or "session".', oneOf: [{ type: 'integer', minimum: 1 }, { type: 'string', enum: ['session'] }] },
         },

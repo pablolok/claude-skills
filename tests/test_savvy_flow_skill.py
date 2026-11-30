@@ -159,6 +159,23 @@ class TestWorkers(unittest.TestCase):
         self.assertIn("`codex exec --json resume <session id> -o <last.md> - < <prompt> 2> <stderr> | node <root>/scripts/codex-status.mjs <new name> <resolved slug> > <log>`", body)
         self.assertIn("`codexStatus: <name>`", body, "the relay declares its status file to the agents panel")
 
+    def test_a_relay_never_does_the_task_itself(self) -> None:
+        # A relay judged a dictated edit too small for Codex, made it in its own shell and spent the session's quota.
+        for name in CODEX_RELAYS:
+            with self.subTest(relay=name):
+                body = _flat(_read(PUBLISHED / "agents" / f"{name}.md"))
+                self.assertIn("You never do the task yourself, however small: no Codex run means no result", body)
+
+    def test_a_relay_falls_back_on_a_capacity_error_only_when_the_brief_allows_it(self) -> None:
+        # A relay retried a 503 identically and stopped; the orchestrator then had to pick another model by hand.
+        for name in CODEX_RELAYS:
+            with self.subTest(relay=name):
+                body = _flat(_read(PUBLISHED / "agents" / f"{name}.md"))
+                self.assertIn("when the brief allows a fallback model, run the task again on the next model of your "
+                              "family", body)
+                self.assertIn("return at once with the error, never after a second identical attempt", body)
+        self.assertIn("A brief may allow a same-family fallback model", _flat(_read(PUBLISHED / "SKILL.md")))
+
     def test_every_worker_closes_its_step_count_before_reporting(self) -> None:
         # The report itself is rarely reported as a step: without a closing call a finished worker stays at 5/7.
         for name in WORKERS:
@@ -387,6 +404,55 @@ class TestHostTools(unittest.TestCase):
         self.assertIn("are UTC (`...Z`): read the machine's local time and offset first", self.text)
         self.assertIn("never present a UTC time as local", self.text)
         self.assertLess(self.text.index("## 4. Delegate"), self.text.index("**Report the budget in the user's local"))
+
+
+class TestPlanningAndBudget(unittest.TestCase):
+    """Rules drawn from real runs: work waited on a capped family, followed the listed order, was checked on the
+    orchestrator's own model, met constraints a preflight would have found, and was held for a reset nobody asked
+    to wait for."""
+
+    def setUp(self) -> None:
+        self.text = _flat(_read(PUBLISHED / "SKILL.md"))
+
+    def test_ready_tasks_move_to_an_allowed_family_with_headroom_before_tiers_are_cut(self) -> None:
+        self.assertIn("at every read, list the open tasks with no unmet dependency", self.text)
+        self.assertIn("move those tasks there first, at the floor the quality skills allow", self.text)
+        self.assertIn("No allowed family with headroom stays idle while such tasks wait.", self.text)
+        self.assertIn("first move the ready tasks to an allowed family with headroom (section 4), then cut a tier",
+                      self.text)
+        self.assertNotIn("move work to the other family only while", self.text)
+
+    def test_a_signed_in_codex_not_yet_allowed_is_asked_about_once_at_the_start(self) -> None:
+        self.assertIn("Move code there only while Codex is **allowed** for this work", self.text)
+        self.assertIn("**Ask once, at the start, in one batch**", self.text)
+        self.assertIn("never hold work later to ask them", self.text)
+        self.assertNotIn("offer the Codex tier for self-contained tasks", self.text)
+
+    def test_dependencies_come_from_real_inputs_never_from_the_listed_order(self) -> None:
+        self.assertIn("The order in which the user listed the steps is not by itself a dependency", self.text)
+        self.assertIn("which steps run ahead of the listed order and why", self.text)
+        self.assertIn("independent tasks of different topics run in parallel", self.text)
+        self.assertNotIn("start parallel workers only for tasks that are independent and long", self.text)
+
+    def test_every_check_goes_to_a_worker_with_its_evidence_in_the_report(self) -> None:
+        self.assertIn("each check is a required verification whose evidence the report carries", self.text)
+        self.assertIn("goes back to a cheap worker (Light or Medium) as a targeted check, not to your own tools",
+                      self.text)
+        self.assertIn("its log saved to a file and only the exit code, totals and failures read", self.text)
+        self.assertNotIn("Re-run the verification yourself when it is cheap", self.text)
+
+    def test_a_recipe_is_preflighted_before_its_brief_is_launched(self) -> None:
+        self.assertIn("**Preflight a recipe before its brief.**", self.text)
+        self.assertIn("the target records against the known constraints of the tool or app (required fields, states, "
+                      "permissions)", self.text)
+        self.assertIn("its questions go to the user first, all together", self.text)
+
+    def test_a_5_hour_cap_follows_the_user_s_answer_and_is_never_a_silent_hold(self) -> None:
+        self.assertIn("**A 5-hour cap is not a weekly risk.**", self.text)
+        self.assertIn('`decide({ family, cap: "resume" | "hold", answer: "<their words>" })`', self.text)
+        self.assertIn('`fiveHour` window then carries `cap: "resume" | "hold" | null`', self.text)
+        self.assertIn("Hold only when the user chose `hold`.", self.text)
+        self.assertNotIn("hold the costly work until the short window resets", self.text)
 
 
 class TestThemes(unittest.TestCase):

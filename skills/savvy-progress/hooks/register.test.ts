@@ -2918,12 +2918,12 @@ test('the budget summary exposes per-window values and user policy verdicts', ()
   expect(budgetSummary(usage, BUDGET_AT)).toEqual({
     claude: {
       fiveHour: { used: 60, resetsAt: budgetWindow().resetsAt, projectedAtReset: 120,
-        exhaustsAt: new Date(BUDGET_AT + 100 * MINUTE).toISOString(), pace: 'average', policy: 'within', verdict: 'ask', readAt: null, stale: false },
+        exhaustsAt: new Date(BUDGET_AT + 100 * MINUTE).toISOString(), pace: 'average', policy: 'within', verdict: 'ask', readAt: null, stale: false, cap: null },
       week: { used: 20, resetsAt: budgetWindow(20, 'week').resetsAt, projectedAtReset: 40, exhaustsAt: null, pace: 'average', policy: 'within', verdict: 'ok', readAt: null, stale: false },
     },
     codex: {
       fiveHour: { used: 60, resetsAt: budgetWindow().resetsAt, projectedAtReset: 120,
-        exhaustsAt: new Date(BUDGET_AT + 100 * MINUTE).toISOString(), pace: 'average', policy: 'full', verdict: 'over', readAt: null, stale: false },
+        exhaustsAt: new Date(BUDGET_AT + 100 * MINUTE).toISOString(), pace: 'average', policy: 'full', verdict: 'over', readAt: null, stale: false, cap: null },
       week: { used: 20, resetsAt: budgetWindow(20, 'week').resetsAt, projectedAtReset: 40, exhaustsAt: null, pace: 'average', policy: 'full', verdict: 'ok', readAt: null, stale: false },
     },
   })
@@ -2932,7 +2932,7 @@ test('the budget summary exposes per-window values and user policy verdicts', ()
 test('budget summary leaves absent windows out and unknown projections null', () => {
   expect(budgetSummary({ statuses: {} }, BUDGET_AT)).toEqual({ claude: {}, codex: {} })
   expect(budgetSummary({ statuses: {}, claude: { fiveHour: { percentUsed: 12 } }, codex: { week: budgetWindow(90, 'week', 10081) } }, BUDGET_AT)).toEqual({
-    claude: { fiveHour: { used: 12, resetsAt: null, projectedAtReset: null, exhaustsAt: null, pace: null, policy: 'pace', verdict: 'ok', readAt: null, stale: false } },
+    claude: { fiveHour: { used: 12, resetsAt: null, projectedAtReset: null, exhaustsAt: null, pace: null, policy: 'pace', verdict: 'ok', readAt: null, stale: false, cap: null } },
     // A passed reset is a new window: nothing used yet, its reset not known until the next reading.
     codex: { week: { used: 0, resetsAt: null, projectedAtReset: null, exhaustsAt: null, pace: null, policy: 'pace', verdict: 'ok', readAt: null, stale: false } },
   })
@@ -3586,7 +3586,6 @@ test('under pace the gate never refuses a costly tier for the budget, whatever t
 test('under pace a projection over 100 is retier with advice, a weekly one under 90 near its reset is spend, the rest ok', () => {
   const summary = budgetSummary(paceUsage(), BUDGET_AT).claude
   expect(summary.fiveHour).toMatchObject({ policy: 'pace', projectedAtReset: 120, verdict: 'retier' })
-  expect(summary.fiveHour?.advice).toMatch(/tier/)
   expect(summary.fiveHour?.advice).toMatch(/headroom/)
   // Week 20% used 5040 min in projects to 40%, but its reset is 3.5 days away: ok.
   expect(summary.week).toMatchObject({ verdict: 'ok' })
@@ -3644,6 +3643,87 @@ test('the decide tool records pace from the user words, and it survives a reset'
   const later = recordPlanUsage(state.usage(), 'claude', { fiveHour: budgetWindow(5, 'fiveHour', 10) }, BUDGET_AT + 301 * MINUTE)
   expect(later.policies).toEqual({ claude: 'pace', codex: 'within' })
   expect(budgetSummary(later, BUDGET_AT + 301 * MINUTE).claude.fiveHour?.policy).toBe('pace')
+})
+
+// Advice by window: the week is the scarce budget, a 5-hour cap is recoverable after its reset.
+const MOVE_FIRST = /: first move ready tasks \(no unmet dependency\) to a family with headroom whose own windows stay at or under 100%; /
+const paceFiveHour = (over: Partial<UsageReadings> = {}) => budgetSummary(paceUsage(over), BUDGET_AT).claude.fiveHour
+
+test('under pace a weekly projection over 100 advises moving ready tasks first, then cutting a tier', () => {
+  const usage: UsageReadings = { statuses: {}, claude: { week: budgetWindow(95, 'week', 8640) }, policies: { claude: 'pace' } }
+  const advice = budgetSummary(usage, BUDGET_AT).claude.week?.advice
+  expect(advice).toMatch(/^Weekly projection over 100%/)
+  expect(advice).toMatch(MOVE_FIRST)
+  expect(advice).toMatch(/; then cut a tier, shrink briefs, run fewer workers in parallel\.$/)
+})
+
+test('under pace a 5-hour projection over 100 with no recorded cap advises moving first, then asking the user once', () => {
+  const window = paceFiveHour()
+  expect(window).toMatchObject({ verdict: 'retier', cap: null })
+  expect(window?.advice).toMatch(/^5-hour projection over 100%/)
+  expect(window?.advice).toMatch(MOVE_FIRST)
+  expect(window?.advice).toMatch(/otherwise ask the user once how a 5-hour cap is handled/)
+  expect(window?.advice).toMatch(/decide cap\.$/)
+  expect(window?.advice).not.toMatch(/cut a tier/)
+})
+
+test('under pace a 5-hour projection over 100 with cap resume advises moving first, then proceeding and resuming after the reset', () => {
+  const window = paceFiveHour({ caps: { claude: 'resume' } })
+  expect(window).toMatchObject({ verdict: 'retier', cap: 'resume' })
+  expect(window?.advice).toMatch(MOVE_FIRST)
+  expect(window?.advice).toMatch(/otherwise proceed, and resume the stopped workers after the 5-hour reset/)
+  expect(window?.advice).not.toMatch(/ask the user|hold costly work/)
+})
+
+test('under pace a 5-hour projection over 100 with cap hold advises moving first, then holding costly work until the reset', () => {
+  const window = paceFiveHour({ caps: { claude: 'hold' } })
+  expect(window).toMatchObject({ verdict: 'retier', cap: 'hold' })
+  expect(window?.advice).toMatch(MOVE_FIRST)
+  expect(window?.advice).toMatch(/otherwise hold costly work until the 5-hour reset/)
+  expect(window?.advice).not.toMatch(/ask the user|resume the stopped workers/)
+})
+
+test('the cap rides on each family 5-hour window under every policy, never on the week', () => {
+  const usage = askUsage({ caps: { claude: 'hold' }, codex: { fiveHour: budgetWindow(), week: budgetWindow(20, 'week') } })
+  const summary = budgetSummary(usage, BUDGET_AT)
+  expect(summary.claude.fiveHour).toMatchObject({ policy: 'within', verdict: 'ask', cap: 'hold' })
+  expect(summary.claude.fiveHour?.advice).toBeUndefined()
+  expect(summary.codex.fiveHour?.cap).toBeNull()
+  expect('cap' in summary.claude.week!).toBe(false)
+  expect('cap' in summary.codex.week!).toBe(false)
+})
+
+test('the decide tool records the user cap from their words, alone, and it persists across a reset', async ($, on) => {
+  const { state } = budgetEngine(on)
+  await start($)
+  state.seed('usage', paceUsage())
+  say('If Claude hits the five-hour limit, just pick it up again after the reset.')
+  expect((await decideWith($, { family: 'claude', cap: 'resume', answer: 'pick it up again after the reset' })).result).toBe('ok: Claude 5h cap resume')
+  expect(state.usage().caps).toEqual({ claude: 'resume' })
+  expect(state.usage().decisions).toBeUndefined()
+  expect(state.usage().policies).toEqual({ claude: 'pace' })
+  expect(budgetSummary(state.usage(), BUDGET_AT).claude.fiveHour?.cap).toBe('resume')
+  const later = recordPlanUsage(state.usage(), 'claude', { fiveHour: budgetWindow(5, 'fiveHour', 10) }, BUDGET_AT + 301 * MINUTE)
+  expect(later.caps).toEqual({ claude: 'resume' })
+  expect(budgetSummary(later, BUDGET_AT + 301 * MINUTE).claude.fiveHour?.cap).toBe('resume')
+})
+
+test('the decide tool refuses a cap mixed with tier or policy, an unknown cap, no family, or words the user never said', async ($, on) => {
+  const { state } = budgetEngine(on)
+  await start($)
+  state.seed('usage', paceUsage())
+  say('Hold costly work until it resets.')
+  const answer = 'hold costly work'
+  expect((await decideWith($, { family: 'claude', cap: 'hold', tier: 'fable', answer })).deny).toBe('cap is recorded alone, never with tier or policy')
+  expect((await decideWith($, { family: 'claude', cap: 'hold', policy: 'pace', answer })).deny).toBe('cap is recorded alone, never with tier or policy')
+  expect((await decideWith($, { family: 'claude', cap: 'later', answer })).deny).toBe('cap must be resume or hold')
+  expect((await decideWith($, { cap: 'hold', answer })).deny).toBe('family must be claude or codex')
+  expect((await decideWith($, { family: 'claude', cap: 'hold', answer: 'resume them' })).deny).toContain('quote')
+  expect((await decideWith($, { family: 'claude', cap: 'hold', answer, agentId: 'w1' })).result).toMatch(/^ignored/)
+  expect(state.usage().caps).toBeUndefined()
+  expect(state.usage().topTiers).toBeUndefined()
+  expect((await decideWith($, { family: 'codex', cap: 'hold', answer })).result).toBe('ok: Codex 5h cap hold')
+  expect(state.usage().caps).toEqual({ codex: 'hold' })
 })
 
 test('under pace the top-tier gate still refuses Fable without its own yes', async ($, on) => {

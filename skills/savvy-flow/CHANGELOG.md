@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.1.0] - 2026-11-30
+- orchestration backlog SF-1 to SF-6 — ready tasks move to an allowed family before tiers are cut, dependencies only from real ones, checks carried by briefs with evidence, a preflight before recipe briefs, a 5-hour cap handled as the user chose at the start (decide cap), relays never do the task themselves and fall back within their family only when allowed
+
+
 ## [2.0.3] - 2026-11-30
 - the backlog names no Gemini or Antigravity route: SF-1 and SF-6 rewritten family-neutral, and a standing line says Gemini and agy are never integrated
 

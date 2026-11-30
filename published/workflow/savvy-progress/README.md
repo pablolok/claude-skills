@@ -95,8 +95,13 @@ the mod needs.
   before the reset when space is tight.
 - **Budget policy**: `/savvy-budget <claude|codex> <within|full|pace|once>` sets a family's policy; `/savvy-budget` lists both.
   A family nobody set is on `pace`, so nobody has to type the command: the orchestrator keeps the family inside its
-  windows by re-tiering, without asking. The gate never refuses for the budget, a projection over 100 % has verdict
+  windows by re-tiering, without asking for each launch. The gate never refuses for the budget, a projection over 100 % has verdict
   `retier` with an `advice`, a weekly one under 90 % with the reset under two days away has verdict `spend`. The
+  advice moves ready tasks (no unmet dependency) to a family with headroom first, when that family's own windows stay
+  at or under 100 %. Then, for the week (the scarce budget), it cuts a tier, shrinks briefs and runs fewer workers in
+  parallel; for the 5-hour window (recoverable after its reset) it follows the family's recorded cap: `resume`
+  proceeds and resumes stopped workers after the reset, `hold` holds costly work until the reset, and with none it
+  asks the user once and records the answer with `decide` (`cap`). The
   orchestrator may record `pace` with `decide` (`policy: "pace"`, the user's words quoted). `within` is the opt-in to
   be asked: exhausting a window early then needs the user's decision before long work. `full` means the user accepts
   using a reset and running out early; the flow continues, pacing only the short window. A stored policy persists until
@@ -213,7 +218,8 @@ the mod needs.
   does not fit under `full`, `ask` when it does not fit under `within`; under `pace`, `retier` (with an `advice`
   string) when it does not fit and `spend` for a weekly window projected under 90 % with its reset under two days
   away. Missing estimates are `null`, unavailable
-  windows are omitted, and times are ISO timestamps. Each window also gives `readAt`, when the provider reported the
+  windows are omitted, and times are ISO timestamps. Each `fiveHour` window also gives `cap`, how the user wants
+  that family's 5-hour cap handled (`resume`, `hold`, or `null` when not recorded); `week` has none. Each window also gives `readAt`, when the provider reported the
   reading (`null` when unknown), and `stale`, true when it is older than half an hour: a stale window has no
   projection, so its verdict is `ok`, unless it is already at 100 %. A window whose reset has passed is a new one: zero used, `resetsAt: null`, no
   projection.
@@ -228,6 +234,9 @@ the mod needs.
   any other tool's result).
   With `tier` (`fable` or `astra`) and optional `uses` (`1` by default, a number, or `"session"`) it records the yes
   to a launch of that plans-only top tier instead.
+  With `cap` (`resume` or `hold`) and `family` it records, from the user's quoted words, how that family's 5-hour cap
+  is handled; like `policy: "pace"`, it persists until the user changes it. `cap` goes alone: a call that also passes
+  `tier` or `policy` is refused.
   Both tools use the latest observations already taken by the panel. The flow reads this summary on progress
   updates and before long work; an `ask` calls for the user's decision with the projection and reset, or moving
   work to another family, a cheaper tier, or a slower pace. The tools never change the user's policy.
