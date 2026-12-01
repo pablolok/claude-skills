@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.1.1] - 2026-12-01
+- workers wait for a background command by ending their turn with no report: a report sent while it runs is the only one, so the real result after it was refused
+
+
 ## [2.1.0] - 2026-11-30
 - orchestration backlog SF-1 to SF-6 — ready tasks move to an allowed family before tiers are cut, dependencies only from real ones, checks carried by briefs with evidence, a preflight before recipe briefs, a 5-hour cap handled as the user chose at the start (decide cap), relays never do the task themselves and fall back within their family only when allowed
 
