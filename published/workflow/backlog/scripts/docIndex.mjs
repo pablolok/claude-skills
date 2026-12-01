@@ -82,6 +82,15 @@ const alternation = (exts) =>
 /** A markdown link: `[text](target)`. */
 export const LINK = /\[[^\]]*\]\(([^)\s]+)\)/g;
 
+/** A link to another site (any URI scheme): `[text](https://…)`. */
+const EXTERNAL_LINK = /\[[^\]]*\]\([a-z][a-z0-9+.-]*:[^)\s]*\)/gi;
+
+/**
+ * The text with every link to another site blanked out, at the same length. Such a link's text names THAT site's
+ * file (`[README.md:39](https://github.com/…)`), so the pointer and path rules must not read it as one of the repo.
+ */
+export const withoutExternalLinks = (text) => text.replace(EXTERNAL_LINK, (s) => " ".repeat(s.length));
+
 /**
  * The reference shapes for a project's extensions. Built per config, so a project naming its own file kinds
  * (`gd`, `prefab`) has them read like the defaults.
@@ -133,9 +142,10 @@ export const createResolver = (sources) => {
 /** The files ONE text names, already resolved. Pure: the caller passes the text in. */
 export function namedFiles(text, resolve, shapes = DEFAULT_VOCABULARY) {
   const found = new Set();
+  const own = withoutExternalLinks(text);
   for (const re of [LINK, shapes.FILE_LINE, shapes.BARE]) {
     re.lastIndex = 0;
-    for (const m of text.matchAll(re)) {
+    for (const m of own.matchAll(re)) {
       const r = resolve(m[1]);
       if (r) found.add(r);
     }

@@ -28,6 +28,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, dirname, resolve, relative, sep } from "node:path";
 import {
   LINK,
+  withoutExternalLinks,
   allFiles,
   bareMentions,
   citedEntries,
@@ -149,8 +150,11 @@ export function findBrokenRefs(root = process.cwd(), { config = DEFAULTS, except
         }
       }
 
+      // Rules 2 and 3 skip the links to other sites: their text names that site's files.
+      const own = withoutExternalLinks(line);
+
       // Rule 2. A pointer inside a closed entry says where the code was AT CLOSING TIME.
-      for (const m of live && !past ? line.matchAll(FILE_LINE) : []) {
+      for (const m of live && !past ? own.matchAll(FILE_LINE) : []) {
         const [, ref, n] = m;
         const target = resolveOne(ref);
         if (!target) {
@@ -166,7 +170,7 @@ export function findBrokenRefs(root = process.cwd(), { config = DEFAULTS, except
         }
       }
 
-      for (const m of instruction ? line.matchAll(BARE) : []) {
+      for (const m of instruction ? own.matchAll(BARE) : []) {
         examined.path++;
         const p = m[1].replace(/^\.\//, "");
         if (excuses.has(p)) { excused.push({ where, ref: p, reason: excuses.get(p) }); continue; }

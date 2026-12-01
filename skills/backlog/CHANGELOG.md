@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.13.4] - 2026-12-01
+- check-doc-refs: a file:line or path in the text of a link to another site names that site's file, not the repo's — no longer judged
+
+
 ## [1.13.3] - 2026-11-30
 - dashboard: the phase labels under the working-on-now track line up with their blocks
 

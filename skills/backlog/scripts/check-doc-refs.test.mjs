@@ -271,6 +271,18 @@ test("· and the same reference with an existing line is NOT red", () => {
   });
 });
 
+test("⛔ a file:line in the TEXT of a link to another site names that site's file, not the repo's", () => {
+  onTree({
+    "README.md": "a\nb\n",
+    "docs/architecture/doc.md":
+      "upstream: [`README.md:39-61`](https://github.com/o/r/blob/abc/README.md#L39-L61)\n" +
+      "and ours: `README.md:40`",
+  }, (outcome) => {
+    assert.equal(outcome.examined.line, 1, "the pointer outside the link must still be READ: the control case");
+    assert.deepEqual(refs(outcome), ["README.md:40"]);
+  });
+});
+
 test("⛔ an AMBIGUOUS path is not judged: it is counted", () => {
   onTree({
     "src/app/A/Health.cs": "x\n",
