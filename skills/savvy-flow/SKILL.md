@@ -177,7 +177,12 @@ Design decisions are yours. Workers never invent UI, with one exception below.
 - **Bigger or exploratory design** (new screens/flows, landing pages, several variants): run the `design` skill to produce a canvas, let the user pick/tweak, then translate the chosen artboards into implementation briefs.
 - **Delegated design feature (only when the user explicitly asks)**: a targeted design feature (one component, interaction, animation, or visual detail) goes to Heavy; to `savvy-fable` only when the user explicitly asks for Fable, each launch on their yes. The brief states the bounds: what may change, which existing components and tokens to stay consistent with, and what is out of scope. You still review the visual result and own acceptance.
 - For frontend styling direction, consult the `frontend-design` skill. For any chart/graph, consult `dataviz` before specifying it.
-- After implementation, the orchestrator reviews the visual result (preview/screenshot/simulator when available) — a worker's "done" does not close a design task.
+- **An approved mockup is the spec, layout included.** The brief carries it section by section (structure, order, which
+  element is a tile, a table or a card, columns, labels, colours of tags), not only its content; a brief that lists
+  what to show but not how ends in a page the user does not recognise.
+- After implementation, the orchestrator reviews the visual result (preview/screenshot/simulator when available) —
+  a worker's "done" does not close a design task. When a mockup was approved, the review puts the screenshot beside
+  it, section by section: a different layout is a return to the worker, even when the data and the logic are right.
 
 ## 3. Tiering
 

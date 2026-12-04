@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.1.2] - 2026-12-04
+- an approved mockup is the spec, layout included: briefs carry it section by section and the visual review compares the screenshot with it
+
+
 ## [2.1.1] - 2026-12-01
 - workers wait for a background command by ending their turn with no report: a report sent while it runs is the only one, so the real result after it was refused
 
