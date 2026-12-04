@@ -25,6 +25,8 @@ here. The framework and the coverage bar come from the language layer or the pro
 4. **Arrange, act, assert, visibly.** The setup a reader needs to understand the case is in the test; shared fixtures
    carry only incidental setup (a connection, a clock, a temp folder). A fixture that hides the input under test is a
    defect: the reader cannot see why the expected value is right.
+   Test data is invented, never copied from real records (a production row, the user's own files or database): a
+   real identifier pasted to make a case look authentic is committed with the test.
    A parity test between a wrapper and the function it calls is tautological — it passes when both are wrong. Pin
    literal expected values (computed by hand, with the reason) for each case instead.
    Assert the value where the unit decides it: when a later step may legitimately change it (a scaling to a budget, a

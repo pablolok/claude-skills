@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.5] - 2026-12-04
+- Test data is invented, never copied from real records
+
+
 ## [1.0.4] - 2026-11-24
 - Antigravity plugin manifest and install line removed: the plugins run in Claude Code; Gemini is used only through savvy-flow's relay tier.
 
