@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.13.5] - 2026-12-05
+- The dashboard no longer fails when an entry's Doc links a folder: a path that is not a file reads as absent
+
+
 ## [1.13.4] - 2026-12-01
 - check-doc-refs: a file:line or path in the text of a link to another site names that site's file, not the repo's — no longer judged
 

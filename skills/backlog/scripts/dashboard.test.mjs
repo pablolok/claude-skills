@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +25,19 @@ test("--json in a project with no register answers where the register would be, 
     const result = run(["--json", "--root", root]);
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(result.stdout), { root, missing: "docs/implementations/BACKLOG.md" });
+  });
+});
+
+test("an entry whose doc links a folder does not stop the board", () => {
+  inEmptyProject((root) => {
+    mkdirSync(path.join(root, "docs/implementations/features/import"), { recursive: true });
+    writeFileSync(
+      path.join(root, "docs/implementations/BACKLOG.md"),
+      "# Backlog\n\n## Open\n\n## BKLG-001 — Import\n- **Status**: open\n- **Priority**: low\n- **Added**: 2026-10-01\n- **Doc**: [folder](features/import/)\n- **Summary**: Import.\n",
+    );
+    const result = run(["--json", "--root", root]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).board.totals.open, 1);
   });
 });
 

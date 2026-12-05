@@ -13,7 +13,7 @@
  * (`dashboard-server.mjs`). Each request reads them again — the page follows the register as it is edited.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { LOG_FORMAT, LOG_LIMIT, parseLog } from "./dashboard-activity.mjs";
@@ -29,10 +29,13 @@ export const DEFAULT_PORT = 4317;
 
 const UI_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "dashboard-ui");
 
-/** A file of the project as text, or "" when it does not exist. */
+/** Whether a path is a readable file: a register may link a doc FOLDER, which has no text to read. */
+const isFile = (file) => statSync(file, { throwIfNoEntry: false })?.isFile() === true;
+
+/** A file of the project as text, or "" when it is not a file. */
 const readText = (root, rel) => {
   const file = path.join(root, rel);
-  return existsSync(file) ? readFileSync(file, "utf8") : "";
+  return isFile(file) ? readFileSync(file, "utf8") : "";
 };
 
 /** The commits of the work tree, newest first; none outside git. */
@@ -61,7 +64,7 @@ function readServable(root, rel) {
   const clean = servablePath(rel);
   if (!clean) return null;
   const file = path.join(root, clean);
-  if (!existsSync(file)) return null;
+  if (!isFile(file)) return null;
   const real = realpathSync(file);
   const realRoot = realpathSync(root);
   if (real !== realRoot && !real.startsWith(realRoot + path.sep)) return null;
