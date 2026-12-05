@@ -23,6 +23,10 @@ their side and pastes results back. In that case:
 
 Where you *are* expected to run gates, run them and read the output before declaring done.
 
+Before running the gates, check that no other heavy job (gates, suite, typecheck, lint, build) runs
+on the machine, from any session or worktree; if one does, wait for it to finish. Never run two at
+once: parallel full runs can exhaust the machine's memory.
+
 ## Evidence reuse
 
 A recorded green result can satisfy the same gate without a duplicate run only when its provenance

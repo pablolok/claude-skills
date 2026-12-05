@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.1.3] - 2026-12-05
+- one heavy job at a time on the whole machine, across sessions, worktrees and projects — check the process list before a full suite, typecheck, lint or build and wait for one already running; briefs of started sessions and workers carry the rule, and a second concurrent run is stopped at once
+
+
 ## [2.1.2] - 2026-12-04
 - an approved mockup is the spec, layout included: briefs carry it section by section and the visual review compares the screenshot with it
 

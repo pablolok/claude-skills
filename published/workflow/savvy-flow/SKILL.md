@@ -399,6 +399,11 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
   Parallel full runs turn correct timing-sensitive tests into timeouts. That run also builds: if a live preview or
   device test is serving the working tree's build output, run it in a copy of the final tree (a spare worktree with
   the same diff, compared line by line) so the build does not swap the files under the test.
+  The machine is shared beyond this session too — sibling sessions, other worktrees, other projects: one heavy job at
+  a time on the whole machine (a full suite, a typecheck, a lint, a build). Before launching one, check the process
+  list (`pgrep`/`ps`); if one runs anywhere, wait in the background for it to end — two full gates at once can
+  exhaust the memory. When you start other sessions (the host's session tools) or workers, their brief carries this
+  rule; at every return check that no two run together, and if two do, stop the one that started second at once.
 - A resource with one instance — a visible browser, a device simulator, the dev server's port — has one user at a
   time: two testing workers in parallel each open their own and multiply them on the user's screen. Run them in
   sequence, or start the one instance yourself and tell every brief to attach to it and never open another.

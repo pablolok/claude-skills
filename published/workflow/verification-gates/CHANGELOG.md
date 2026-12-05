@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.1.7] - 2026-12-05
+- before running the gates, check that no other heavy job (gates, suite, typecheck, lint, build) runs on the machine from any session or worktree; wait for it to finish, never run two at once
+
+
 ## [1.1.6] - 2026-11-29
 - A layout change is looked at rendered, at the narrowest width it must fit, before it ships: a computed fit is a prediction
 
