@@ -431,12 +431,16 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
 - **Resume or rotate between tasks, never during one.** A working worker finishes its task; it is never interrupted to
   hand off. The token count a worker reports on return is its context size now, not a running total: judge by it. A
   fresh worker already starts with a large fixed context (system prompt, project instructions, tool and skill
-  listings), which is why a worker per task is expensive and the threshold is a share of the window. Before its next
-  task:
-  - below 70% of its model's context window → resume it;
-  - at or above 70% → ask it for a handoff note and give the task to a fresh worker pointed at that note;
-  - below 70%, but the next task is long enough to push it toward the limit, or needs little of what it has read →
-    rotate now.
+  listings), which is why a worker per task is expensive. Every call re-reads the whole context, so a worker's cost
+  grows faster than its work: the threshold is set by cost, not by the window. Use the smaller of 250k tokens and
+  70% of its model's context window (on a 1M window, 70% is far past the point where rotating is cheaper; workers
+  left to 600k spent most of a 5-hour window in one evening). Before its next task:
+  - below the threshold → resume it;
+  - at or above it → ask it for a handoff note and give the task to a fresh worker pointed at that note;
+  - below it, but the next task is long enough to push it past, or needs little of what it has read → rotate now.
+
+  A task that will clearly take a worker past the threshold on its own is split into smaller tasks when planning
+  (section 1), each a fresh worker that starts from the previous one's handoff note.
 
   Resuming within the prompt-cache lifetime is cheap; after a long pause every step re-reads the whole context at full
   price, so a large worker whose next task needs little of it is rotated too. The handoff note is short — state,
