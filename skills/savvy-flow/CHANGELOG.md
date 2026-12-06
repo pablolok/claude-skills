@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.1.5] - 2026-12-06
+- The description no longer carries angle brackets, which claude.ai rejects as XML tags
+
+
 ## [2.1.4] - 2026-12-05
 - rotate workers by cost: the smaller of 250k tokens and 70% of the window; split tasks that would pass it
 
