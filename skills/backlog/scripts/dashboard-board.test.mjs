@@ -218,6 +218,16 @@ test("pending ledgers: one item per list line, wrapped lines joined, ids cited",
   assert.equal(pendingLedgers("## Open\n- **Review**: x\n", config).length, 0, "no ledger, no items");
 });
 
+test("pending ledgers: a register in another language names its ledgers with words.pending", () => {
+  const italian = { ...config, words: { ...config.words, open: "Aperte", pending: ["In attesa di"] } };
+  const text = "## In attesa di verifica\n\n- **Prova dal vivo**: [[BKLG-004]] x\n\n## Aperte\n- **Review**: y\n";
+  const ledgers = pendingLedgers(text, italian);
+  assert.equal(ledgers.length, 1, "the open section ends the ledger");
+  assert.equal(ledgers[0].kind, "verifica");
+  assert.deepEqual(ledgers[0].items.map((i) => i.ids), [["BKLG-004"]]);
+  assert.equal(pendingLedgers(text, config).length, 0, "without the word the heading is not a ledger");
+});
+
 test("closed lines: a fenced example is not an entry; a phase line closes its phase only", () => {
   const closed = closedEntries(HISTORY, { ...config, docsDir: "docs/implementations" });
   assert.deepEqual(closed.map((c) => [c.id, c.phase]), [["BKLG-002", "P0"], ["BKLG-000", ""]]);

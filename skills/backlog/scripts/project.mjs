@@ -55,6 +55,8 @@ export const FIELDS = Object.freeze([
 export const WORDS = Object.freeze({
   /** BACKLOG.md's section holding the open entries (`## Open`). */
   open: "Open",
+  /** The words opening a pending ledger's heading, before its kind (`## Pending verification`); English always counts. */
+  pending: ["Pending"],
   /** The architecture doc's section listing its open defects. */
   openDefects: "Open defects",
   /** The architecture doc's section with one row per entry that worked on it. */

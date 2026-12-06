@@ -94,7 +94,7 @@ The `phase-tables` gate fails an entry in progress whose card or doc lists three
 ## Pending ledger — never lose an unverified (or undeployed) change
 
 Work committed before it can be checked or shipped (a closed tool, a manual deploy, someone else's review) gets a line
-in a `## Pending <kind>` section at the **top of `BACKLOG.md`**, above `## Open` — the kinds are the project's:
+in a `## Pending <kind>` section (the project's `words.pending`) at the **top of `BACKLOG.md`**, above `## Open` — the kinds are the project's:
 
 ```
 ## Pending verification

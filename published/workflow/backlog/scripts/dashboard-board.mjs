@@ -38,8 +38,17 @@ export const PHASE_STATES = Object.freeze(Object.keys(PHASE_MARKS));
 /** How many recent commits the board carries for the activity feed. */
 export const ACTIVITY_SIZE = 40;
 
-/** A `## Pending <kind>` ledger heading. */
-const PENDING_HEADING = /^## Pending\s+(.+?)\s*$/i;
+/** A pending ledger's heading, `## <word> <kind>`, with the project's `words.pending` and the English word: the kind, or null. */
+function pendingKind(line, config) {
+  const words = new Set(["Pending", ...(config.words?.pending ?? [])]);
+  for (const word of words) {
+    const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = new RegExp(`^## ${escaped}\\s+(.+?)\\s*$`, "i").exec(line);
+    if (match) return match[1];
+  }
+  return null;
+}
+
 /** A markdown link: label and target. */
 const LINK = /\[([^\]]+)\]\(([^)\s]+)\)/g;
 
@@ -130,9 +139,9 @@ export function pendingLedgers(text, config = DEFAULTS) {
   const ledgers = [];
   let current = null;
   for (const line of String(text).split(/\r?\n/)) {
-    const heading = PENDING_HEADING.exec(line);
-    if (heading) {
-      current = { kind: heading[1], items: [] };
+    const kind = pendingKind(line, config);
+    if (kind !== null) {
+      current = { kind, items: [] };
       ledgers.push(current);
       continue;
     }

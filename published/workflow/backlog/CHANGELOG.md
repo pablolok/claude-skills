@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.14.0] - 2026-12-06
+- Pending ledgers in the register's language: words.pending names the words opening their headings ("In attesa di" reads "## In attesa di verifica"); before, the dashboard counted only "## Pending …"
+
+
 ## [1.13.5] - 2026-12-05
 - The dashboard no longer fails when an entry's Doc links a folder: a path that is not a file reads as absent
 

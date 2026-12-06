@@ -81,6 +81,7 @@ the two forms registers use. One helper reads it for every gate (`citedEntries` 
 | key | default | read by |
 |---|---|---|
 | `open` | `Open` | `BACKLOG.md`'s section of the open entries (`## Open`): the entries the gates and the mirror read, the doc folders an open entry claims |
+| `pending` | `Pending` | the words opening a pending ledger's heading before its kind (`"In attesa di"` reads `## In attesa di verifica`): the dashboard's pending count. English always counts |
 | `openDefects` / `contributions` / `owners` | `Open defects` / `Who worked on it` / `Defect owners` | the architecture docs' section titles |
 | `ownerColumn` / `stateColumn` | `closed by` / `state` | defect table headings |
 | `closed` | `closed`, `done`, `fixed` | a state cell that says closed (a ✅ always does) |
@@ -94,6 +95,7 @@ An Italian register, for example:
 {
   "fieldNames": { "Architecture": "Architettura", "Priority": "Priorità" },
   "words": {
+    "open": "Aperte", "pending": ["In attesa di"],
     "openDefects": "I difetti aperti", "contributions": "Chi ci ha lavorato", "owners": "Chi possiede ciascun difetto",
     "ownerColumn": "chi lo chiude", "stateColumn": "stato", "closed": ["chiuso", "chiusa"],
     "none": ["nessuno", "nessuna"], "reopened": ["riaperto"], "retired": ["ritirato", "ritirati"],
