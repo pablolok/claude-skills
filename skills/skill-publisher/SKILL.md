@@ -128,6 +128,9 @@ python tag_published.py --push
   plugin, apart from `~/.claude/plugins` (under `Claude-Data/<id>/rpm/…/plugin_*`, its `metadata.json` holds the
   version): the sync updates the marketplace, and the copy follows only after the app is quit from its tray icon and
   reopened. A mod's command in the Desktop app runs from that copy, so confirm the version there before testing it.
+- **A new config key** (a skill that rejects unknown keys, like `backlog`'s `.claude/backlog.json`) goes into a project
+  only once every copy that reads it is at the new version, the Desktop app's included: an older copy refuses the
+  whole file and its gates and dashboard stop. The person may not restart for hours; until then the key stays out.
 - **Projects on plugins**: a project declares the plugins it needs in its `.claude/settings.json`
   (`extraKnownMarketplaces` + `enabledPlugins`); whoever trusts the folder in an interactive session is offered them.
   A cloud session never shows that trust dialog, so it installs none of them, and a plugin floats with the
