@@ -44,6 +44,11 @@ you meant to write — and trace every hunk to the ask. A behaviour change nobod
    - leftovers: debug prints, commented-out code, new TODOs, temp files, local absolute paths, secrets or tokens.
    - an approved decision in a document (a spec, a design, a plan) deleted because this change postpones it: moved
      to a "later" section, never deleted — a deletion explained in the hand-back still loses the owner's decision.
+   - comments deleted or shortened along with the code they sit on. Count them, do not eyeball them: removed against
+     added comment lines in the diff (`git diff | grep -cE '^-\s*(//|#|\*|/\*|--)'` and the `^\+` twin). Each removed
+     line is one the change made false (rewritten in place), or moved to the symbol's new owner, or named in the
+     hand-back; the rest is restored verbatim. A rewrite that trades the reasons and measurements for a one-liner
+     passes every gate, because no gate reads comments.
 5. **Follow each change across files.** For every public symbol, default, flag or message the diff changed, search
    the repository for its OLD name or value: callers, docs, tests, configs, fixtures that still assume it. A rename
    the diff finished in one file and not in another is a break the tests may not reach.

@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.5] - 2026-12-06
+- conta le righe di commento tolte e aggiunte: ogni riga tolta e' resa falsa, spostata o dichiarata
+
+
 ## [1.0.4] - 2026-11-29
 - In a shared checkout, commit by path: the index may hold others' staged work; read git show --stat HEAD after the commit
 
