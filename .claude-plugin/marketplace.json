@@ -121,7 +121,7 @@
       "name": "jira-workflow",
       "source": "./published/workflow/jira-workflow",
       "description": "Use when work is tracked in Jira, before code or tracker changes. Applies the project’s declared cadence, fields, estimates, worklogs, releases and dependencies; continuous updates remain the default when no project policy is declared.",
-      "version": "1.2.2",
+      "version": "1.2.3",
       "category": "workflow",
       "strict": false,
       "skills": [

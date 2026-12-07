@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.2.3] - 2026-12-07
+- Connector: createJiraIssue takes issueType, createJiraIssueLink takes linkType, and an assignee given at creation can be dropped: set it with editJiraIssue.
+
+
 ## [1.2.2] - 2026-11-24
 - Antigravity plugin manifest and install line removed: the plugins run in Claude Code; Gemini is used only through savvy-flow's relay tier.
 

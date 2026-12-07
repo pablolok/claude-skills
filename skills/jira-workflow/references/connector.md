@@ -13,6 +13,9 @@ have each cost a wrong result once. Read them before an operation you have not r
 - Through `executeWrite`, `editJiraIssue` takes every field (`timetracking`, `labels`, custom fields, the
   description) inside `inputs.fields`; one left beside `fields` is rejected as invalid input. `transitionJiraIssue`
   takes `transitionId` directly in `inputs`, not a `transition` object.
+- Through `executeWrite`, `createJiraIssue` takes the type as `issueType` and `createJiraIssueLink` the type as
+  `linkType`; another name is rejected. An assignee passed at creation was dropped without an error (the ticket was
+  born unassigned): set it with `editJiraIssue` (`fields.assignee.accountId`) and keep `assignee` in `responseFields`.
 - Releasing, updating or creating a version (`manageJiraProjectVersion`) is classed destructive: it runs only through
   `executeDestructive`; `executeWrite` refuses it (403) and changes nothing.
 - A write through the execute tools whose `responseFields` names a path the answer does not have returns `{}`, with no
