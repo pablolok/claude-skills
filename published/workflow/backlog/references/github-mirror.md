@@ -16,6 +16,8 @@
   mirror writes are `github.labels` and `github.closeComment` (see the README). A warning naming an entry and a value
   means that value maps to no label: add its word to the map — never rewrite the project's values to English.
 - Commands (dry-run unless `--execute`; `--repo owner/name` overrides): `upsert-issue BKLG-NNN`,
-  `close-issue BKLG-NNN`, `sync-all` (also reports issues to adopt and issues closed on GitHub whose entry is still
-  open — the file move on close is never automated: run `done`).
+  `close-issue BKLG-NNN`, `sync-all` (also closes the open issue of every entry closed as a whole in
+  `BACKLOG-HISTORY.md`, with the close comment — so a close that forgot `close-issue` is caught by the next run; an
+  open issue whose id is in neither register is reported, never closed; and it reports issues to adopt and issues
+  closed on GitHub whose entry is still open — the file move on close is never automated: run `done`).
 - **Fail-soft**: a `gh` failure warns and **never blocks** the file update.

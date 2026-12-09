@@ -39,7 +39,9 @@
  * COMMANDS:
  *   upsert-issue <BKLG-NNN>   ensure the entry's GitHub issue exists + matches (file→GitHub)
  *   close-issue  <BKLG-NNN>   close the entry's issue with a linking comment
- *   sync-all                  full reconcile of ## Open ⟷ open backlog issues + a report
+ *   sync-all                  full reconcile of ## Open ⟷ open backlog issues + a report; it also closes the open
+ *                             issue of every entry closed in BACKLOG-HISTORY.md (as close-issue does), and reports
+ *                             an open issue whose id is in neither register instead of closing it
  * FLAGS: --dry-run (default) | --execute ; --repo <owner/name> (else derived from origin)
  *
  * THE PROJECT'S WORDS (`github` in .claude/backlog.json): the label names it writes (`labels`, canonical → its own),
@@ -53,7 +55,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { registerIds } from "./next-id.mjs";
 import { CONFIG_FILE, DEFAULTS, GITHUB, GITHUB_LABELS, PRIORITIES, STATUSES, fieldName, project } from "./project.mjs";
-import { extractBklgIds, formatBklgId, nextBklgId, openEntries } from "./register.mjs";
+import { closedIds, extractBklgIds, formatBklgId, nextBklgId, openEntries } from "./register.mjs";
 import { isEntryPoint } from "./entry-point.mjs";
 
 // The id helpers live in register.mjs (next-id uses them too); re-exported for the mirror's callers.
@@ -111,6 +113,32 @@ export function parseOpenEntries(md, config = DEFAULTS) {
     fields: e.fields,
     issue: e.fields.Issue ? Number(/#(\d+)/.exec(e.fields.Issue)?.[1] ?? NaN) || null : null,
   }));
+}
+
+/** An id in the canonical form issues carry (`BKLG-4` → `BKLG-004`). */
+const canonicalId = (id) => formatBklgId(Number(id.slice("BKLG-".length)));
+
+/**
+ * The open issues whose entry is no longer Open, split by what the registers say of it:
+ *   - `close`: closed as a whole in the history register — the issue is closed, as `close-issue` would;
+ *   - `unregistered`: neither an Open entry nor closed in the history (only mentioned, or only a PHASE of it closed) —
+ *     reported, never closed: nothing says the work is over.
+ * An id both Open and closed in the history stays Open (the Open entry wins). Issues already closed, and issues with
+ * no BKLG id (the adoption's business), are in neither list. Pure: the caller passes both registers' text.
+ * @param {GhIssue[]} issues
+ * @param {string} backlogMd
+ * @param {string} historyMd
+ * @param {object} [config]
+ * @returns {{close: GhIssue[], unregistered: GhIssue[]}}
+ */
+export function staleOpenIssues(issues, backlogMd, historyMd, config = DEFAULTS) {
+  const open = new Set(openEntries(backlogMd, config).map((e) => canonicalId(e.id)));
+  const closed = new Set(closedIds(historyMd).map(canonicalId));
+  const stale = issues.filter((i) => i.state === "open" && i.bklg && !open.has(canonicalId(i.bklg)));
+  return {
+    close: stale.filter((i) => closed.has(canonicalId(i.bklg))),
+    unregistered: stale.filter((i) => !closed.has(canonicalId(i.bklg))),
+  };
 }
 
 /** Every id either backlog file mentions, in the canonical form issues carry (`BKLG-001`, not `BKLG-1`). */
@@ -554,8 +582,17 @@ function cmdClose(bklgArg, { repo, config }, flags) {
     console.log(`  = #${issue.number} already closed`);
     return;
   }
+  closeIssue(issue, repo, flags.dryRun, config);
+}
+
+/**
+ * Close one open issue with the project's close comment — the one way the mirror closes, for `close-issue` and
+ * `sync-all` alike. Fail-soft.
+ * @param {GhIssue} issue
+ */
+function closeIssue(issue, repo, dryRun, config) {
   console.log(`  x CLOSE #${issue.number} "${issue.title}"`);
-  if (flags.dryRun) return;
+  if (dryRun) return;
   const r = runGh(["issue", "close", String(issue.number), "--repo", repo, "--comment", closeCommentFor(config)]);
   if (!r.ok) warn(`close #${issue.number} failed: ${r.error}`);
 }
@@ -582,6 +619,13 @@ function cmdSyncAll({ repo, where, root, backlogPath, historyPath, config }, fla
     upsertEntry(entry, issue, repo, flags.dryRun, where, config);
   }
 
+  // ---- file → GitHub: an entry closed in the history closes its issue — without this a close that forgot
+  // `close-issue` left the issue open for good, since the loop above reads only the Open entries.
+  const { close, unregistered } = staleOpenIssues(issues, backlogMd, historyMd, config);
+  console.log("\nFile → GitHub (entries closed in the history):");
+  for (const issue of close) closeIssue(issue, repo, flags.dryRun, config);
+  if (!close.length) console.log("  (no open issue of a closed entry)");
+
   // ---- GitHub → file: surface what a collaborator changed on the issue side.
   console.log("\nGitHub → file (collaborator-side changes to reconcile):");
   const openIds = new Set(entries.map((e) => e.idStr));
@@ -606,12 +650,17 @@ function cmdSyncAll({ repo, where, root, backlogPath, historyPath, config }, fla
     warn(`run \`backlog done ${i.bklg}\` to move it to BACKLOG-HISTORY.md + archive its doc folder.`);
   }
 
-  // Issues referencing a BKLG that the file doesn't know at all → drift report.
-  const unknown = issues.filter((i) => i.bklg && !knownIds.has(i.bklg));
+  // Open issues whose id is neither an Open entry nor closed in the history → reported, never closed.
+  for (const i of unregistered) {
+    console.log(`  ? open issue #${i.number} references ${i.bklg}: neither an Open entry nor closed in the history — left open`);
+  }
+
+  // Other issues referencing a BKLG that the file doesn't know at all → drift report.
+  const unknown = issues.filter((i) => i.bklg && !knownIds.has(i.bklg) && !unregistered.includes(i));
   for (const i of unknown) {
     console.log(`  ? issue #${i.number} references ${i.bklg} not found in either backlog file`);
   }
-  if (!closedButOpen.length && !unknown.length && !orphans.length) {
+  if (!closedButOpen.length && !unknown.length && !unregistered.length && !orphans.length) {
     console.log("  (backlog files already reflect the GitHub issue state)");
   }
   console.log(`\nDone. ${flags.dryRun ? "Dry-run — re-run with --execute to apply the file→GitHub writes." : "Applied."}`);
@@ -651,7 +700,7 @@ function usage(err) {
       "Commands:",
       "  upsert-issue <BKLG-NNN>   create/update the entry's GitHub issue (file→GitHub)",
       "  close-issue  <BKLG-NNN>   close the entry's issue with a linking comment",
-      "  sync-all                  reconcile ## Open ⟷ backlog issues + report drift",
+      "  sync-all                  reconcile ## Open ⟷ backlog issues, close the issues of closed entries, report drift",
       "",
       "Default is --dry-run (prints intended changes). --execute performs them.",
       "Auth: `gh auth login` once, OR export GH_TOKEN with a repo-scoped PAT.",

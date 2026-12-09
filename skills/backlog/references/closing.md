@@ -20,7 +20,8 @@ The skill names these steps; this is each in full. An entry closes only when its
    docs, archived ones included, and rewrite what names it: a path written in prose goes stale when the folder moves.
 8. Declared `Architecture`: the `D<n>` leaves the doc's open defects, a row lands in its contributions section
    (`## Who worked on it` by default; the project's `words.contributions`).
-9. Mirror: `close-issue BKLG-NNN --execute`. Run the gates.
+9. Mirror: `close-issue BKLG-NNN --execute` (a later `sync-all --execute` closes it too when this is forgotten). Run
+   the gates.
 10. Tell the user what shipped, what is still pending, and any Manual step.
 11. **Run the `skill-retrospective` skill** (when it is installed) on the work that just closed: the skills it used
     are rewritten with what it taught. An archived entry is the end of a piece of work — the moment the retrospective

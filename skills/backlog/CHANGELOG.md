@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.15.0] - 2026-12-09
+- sync-all also closes the open issue of every entry closed in BACKLOG-HISTORY.md (as close-issue does, with its comment); an open issue whose id is in neither register is reported, never closed
+
+
 ## [1.14.0] - 2026-12-06
 - Pending ledgers in the register's language: words.pending names the words opening their headings ("In attesa di" reads "## In attesa di verifica"); before, the dashboard counted only "## Pending …"
 

@@ -19,6 +19,7 @@ import {
   branchFromOriginHead,
   unmappedWarnings,
   closeCommentFor,
+  staleOpenIssues,
 } from "./backlog-github-sync.mjs";
 import { DEFAULTS, parseConfig } from "./project.mjs";
 
@@ -310,4 +311,74 @@ test("knownBklgIds uses the canonical zero-padded id, so issue ids below 100 are
   assert.ok(known.has("BKLG-039"));
   assert.ok(known.has("BKLG-004"));
   assert.ok(!known.has("BKLG-1"));
+});
+
+// ---- sync-all: open issues whose entry is no longer Open.
+// The issue shape listBacklogIssues returns; only state and bklg matter to the decision.
+const issue = (number, bklg, state = "open") => ({ number, title: `${bklg} — t`, state, labels: ["backlog"], assignees: [], body: "", bklg });
+const OPEN_REGISTER = "## Open\n\n## BKLG-010 — still open\n- **Status**: open\n";
+
+test("sync-all closes an open issue whose entry is closed in the history register", () => {
+  const { close } = staleOpenIssues([issue(7, "BKLG-020")], OPEN_REGISTER, "- **BKLG-020** — Done: 2026-12-01\n");
+  assert.deepEqual(close.map((i) => i.number), [7]);
+});
+
+test("sync-all leaves the issue of an Open entry alone", () => {
+  const { close, unregistered } = staleOpenIssues([issue(8, "BKLG-010")], OPEN_REGISTER, "");
+  assert.deepEqual(close, []);
+  assert.deepEqual(unregistered, []);
+});
+
+test("an open issue whose id is in neither register is reported, never closed", () => {
+  const { close, unregistered } = staleOpenIssues([issue(9, "BKLG-030")], OPEN_REGISTER, "- **BKLG-020** done\n");
+  assert.deepEqual(close, []);
+  assert.deepEqual(unregistered.map((i) => i.number), [9]);
+});
+
+test("a closed PHASE in the history does not close the entry's issue: it is reported", () => {
+  const { close, unregistered } = staleOpenIssues([issue(10, "BKLG-077")], OPEN_REGISTER, "- **BKLG-077 F1** phase done\n");
+  assert.deepEqual(close, []);
+  assert.deepEqual(unregistered.map((i) => i.number), [10]);
+});
+
+test("a mere mention of the id in either register does not close its issue: it is reported", () => {
+  const { close, unregistered } = staleOpenIssues(
+    [issue(11, "BKLG-040")], `${OPEN_REGISTER}- **Summary**: see [[BKLG-040]]\n`, "- **BKLG-020** done, after [[BKLG-040]]\n");
+  assert.deepEqual(close, []);
+  assert.deepEqual(unregistered.map((i) => i.number), [11]);
+});
+
+test("an issue already closed on GitHub is neither closed again nor reported", () => {
+  const issues = [issue(12, "BKLG-020", "closed"), issue(13, "BKLG-030", "closed")];
+  const { close, unregistered } = staleOpenIssues(issues, OPEN_REGISTER, "- **BKLG-020** done\n");
+  assert.deepEqual(close, []);
+  assert.deepEqual(unregistered, []);
+});
+
+test("an issue with no BKLG id is the adoption's business, not this decision's", () => {
+  const { close, unregistered } = staleOpenIssues([issue(14, null)], OPEN_REGISTER, "- **BKLG-020** done\n");
+  assert.deepEqual(close, []);
+  assert.deepEqual(unregistered, []);
+});
+
+test("ids compare in their canonical form: a history line `BKLG-4` closes the issue titled BKLG-004", () => {
+  const { close } = staleOpenIssues([issue(15, "BKLG-004")], OPEN_REGISTER, "- **BKLG-4** done\n");
+  assert.deepEqual(close.map((i) => i.number), [15]);
+});
+
+test("an id both Open and closed in the history stays open: the Open entry wins", () => {
+  const { close, unregistered } = staleOpenIssues([issue(16, "BKLG-010")], OPEN_REGISTER, "- **BKLG-010** done\n");
+  assert.deepEqual(close, []);
+  assert.deepEqual(unregistered, []);
+});
+
+test("an entry archived as a whole card in the history closes its issue", () => {
+  const { close } = staleOpenIssues([issue(17, "BKLG-050")], OPEN_REGISTER, "## BKLG-050 — moved as it was\n- **Status**: done\n");
+  assert.deepEqual(close.map((i) => i.number), [17]);
+});
+
+test("the Open entries are read under the project's name for the section", () => {
+  const config = parseConfig(JSON.stringify({ words: { open: "Aperte" } }));
+  const { close } = staleOpenIssues([issue(18, "BKLG-010")], "## Aperte\n\n## BKLG-010 — aperta\n", "- **BKLG-010** done\n", config);
+  assert.deepEqual(close, []);
 });

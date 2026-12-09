@@ -18,7 +18,7 @@ those documents honest and an optional two-way mirror to GitHub Issues.
 | `scripts/phase-tables.mjs` | Gate: an entry in progress whose card or own doc lists three or more numbered steps has a phase table the dashboard reads; entries not started are listed, not failed. |
 | `scripts/related-docs.mjs` | Not a gate (always exit 0): the live docs that cite the entry being worked on or name a file a change touched — a post-commit hook's job. |
 | `scripts/next-id.mjs` | Not a gate: prints the next entry id — the highest one the backlog folder's documents claim (a card heading, a history line, an activity folder's name; nothing outside it), + 1; ids only mentioned above it are a warning on stderr. |
-| `scripts/backlog-github-sync.mjs` | The GitHub Issues mirror (`upsert-issue`, `close-issue`, `sync-all`; dry-run unless `--execute`). |
+| `scripts/backlog-github-sync.mjs` | The GitHub Issues mirror (`upsert-issue`, `close-issue`, `sync-all` — which also closes the issues of entries closed in the history; dry-run unless `--execute`). |
 | `scripts/dashboard.mjs` | Not a gate: the local dashboard (see [Dashboard](#dashboard)). Its pieces: `dashboard-board.mjs` (the board, pure), `dashboard-activity.mjs` (commits → entries), `dashboard-docs.mjs` (the documents tree and the path guard), `dashboard-mermaid.mjs` (a document cut at its diagrams, drawn and cached, for the pane), `dashboard-server.mjs` (HTTP), `dashboard-ui/` (the page). |
 | `scripts/project.mjs`, `scripts/register.mjs`, `scripts/docIndex.mjs` | The project root and its config; what an entry looks like in the two registers; the shared reference vocabulary. |
 | `scripts/*.test.mjs` | The scripts' tests (`node --test`). |
@@ -109,7 +109,7 @@ An Italian register, for example:
 | key | default | what it changes |
 |---|---|---|
 | `labels` | the canonical names | the project's name for each label the mirror owns: `backlog`, `status:open` / `status:in-progress` / `status:blocked`, `priority:high` / `priority:medium` / `priority:low`, `feature` / `bug` / `analysis` / `diagnostic` (the type, from the doc folder) |
-| `closeComment` | ``Resolved via the `backlog` skill — moved to BACKLOG-HISTORY.md.`` | the comment left on an issue `close-issue` closes |
+| `closeComment` | ``Resolved via the `backlog` skill — moved to BACKLOG-HISTORY.md.`` | the comment left on an issue the mirror closes (`close-issue`, `sync-all`) |
 | `statusWords` | none | the register's Status words, each mapped onto `open`, `in-progress` or `blocked` |
 | `priorityWords` | none | the register's Priority words, each mapped onto `high`, `medium` or `low` |
 
