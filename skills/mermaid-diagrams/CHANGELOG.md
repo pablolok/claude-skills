@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.1.4] - 2026-12-15
+- Il punto e virgola nel testo di una nota o di un messaggio rompe il diagramma: misurato, con la correzione
+
+
 ## [1.1.3] - 2026-11-24
 - Antigravity plugin manifest and install line removed: the plugins run in Claude Code; Gemini is used only through savvy-flow's relay tier.
 
