@@ -13,8 +13,8 @@ claude plugin marketplace add pablolok/claude-skills
 claude plugin install savvy-flow@pablolok-skills --scope user
 ```
 
-Restart the session afterwards. Inside it the skill is `/savvy-flow:savvy-flow` (invoked by name only:
-`disable-model-invocation`), the agents `savvy-flow:savvy-light` … `savvy-flow:savvy-fable`. The agents come with the
+Restart the session afterwards. Inside it the skill is `/savvy-flow:savvy-flow` (the user names it, or asks for savvy flow and Claude invokes it;
+never on Claude's own initiative), the agents `savvy-flow:savvy-light` … `savvy-flow:savvy-fable`. The agents come with the
 plugin (its `agents/` folder): a managed copy under `.claude/skills/savvy-flow/` carries the skill alone.
 
 ## What it holds

@@ -1,7 +1,6 @@
 ---
 name: savvy-flow
-description: Orchestrated delivery flow. The session model plans, owns design, delegates every task to tiered worker subagents pinned to their own models (savvy-fable / heavy / careful / medium / light; savvy-codex-* for OpenAI models through the Codex CLI, when signed in) and adversarially reviews their output. Invoke with /savvy-flow followed by the task.
-disable-model-invocation: true
+description: Orchestrated delivery flow. The session model plans, owns design, delegates every task to tiered worker subagents pinned to their own models (savvy-fable / heavy / careful / medium / light; savvy-codex-* for OpenAI models through the Codex CLI, when signed in) and adversarially reviews their output. Use when the user asks for savvy flow by name or runs /savvy-flow — never on your own initiative.
 argument-hint: <task description>
 ---
 

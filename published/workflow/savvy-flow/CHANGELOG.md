@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.2.0] - 2026-12-20
+- Claude can invoke the skill when the user asks for savvy flow by name, not only through the slash command; never on its own initiative
+
+
 ## [2.1.5] - 2026-12-06
 - The description no longer carries angle brackets, which claude.ai rejects as XML tags
 

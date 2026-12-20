@@ -235,9 +235,12 @@ class TestWorkers(unittest.TestCase):
 
 
 class TestSkill(unittest.TestCase):
-    def test_the_skill_runs_only_when_named(self) -> None:
+    def test_the_skill_runs_only_when_asked_for(self) -> None:
+        # Claude may invoke it, but only when the user asks for it: the description says so, and the
+        # frontmatter no longer blocks model invocation (a blocked skill made the user retype every task).
         fields = frontmatter(_read(PUBLISHED / "SKILL.md"))
-        self.assertEqual(fields.get("disable-model-invocation"), "true")
+        self.assertNotIn("disable-model-invocation", fields)
+        self.assertIn("never on your own initiative", fields.get("description", ""))
         self.assertEqual(fields.get("argument-hint"), "<task description>")
 
     def test_the_skill_names_every_worker_it_delegates_to(self) -> None:

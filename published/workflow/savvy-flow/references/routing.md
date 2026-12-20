@@ -121,6 +121,16 @@ models have since changed before relying on it.
   stall there on a folder it may not read. The relay or the orchestrator runs the suites and commits, or an MCP
   server outside the sandbox offers the rest as narrow tools.
 
+- 2026-12 (gpt-6.1-terra at medium vs gpt-6.2-sol at high): on multi-file C# tasks (a setting, a migration, a
+  service, a dozen view models and their strings) Terra came back twice with no edit: once it reverted its own partial
+  work, once it claimed the workspace was read-only (it was not: Sol wrote in the same setup minutes later). Sol finished
+  every such brief in one run. Give Terra only tasks confined to a few files; a task that spans layers goes to Sol, and
+  every Codex brief says "finish in this run, never revert partial work".
+- 2026-12: MSBuild nodes started inside Codex's sandbox stay alive (dozens of idle `dotnet` processes) and are reused by
+  later builds in the main tree, which then fail with MSB3491 (access denied on `obj` files) while the tests silently
+  run on the old binaries. Build with `--disable-build-servers -nr:false` after any Codex run, in the briefs and in the
+  orchestrator's full suite, and read the build's error count before the test totals.
+
 ## Sources
 
 [A] https://www.anthropic.com/claude-fable-and-mythos-5-2 (2026-11-09) ·
