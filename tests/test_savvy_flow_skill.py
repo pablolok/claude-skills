@@ -126,6 +126,12 @@ class TestCodexVersion(unittest.TestCase):
         for text in (self.skill, _flat(_read(self.PACKAGE / "references" / "worker.md"))):
             self.assertIsNone(re.search(r"mcp__|subagent_type|SendMessage|Opus|Sonnet|Haiku|Fable|\.claude/", text))
 
+    def test_its_review_checks_what_the_claude_code_version_checks(self) -> None:
+        claude = _read(PUBLISHED / "references" / "codex-review.md")
+        start, end = claude.index("Read the change, then"), claude.index("Fill the answer like this:")
+        self.assertIn(claude[start:end], _read(self.PACKAGE / "references" / "review.md"))
+        self.assertIn("<skill>/references/review.md", self.skill)
+
     def test_it_runs_only_on_request_and_pins_every_worker(self) -> None:
         self.assertIn("never on your own initiative", frontmatter(_read(self.PACKAGE / "SKILL.md"))["description"])
         self.assertIn("If the user did not ask for savvy flow by name, close this file", self.skill)
@@ -189,6 +195,35 @@ class TestWorkers(unittest.TestCase):
         self.assertIn("`-s read-only`", body)
         self.assertIn("`codex exec --json resume <session id> -o <last.md> - < <prompt> 2> <stderr> | node <root>/scripts/codex-status.mjs <new name> <resolved slug> > <log>`", body)
         self.assertIn("`codexStatus: <name>`", body, "the relay declares its status file to the agents panel")
+
+    def test_a_relay_never_gives_codex_s_own_review_a_prompt(self) -> None:
+        # The CLI refuses `review --uncommitted`, `--base` or `--commit` beside a prompt: such a review never started.
+        for name in CODEX_RELAYS:
+            with self.subTest(relay=name):
+                body = _flat(_read(PUBLISHED / "agents" / f"{name}.md"))
+                self.assertIn("review --uncommitted < /dev/null 2> <stderr> |", body)
+                self.assertIn("These flags take NO instructions", body)
+                self.assertNotIn("with review instructions", body)
+
+    def test_a_relay_reviews_a_diff_read_only_with_the_shipped_prompt_and_schema(self) -> None:
+        for name in CODEX_RELAYS:
+            with self.subTest(relay=name):
+                body = _flat(_read(PUBLISHED / "agents" / f"{name}.md"))
+                self.assertIn("-s read-only --output-schema <root>/references/codex-review.schema.json", body)
+                for shipped in re.findall(r"<root>/([\w./-]+\.\w+)", body):
+                    self.assertTrue((PUBLISHED / shipped).is_file(), shipped)
+
+    def test_the_review_schema_is_strict_and_the_prompt_explains_every_field(self) -> None:
+        # Codex's structured output refuses an object that leaves a property optional or allows unknown ones.
+        schema = json.loads(_read(PUBLISHED / "references" / "codex-review.schema.json"))
+        finding = schema["properties"]["findings"]["items"]
+        for node in (schema, finding):
+            self.assertIs(node["additionalProperties"], False)
+            self.assertEqual(sorted(node["required"]), sorted(node["properties"]))
+        prompt = _read(PUBLISHED / "references" / "codex-review.md").split("\n---\n")[1]
+        self.assertEqual(set(re.findall(r"{{(\w+)}}", prompt)), {"TARGET", "INTENT", "FOCUS"})
+        for field in (*schema["properties"], *(set(finding["properties"]) - {"severity", "title"})):
+            self.assertIn(f"`{field}`", prompt)
 
     def test_a_relay_never_does_the_task_itself(self) -> None:
         # A relay judged a dictated edit too small for Codex, made it in its own shell and spent the session's quota.

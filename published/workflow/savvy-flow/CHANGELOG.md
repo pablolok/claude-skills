@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.4.0] - 2026-12-21
+- Codex reviews of a diff work again and are sharper: the relays no longer pass instructions to codex exec review, which refuses them; a critical review runs read-only with a shipped prompt and JSON schema (verdict, findings with file, lines, scenario, evidence, confidence, fix), the Codex version gets the same review rules, and every Codex task is told to stay in scope, finish in one run and not guess
+
+
 ## [2.3.0] - 2026-12-21
 - Codex gets its own version of the flow: the same method on Codex subagents, each spawned with its OpenAI model and effort; the Claude Code version is unchanged
 

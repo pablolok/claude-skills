@@ -114,9 +114,11 @@ A report is a claim, not a fact. For each task:
 5. **Accept**, or **return** with the list of defects, to the same tier or a higher one. After two returns, plan again
    or ask the user.
 
-For a risky diff, ask a fresh Careful worker for a review that changes nothing: give it the diff and the questions,
-not your conclusion. It is the same vendor's model, so it is a second look, not an independent family's opinion: do not
-present it as one. A choice that belongs to the user goes to the user with the evidence.
+For a risky diff (permissions, stored data, concurrency, compatibility), ask a fresh Careful worker for a review that
+changes nothing: its brief starts with "Read and follow <skill>/references/review.md" in place of the worker rules, then
+gives the diff, what it is meant to do and what to look at first, not your conclusion. Each finding is a claim: check it
+against the code before you return it as a defect, and give the fixes to a task of their own. It is the same vendor's
+model, so it is a second look, not an independent family's opinion: do not present it as one. A choice that belongs to the user goes to the user with the evidence.
 
 ## 5. Close
 

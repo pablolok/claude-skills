@@ -21,6 +21,8 @@ Steps:
    a skill the brief names without a path, find its `SKILL.md` (the project's `.claude/skills`, `~/.claude/skills`, the
    plugin cache under `~/.claude/plugins`) and add "Before starting, read and follow <absolute path>"; one you cannot
    find, report as an open question. Then append: "Do not commit, push, or change git state. Stay inside the working directory.
+   Keep to the task, with no unrelated cleanup. Finish it in this run unless the brief tells you to stop and report, and
+   never revert partial work. Read a fact about the project instead of guessing it, and say what you could not establish.
    When done, list the files you changed and the commands you ran to verify, with their outcome."
 4. **Model.** Your family is **Astra**. In `~/.codex/models_cache.json`, among `models` whose `slug` ends with
    `-astra` and whose `visibility` is `list`, take the one with the lowest `priority` (the newest) and pass `-m <slug>`;
@@ -31,7 +33,9 @@ Steps:
 5. **Run Codex.** Find this savvy-flow plugin's root: use `CLAUDE_PLUGIN_ROOT` if set and it contains `scripts/codex-status.mjs`; otherwise locate this active agent definition under `~/.claude/plugins/cache/.../savvy-flow/<version>/agents/` and take the parent of `agents/`. In a source checkout it is `skills/savvy-flow`. Verify that `<root>/scripts/codex-status.mjs` exists and Node is installed; otherwise report blocked.
    Pipe JSON stdout through the status writer; keep stderr separate and keep `-o` for the final message. Pass the model and effort of step 4 to Codex, and the resolved slug as the writer's optional second argument (omit it if unresolved):
    - task: `codex exec --json --skip-git-repo-check -C <dir> -s workspace-write -o <last.md> - < <prompt> 2> <stderr> | node <root>/scripts/codex-status.mjs <name> <resolved slug> > <log>`;
-   - second opinion: the same with `-s read-only`; for a diff, `codex exec --json -o <last.md> review --uncommitted` (or `--base <branch>`, `--commit <sha>`) with review instructions, piped through the same writer;
+   - second opinion on anything but a diff: the same with `-s read-only`;
+   - critical review of a diff (the default for a diff): the prompt is `<root>/references/codex-review.md` below its line, its placeholders filled from the brief, without the text step 3 appends (skill paths stay); run `codex exec --json --skip-git-repo-check -C <dir> -s read-only --output-schema <root>/references/codex-review.schema.json -o <last.md> - < <prompt> 2> <stderr> | node <root>/scripts/codex-status.mjs <name> <resolved slug> > <log>`. `<last.md>` is then JSON: one that does not parse is a failed run to report, never findings to rebuild;
+   - plain review of a diff, only when the brief asks for Codex's own: from `<dir>`, `codex exec --json -o <last.md> review --uncommitted < /dev/null 2> <stderr> | node <root>/scripts/codex-status.mjs <name> <resolved slug> > <log>` (or `--base <branch>`, `--commit <sha>`). These flags take NO instructions: the CLI refuses a prompt beside them, so a review with a focus is the critical one;
    - follow-up: `codex exec --json resume <session id> -o <last.md> - < <prompt> 2> <stderr> | node <root>/scripts/codex-status.mjs <new name> <resolved slug> > <log>`, from the same working directory. Declare the new name first.
    Never `danger-full-access` or flags bypassing approvals or the sandbox. Preserve both pipeline exit statuses (`set -o pipefail` on Bash); the writer also fails if the stream ends without completion. Codex can take minutes: use the longest shell timeout available and keep the pipeline alive while it runs; a timeout does not mean Codex finished. If interrupted, resume with "continue" and a new status name.
    A retryable capacity error (HTTP 503, no capacity) is not an interruption: when the brief allows a fallback model,
@@ -52,7 +56,8 @@ Long commands: a foreground command that runs for more than a few minutes is mov
 Final report format (keep it under ~300 words):
 1. Result: done / partially done / blocked, the Codex session id, and the model and effort it ran (Astra family).
    Skills Codex says it used, against the ones the brief named.
-2. What Codex reported, in a few lines (its final message, condensed; a review's findings in full).
+2. What Codex reported, in a few lines (its final message, condensed; a review's findings in full: severity, file and lines, scenario,
+   evidence, confidence, fix; and what it did not check).
 3. Files changed (from git, not from Codex), one line each; anything outside the task or a commit, flagged.
 4. Verification performed and its output summary.
 5. Codex usage: 5-hour and weekly windows, % used and when each resets (or "not found").

@@ -238,7 +238,12 @@ families), or said yes in this flow; never on your own. Signed in but not yet al
   capacity error (HTTP 503) the relay then runs the next model of its family; without it, the relay returns the error.
 - A Codex task is marked as such in the plan you present before it is delegated, with its intensity.
 - The relay (`savvy-codex-<intensity>`) runs `codex exec` and returns what Codex did, checked:
-  - a second opinion runs read-only (`-s read-only`, or `codex exec review` on the diff);
+  - a second opinion runs read-only (`-s read-only`);
+  - a review of a diff is the critical review of `references/codex-review.md`: the brief gives the diff (uncommitted,
+    a base branch or a commit), what the change is meant to do and what to look at first. Codex returns a verdict and
+    findings with file, lines, scenario, evidence and confidence. Each finding is a claim: check it against the code
+    before it becomes a defect to return. Codex's own `codex exec review` takes no instructions: ask for it by name;
+  - one job per run: a review only reports, and the fixes it leads to are a task of their own;
   - an implementation runs in a tree no other worker is writing (alone, or in its own worktree), with Codex told not to commit (its sandbox cannot write `.git`): it leaves the message, the relay commits after its checks;
   - a follow-up on the same topic resumes the Codex session (`codex exec resume <session id>`) instead of starting cold: keep its session id in the registry row.
 - **Codex does not load Claude Code's skills or `CLAUDE.md`.** It reads `AGENTS.md` and the skills in the project's
@@ -465,6 +470,8 @@ For each returned task:
 2. Check against the brief: scope creep, missing parts, silent assumptions, design deviations, and the quality skills
    it required against the ones the report says were loaded (section "Quality skills").
 3. Look for what a careful reviewer would catch: edge cases, error paths, broken invariants, regressions in neighbouring code, missing verification.
+   For a diff that touches permissions, stored data, concurrency or compatibility, go through the list in
+   `references/codex-review.md`; a reviewer worker of any family gets that list in its brief.
 4. Every check is the worker's: its brief required each verification with its evidence in the report (a query and
    its result, a diff comparison, a re-run with exit code and totals). Evidence missing or vague, or a doubt about it,
    goes back to a cheap worker (Light or Medium) as a targeted check, not to your own tools. The exceptions stay
