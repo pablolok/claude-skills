@@ -74,7 +74,7 @@ class TestPublishedMod(unittest.TestCase):
         self.assertLess(len(icon), ICON_MAX_BYTES)
 
     def test_it_is_registered_as_a_plugin_with_no_skill(self) -> None:
-        self.assertEqual(_json(INSTALL_CONFIG)["skills"][MOD], {"category": "workflow", "skill": False})
+        self.assertEqual(_json(INSTALL_CONFIG)["skills"][MOD], {"category": "workflow", "skill": False, "codex": False})
         self.assertFalse((SOURCE / "SKILL.md").exists())
         self.assertFalse((PUBLISHED / "SKILL.md").exists())
 

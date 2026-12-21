@@ -136,9 +136,9 @@ bare id in a project that declares `"citation": "bare"`.
   adopted it** — its preamble says so, or `backlog` issues already exist; never create it for a project that hasn't.
   When it is on, read `references/github-mirror.md` before the first backlog change of the session: it runs after
   every `add` / `process` / `done` / Status change. A `gh` failure warns and never blocks the file update.
-- **The dashboard** is read-only: the user types `/backlog-dashboard` (Claude cannot open the pane), or Claude starts
-  the browser page in the background. Read `references/dashboard.md` when asked for it, or when a table or ledger must
-  show there — it counts only the register's own forms.
+- **The dashboard** is read-only: in Claude Code the user types `/backlog-dashboard` (the agent cannot open the pane);
+  there or in any other agent, start the browser page in the background. Read `references/dashboard.md` when asked for
+  it, or when a table or ledger must show there — it counts only the register's own forms.
 
 ## The gates
 

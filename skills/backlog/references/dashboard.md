@@ -6,9 +6,10 @@ time. Two ways to open it:
 
 - **In Claude Code** (the plugin is a mod): the user types **`/backlog-dashboard`**; a pane opens in the session,
   driven by keys (1–6 views, Enter opens a row, `b` back, `r` refresh, `l` language, Esc closes). Claude cannot open
-  it: tell the user the command.
-- **In a browser**: start `node <skill>/scripts/dashboard.mjs` **in the background** (in a project with the launcher:
-  `node scripts/backlog-gate.mjs dashboard`; `--port N`, `--no-open`) and give the user the URL it prints.
+  it: tell the user the command. Any other agent (Codex) has no pane and no such command: use the browser.
+- **In a browser**, from any agent: start `node <skill>/scripts/dashboard.mjs` **in the background** (in a project
+  with the launcher: `node scripts/backlog-gate.mjs dashboard`; `--port N`, `--no-open`) and give the user the URL it
+  prints.
 
 Both speak English unless the user picks Italian — never guessed from the locale: in the pane `l` (kept in the
 plugin's `language` option), on the page the header's language button (kept by that browser). The register's own

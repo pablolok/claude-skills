@@ -125,6 +125,35 @@ nothing from it):
 }
 ```
 
+## Codex
+
+The same skills work in Codex, with or without Claude Code on the machine:
+
+```bash
+codex plugin marketplace add pablolok/claude-skills     # once per machine
+codex plugin add backlog@pablolok-skills                # any plugin, by name
+codex plugin marketplace upgrade                        # later, for new versions
+```
+
+| On the machine | What happens |
+| :--- | :--- |
+| Claude Code only | Claude Code reads `.claude-plugin/marketplace.json` and `published/`; the Codex files are never read. |
+| Codex only | Codex reads `.agents/plugins/marketplace.json` and `codex/`; no `claude` command is needed. The scripts need Node and git. |
+| Both | Each tool has its own copy; a project's files (`BACKLOG.md`, `.claude/backlog.json`) serve both. |
+
+- Codex lists skills to the model **by name only**, so a skill whose moment is told by its description is not picked
+  on its own. Name it (`$verification-gates`), or put the descriptions back in `~/.codex/config.toml`:
+
+  ```toml
+  [features]
+  omit_skill_descriptions = false
+  ```
+
+- `skill-retrospective` brings one hook: Codex runs it only after you review and trust it.
+- `jira-workflow` needs an Atlassian connector configured in Codex.
+- Not available in Codex: `savvy-flow` (it drives Claude Code's worker agents), `savvy-progress` and the
+  `/backlog-dashboard` pane (Claude Code interface; the backlog's browser dashboard works in both).
+
 ## Publish
 
 `skills/<plugin>/` is the source; `published/<category>/<plugin>/` is what each plugin installs, written only by the
@@ -135,6 +164,7 @@ keeps its several skills under `skills/` inside that plugin and has one version 
 python automate_publish.py <skill> <category> "<summary>" --bump <patch|minor|major>
 python -m unittest discover -s tests -p "test_*.py"
 python build_marketplace.py --check
+python build_codex.py --check
 claude plugin validate .
 git commit ... && git push origin HEAD
 python tag_published.py --push   # tags <skill>@<version>, pushes every tag origin lacks

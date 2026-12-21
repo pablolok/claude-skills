@@ -1,0 +1,233 @@
+{
+  "name": "pablolok-skills",
+  "plugins": [
+    {
+      "name": "backlog",
+      "source": {
+        "source": "local",
+        "path": "./codex/backlog"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "workflow"
+    },
+    {
+      "name": "clean-code-standards",
+      "source": {
+        "source": "local",
+        "path": "./codex/clean-code-standards"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "workflow"
+    },
+    {
+      "name": "csharp-oop-standards",
+      "source": {
+        "source": "local",
+        "path": "./codex/csharp-oop-standards"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "workflow"
+    },
+    {
+      "name": "diff-self-review",
+      "source": {
+        "source": "local",
+        "path": "./codex/diff-self-review"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "workflow"
+    },
+    {
+      "name": "gamedev-animation",
+      "source": {
+        "source": "local",
+        "path": "./codex/gamedev-animation"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "gamedev"
+    },
+    {
+      "name": "gamedev-assets",
+      "source": {
+        "source": "local",
+        "path": "./codex/gamedev-assets"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "gamedev"
+    },
+    {
+      "name": "gamedev-cinematics",
+      "source": {
+        "source": "local",
+        "path": "./codex/gamedev-cinematics"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "gamedev"
+    },
+    {
+      "name": "gamedev-design",
+      "source": {
+        "source": "local",
+        "path": "./codex/gamedev-design"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "gamedev"
+    },
+    {
+      "name": "gamedev-hair",
+      "source": {
+        "source": "local",
+        "path": "./codex/gamedev-hair"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "gamedev"
+    },
+    {
+      "name": "jira-workflow",
+      "source": {
+        "source": "local",
+        "path": "./codex/jira-workflow"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "workflow"
+    },
+    {
+      "name": "mermaid-diagrams",
+      "source": {
+        "source": "local",
+        "path": "./codex/mermaid-diagrams"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "workflow"
+    },
+    {
+      "name": "pre-implementation-review",
+      "source": {
+        "source": "local",
+        "path": "./codex/pre-implementation-review"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "workflow"
+    },
+    {
+      "name": "python-standards",
+      "source": {
+        "source": "local",
+        "path": "./codex/python-standards"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "workflow"
+    },
+    {
+      "name": "review-backlog",
+      "source": {
+        "source": "local",
+        "path": "./codex/review-backlog"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "workflow"
+    },
+    {
+      "name": "skill-retrospective",
+      "source": {
+        "source": "local",
+        "path": "./codex/skill-retrospective"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "workflow"
+    },
+    {
+      "name": "test-design-standards",
+      "source": {
+        "source": "local",
+        "path": "./codex/test-design-standards"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "workflow"
+    },
+    {
+      "name": "typescript-react-standards",
+      "source": {
+        "source": "local",
+        "path": "./codex/typescript-react-standards"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "workflow"
+    },
+    {
+      "name": "verification-gates",
+      "source": {
+        "source": "local",
+        "path": "./codex/verification-gates"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "workflow"
+    },
+    {
+      "name": "writing-architecture-docs",
+      "source": {
+        "source": "local",
+        "path": "./codex/writing-architecture-docs"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "workflow"
+    }
+  ]
+}

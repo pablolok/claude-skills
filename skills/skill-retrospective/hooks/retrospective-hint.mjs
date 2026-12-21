@@ -13,12 +13,12 @@
  * are in .claude/.state/skills-used.txt (log-skill-use.mjs). With no baseline the hook writes HEAD as the baseline and
  * says nothing: counting the whole history would hold the first turn on a new machine for nothing.
  * Fail-open: any error (no git, no commits, unreadable input) exits 0 with no output; without CLAUDE_PROJECT_DIR
- * (no project) it does nothing.
+ * (no project) it does nothing. Codex runs it with `--codex`: the project comes from the event (see state.mjs).
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { MARK, USED, projectRoot, stateDir } from "./state.mjs";
+import { CODEX_FLAG, MARK, USED, codexEnv, projectRoot, stateDir } from "./state.mjs";
 import { isEntryPoint } from "./entry-point.mjs";
 
 export const DEFAULT_COMMITS = 8;
@@ -100,8 +100,9 @@ function git(root, args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 }
 
-function main(input, env) {
+function main(input, harnessEnv, argv) {
   const event = JSON.parse(input || "{}");
+  const env = argv.includes(CODEX_FLAG) ? codexEnv(event, harnessEnv) : harnessEnv;
   const root = projectRoot(env);
   if (!root) return null;
   const dir = stateDir(env);
@@ -134,7 +135,7 @@ if (isEntryPoint(import.meta.url)) {
   process.stdin.on("data", (chunk) => (input += chunk));
   process.stdin.on("end", () => {
     try {
-      const out = main(input, process.env);
+      const out = main(input, process.env, process.argv.slice(2));
       if (out) process.stdout.write(JSON.stringify(out));
     } catch { /* fail-open */ }
     process.exit(0);

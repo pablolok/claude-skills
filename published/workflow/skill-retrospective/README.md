@@ -21,6 +21,12 @@ The plugin wires its two hooks itself (declared in `plugin-entry.json`): nothing
 settings file is edited. The hooks run from the plugin cache and take the project from `CLAUDE_PROJECT_DIR`, which
 Claude Code sets for every hook; without it they do nothing.
 
+In Codex (`codex plugin add skill-retrospective@pablolok-skills`) the plugin wires the `Stop` hook alone, declared in
+`codex-entry.json`: Codex has no skill-run event to log, so the request names no skill unless Claude Code logged some
+in the same project. Codex runs a plugin's hook only after you review and trust it. The hook takes the project from
+the event's `cwd` (its git work tree) and stays silent in a Codex run started from a Claude Code session, whose own
+hook watches the same project. The state files are the same for both tools.
+
 ## What it holds
 
 | File | Role |
@@ -31,6 +37,7 @@ Claude Code sets for every hook; without it they do nothing.
 | `hooks/retrospective-hint.mjs` | `Stop`: holds the turn **once** (never with `stop_hook_active`) when, since the commit in `.claude/.state/last-retrospective`, a backlog entry was archived (under `SKILL_RETRO_ARCHIVE_DIRS`, else the backlog's `<docsDir>/archive`, default `docs/implementations/archive`) or `SKILL_RETRO_COMMITS` (default 8) commits piled up, and asks for the retrospective on the logged skills. |
 | `hooks/state.mjs` | The project root (`CLAUDE_PROJECT_DIR` alone: never the shell's cwd, never the hooks' own folder) and the state folder. |
 | `plugin-entry.json` | The two hooks, as the marketplace declares them for the plugin. |
+| `codex-entry.json` | The `Stop` hook, as the Codex plugin declares it. |
 
 ## Requirements and conventions
 

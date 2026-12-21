@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.15.1] - 2026-12-21
+- The dashboard instructions name the browser page for agents without the Claude Code pane (Codex)
+
+
 ## [1.15.0] - 2026-12-09
 - sync-all also closes the open issue of every entry closed in BACKLOG-HISTORY.md (as close-issue does, with its comment); an open issue whose id is in neither register is reported, never closed
 

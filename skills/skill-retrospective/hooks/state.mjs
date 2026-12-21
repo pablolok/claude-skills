@@ -6,9 +6,13 @@
  * the hooks' own folder: they run from the plugin, installed in the user's plugin cache, far from any project.
  * Without `CLAUDE_PROJECT_DIR` there is no project: both hooks do nothing and write no state anywhere (fail-open).
  *
+ * Codex sets no such variable: it hands the session's folder in the event (`cwd`). Its hook command says so with
+ * `--codex`, and the project is then the git work tree of that folder (`codexEnv`), never guessed otherwise.
+ *
  * The state folder ignores itself (a `.gitignore` holding `*`), so the skill never has to edit the project's own
  * `.gitignore`: the state is per machine and never belongs in git.
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -20,6 +24,27 @@ export const USED = "skills-used.txt";
 /** The project root: `CLAUDE_PROJECT_DIR`, or `undefined` when the harness did not set it. */
 export function projectRoot(env = process.env) {
   return env.CLAUDE_PROJECT_DIR || undefined;
+}
+
+/** The flag the Codex plugin's hook command passes. */
+export const CODEX_FLAG = "--codex";
+
+/**
+ * The hook's environment under Codex: `CLAUDE_PROJECT_DIR` set to the git work tree of the event's `cwd`, or unset
+ * when there is none. A Codex run started from inside a Claude Code session (`CLAUDECODE`) is a worker of that session,
+ * whose own hook watches the same project: it gets no project, so the retrospective is never asked for twice.
+ */
+export function codexEnv(event, env = process.env) {
+  const { CLAUDE_PROJECT_DIR: _inherited, ...rest } = env;
+  if (env.CLAUDECODE || typeof event?.cwd !== "string" || !event.cwd) return rest;
+  try {
+    const root = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+      cwd: event.cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return root ? { ...rest, CLAUDE_PROJECT_DIR: root } : rest;
+  } catch {
+    return rest; // not a git work tree: no project
+  }
 }
 
 /**

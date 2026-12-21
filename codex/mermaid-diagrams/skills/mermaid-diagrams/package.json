@@ -1,0 +1,11 @@
+{
+  "name": "mermaid-diagrams-skill",
+  "private": true,
+  "type": "module",
+  "description": "The mermaid-diagrams skill's dependencies. They are here because the skill lives outside the projects (a plugin, or the cached clone of the bootstrap/mermaid.mjs launcher, which installs them itself the first time): without this copy the scripts would work only inside a project that already has mermaid, which is exactly what the skill should not require. The scripts still try the project you run them in FIRST: this is the safety net, not the rule.",
+  "devDependencies": {
+    "@mermaid-js/mermaid-cli": "^11.16.0",
+    "jsdom": "^20.0.3",
+    "mermaid": "^11.16.0"
+  }
+}

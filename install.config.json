@@ -32,11 +32,13 @@
       "category": "workflow"
     },
     "savvy-flow": {
-      "category": "workflow"
+      "category": "workflow",
+      "codex": false
     },
     "savvy-progress": {
       "category": "workflow",
-      "skill": false
+      "skill": false,
+      "codex": false
     },
     "test-design-standards": {
       "category": "workflow"

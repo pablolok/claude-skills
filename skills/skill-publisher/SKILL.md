@@ -25,6 +25,12 @@ below. A change is done when the plugin users get has it — not when the source
   the skill. Links within the same bundle must resolve inside that bundle.
 - **Hooks or commands** a skill needs as a plugin are declared in its own `plugin-entry.json` (paths through
   `${CLAUDE_PLUGIN_ROOT}`); a hook finds the project through `CLAUDE_PROJECT_DIR`, never through its own folder.
+- **Every skill works with Claude Code alone, Codex alone, or both.** `build_codex.py` (run by `automate_publish.py`)
+  generates the Codex copy, `codex/<plugin>/`, and its marketplace `.agents/plugins/marketplace.json`: never edit
+  them. A step only one tool can do names the tool and says what the other does instead; name `CLAUDE.md` and
+  `AGENTS.md` together. Hooks for Codex go in the skill's `codex-entry.json` (`${PLUGIN_ROOT}/skills/<skill>/…`; Codex
+  sets no `CLAUDE_PROJECT_DIR`, has no `Skill` tool event, and runs a hook only once the user trusts it). A plugin
+  Codex cannot run says `"codex": false` in `install.config.json`.
 - **A mod** (a plugin with a hooks module that draws panes or adds commands) keeps its `.claude-plugin/plugin.json`
   (the name, plus what a marketplace entry cannot carry, such as `userConfig` or `types`) and `hooks/hooks.json`
   (`"modules": [...]`) in the skill, and declares `{"strict": true}` in `plugin-entry.json`: under the default `strict: false` Claude Code refuses it at install ("conflicting manifests"),
@@ -76,6 +82,7 @@ README, never in `SKILL.md`.
 python automate_publish.py <plugin> <category> "<summary>" --bump <patch|minor|major>
 python -m unittest discover -s tests -p "test_*.py"
 python build_marketplace.py --check
+python build_codex.py --check
 claude plugin validate .
 ```
 

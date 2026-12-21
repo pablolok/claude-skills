@@ -10,6 +10,7 @@ import shutil
 import sys
 import typing
 
+import build_codex
 import build_marketplace
 
 #: Files Claude Code writes into a mod's folder each time it loads it from source (`--plugin-dir`): the type
@@ -152,8 +153,8 @@ def main() -> None:
     except build_marketplace.MarketplaceError as exc:
         print(f"publish: {exc}", file=sys.stderr)
         sys.exit(2)
-    # The plugin marketplace is derived from published/: every publish refreshes it.
-    sys.exit(build_marketplace.main([]))
+    # Both marketplaces are derived from published/: every publish refreshes them.
+    sys.exit(build_marketplace.main([]) or build_codex.main([]))
 
 
 if __name__ == "__main__":

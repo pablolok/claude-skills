@@ -15,6 +15,8 @@
   thousands of tokens); open one only at what a signal points to. Each signal is a question: a block retried
   unchanged means the rule it enforces was missing from the brief or the skill; a knob edited dozens of times means
   hand-tuning where a measurement or a search belonged.
+  The script and those paths are Claude Code's. In Codex there is no such digest and no skill log: use the work's own
+  evidence — the ledger, the logs kept, `git log` since the last retrospective.
 - **The root cause of each waste**, not its symptom: a missing step, a wrong default, a method that was the wrong
   tool (many rounds hand-tuning an output that a different method got right in one), a check that measured the wrong
   thing, two skills that disagree. A cause goes into a skill only when the evidence shows it (a re-run, a log, an
@@ -56,7 +58,7 @@ Open the whole file only when the scope cannot be resolved from those sections. 
       marketplace's). When the person maintains it (a clone they push to), edit the skill there, run its tests,
       prepare a new version with the repository's own flow (patch for a lesson, minor for a new step).
       Commit, tag, push and rollout require the user's authorization; source edits are not an installed update.
-      Once authorized, bring the projects up to it (`claude plugin update`, or the version a project pins).
+      Once authorized, bring the projects up to it (`claude plugin update`; in Codex `codex plugin marketplace upgrade`; or the version a project pins).
     - **A repository the person does not maintain** (another organisation's plugin, a marketplace they only
       install from), or a maintained one with no clone here (a cloud session, a collaborator's machine): never
       edit the installed copy, and open no issue or pull request unasked — an issue is a public action in the

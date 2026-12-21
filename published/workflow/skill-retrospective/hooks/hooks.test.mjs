@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -10,7 +10,7 @@ import {
   archiveDirs, archivedFolders, retroText, stopReason, ARCHIVE_ENV, DEFAULT_ARCHIVE_DIRS, DEFAULT_COMMITS,
 } from "./retrospective-hint.mjs";
 import { isNew, skillName } from "./log-skill-use.mjs";
-import { projectRoot, stateDir } from "./state.mjs";
+import { CODEX_FLAG, codexEnv, projectRoot, stateDir } from "./state.mjs";
 import { isEntryPoint } from "./entry-point.mjs";
 
 const HOOKS = dirname(fileURLToPath(import.meta.url));
@@ -234,6 +234,51 @@ test("⭐ without CLAUDE_PROJECT_DIR both hooks exit 0 and write no state anywhe
   }
   assert.equal(projectRoot({}), undefined);
   assert.equal(stateDir({}), null);
+});
+
+/** A git repository with one commit, its real path (macOS keeps the temporary folder behind a link). */
+function repository() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "retro-codex-")));
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  git("init", "-q");
+  git("config", "user.email", "t@t");
+  git("config", "user.name", "t");
+  mkdirSync(join(root, "docs/implementations/features/x"), { recursive: true });
+  writeFileSync(join(root, "docs/implementations/features/x/spec.md"), "a\n");
+  git("add", "-A");
+  git("commit", "-qm", "init");
+  return { root, git };
+}
+
+/** The Stop hook as Codex starts it: the project only in the event, `extraEnv` over an environment without Claude. */
+function runCodex(event, extraEnv = {}) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(CLAUDE|SKILL_RETRO_)/.test(key)));
+  return execFileSync("node", [join(HOOKS, "retrospective-hint.mjs"), CODEX_FLAG], {
+    input: JSON.stringify({ hook_event_name: "Stop", ...event }), env: { ...env, ...extraEnv }, cwd: tmpdir(), encoding: "utf8",
+  });
+}
+
+test("Codex: the project is the git work tree of the event's cwd, a subfolder included, and nothing else", () => {
+  const { root } = repository();
+  assert.equal(codexEnv({ cwd: join(root, "docs") }, {}).CLAUDE_PROJECT_DIR, root);
+  assert.equal(codexEnv({ cwd: mkdtempSync(join(tmpdir(), "retro-plain-")) }, {}).CLAUDE_PROJECT_DIR, undefined);
+  assert.equal(codexEnv({}, { CLAUDE_PROJECT_DIR: "/stale" }).CLAUDE_PROJECT_DIR, undefined);
+});
+
+test("Codex end to end, with no Claude in the environment: a silent first stop, then one held stop after an archive", () => {
+  const { root, git } = repository();
+  assert.equal(runCodex({ cwd: root }), "");
+  mkdirSync(join(root, "docs/implementations/archive"), { recursive: true });
+  git("mv", "docs/implementations/features/x", "docs/implementations/archive/x");
+  git("commit", "-qm", "close");
+  assert.equal(JSON.parse(runCodex({ cwd: join(root, "docs") })).decision, "block");
+  assert.equal(runCodex({ cwd: root, stop_hook_active: true }), "");
+});
+
+test("both tools: a Codex run started from a Claude Code session leaves the retrospective to that session", () => {
+  const { root } = repository();
+  assert.equal(runCodex({ cwd: root }, { CLAUDECODE: "1", CLAUDE_PROJECT_DIR: root }), "");
+  assert.equal(existsSync(join(root, ".claude")), false);
 });
 
 test("a hook started through a symbolic link still runs; an imported module never takes itself for the hook", (t) => {

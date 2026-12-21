@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.5.0] - 2026-12-21
+- Works in Codex too: the Stop hook takes the project from the event (codex-entry.json), and stays silent in a Codex run started from Claude Code
+
+
 ## [2.4.0] - 2026-11-24
 - Antigravity hook mode removed.
 

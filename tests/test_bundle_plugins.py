@@ -35,7 +35,7 @@ class TestBundlePlugins(unittest.TestCase):
         self._write(self.root / "install.config.json", json.dumps({
             "schemaVersion": 2, "skills": {self.name: {"category": "gamedev", "kind": "bundle"}},
         }))
-        for script in ("automate_publish.py", "build_marketplace.py"):
+        for script in ("automate_publish.py", "build_marketplace.py", "build_codex.py"):
             shutil.copyfile(REPO / script, self.root / script)
 
     @staticmethod

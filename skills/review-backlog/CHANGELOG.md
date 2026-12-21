@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.14] - 2026-12-21
+- A project's gates may be in AGENTS.md as well as CLAUDE.md
+
+
 ## [1.0.13] - 2026-11-24
 - Antigravity plugin manifest and install line removed: the plugins run in Claude Code; Gemini is used only through savvy-flow's relay tier.
 

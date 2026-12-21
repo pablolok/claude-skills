@@ -15,4 +15,4 @@ Read-only until the cleanup, and the cleanup touches only documents.
 | `SKILL.md` | The three acts, the six ways an entry rots, the criteria that make a real "now", the final report. |
 
 What a project adds (its pending ledgers, a roadmap to check entries against, gates of its own) is read from the
-preamble of its `BACKLOG.md` and its CLAUDE.md.
+preamble of its `BACKLOG.md` and its CLAUDE.md or AGENTS.md.
