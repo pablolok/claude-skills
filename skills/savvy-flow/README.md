@@ -31,6 +31,7 @@ plugin (its `agents/` folder): a managed copy under `.claude/skills/savvy-flow/`
 | `agents/savvy-light.md` | Sonnet / low, lean tools: mechanical edits, builds, tests. |
 | `agents/savvy-tools.md` | Sonnet / medium with the session's connected tools (MCP servers, apps): mechanical work through them from a recipe in the brief. |
 | `agents/savvy-codex-luna.md` … `savvy-codex-astra.md` | Sonnet / low relays for the Codex CLI, one per OpenAI intensity (Luna, Terra, Sol, Astra): each picks the newest model of its family from Codex's model list, runs one task with `codex exec` (sandboxed), checks the diff and the tests, reports the Codex usage. |
+| `codex/` | The version Codex gets in place of the files above (`CODEX-SKILL.md`, the workers' rules, `flow-status.mjs`). Claude Code never reads it. |
 | `LICENSE` | The upstream MIT licence. |
 
 `savvy-fable` runs on the Fable model (`model: fable` in its file). Every worker denies the host app's task-list and
@@ -60,6 +61,15 @@ and resume needs the user's yes, recorded with the `decide` tool (savvy-progress
 goes to Heavy unless the user asks for Fable. A model or an effort the user sets for some tasks wins
 over the tier's: it goes in those tasks' Agent calls, in the plan and in the progress bar. An agent the project
 requires (its own reviewer or auditor) runs as its own type and is a task of the plan like any other.
+
+## In Codex, without Claude Code
+
+`codex plugin add savvy-flow@pablolok-skills` installs the version in `codex/`: the same plan, delegate, review and
+close, on Codex's own subagents. Each one is spawned with its model and effort (Luna / low, Terra / medium, Sol / high
+or xhigh, Astra / high for plans only, on the user's yes), so nothing is written to `~/.codex/agents`. The rules every
+worker follows are in `references/worker.md`, named by each brief. What Claude Code enforces with the savvy-progress
+hooks (the budget, the yes for a top-tier launch) is there a rule the orchestrator keeps by itself, reading models and
+usage with `scripts/flow-status.mjs`; there is no panel and no theme.
 
 ## Codex (OpenAI models)
 

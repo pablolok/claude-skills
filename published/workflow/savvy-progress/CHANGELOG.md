@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.31.2] - 2026-12-21
+- The mod's tests answer ui.focus for the plugin that names itself, as Claude Code 2.1.353 requires; the mod itself is unchanged
+
+
 ## [1.31.1] - 2026-11-30
 - a plan row is measured as the pane draws it (bold, digits, symbols, collapsed spaces), so on a narrow tile it ends within its meter
 

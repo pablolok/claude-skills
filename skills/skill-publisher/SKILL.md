@@ -29,8 +29,9 @@ below. A change is done when the plugin users get has it — not when the source
   generates the Codex copy, `codex/<plugin>/`, and its marketplace `.agents/plugins/marketplace.json`: never edit
   them. A step only one tool can do names the tool and says what the other does instead; name `CLAUDE.md` and
   `AGENTS.md` together. Hooks for Codex go in the skill's `codex-entry.json` (`${PLUGIN_ROOT}/skills/<skill>/…`; Codex
-  sets no `CLAUDE_PROJECT_DIR`, has no `Skill` tool event, and runs a hook only once the user trusts it). A plugin
-  Codex cannot run says `"codex": false` in `install.config.json`.
+  sets no `CLAUDE_PROJECT_DIR`, has no `Skill` tool event, and runs a hook only once the user trusts it). A skill whose
+  method differs in Codex keeps that version in its own `codex/` folder (`CODEX-SKILL.md` and what it uses), shipped
+  there in place of the rest: a change to the method is made in both. A plugin Codex cannot run says `"codex": false` in `install.config.json`.
 - **A mod** (a plugin with a hooks module that draws panes or adds commands) keeps its `.claude-plugin/plugin.json`
   (the name, plus what a marketplace entry cannot carry, such as `userConfig` or `types`) and `hooks/hooks.json`
   (`"modules": [...]`) in the skill, and declares `{"strict": true}` in `plugin-entry.json`: under the default `strict: false` Claude Code refuses it at install ("conflicting manifests"),

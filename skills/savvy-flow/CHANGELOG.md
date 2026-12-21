@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.3.0] - 2026-12-21
+- Codex gets its own version of the flow: the same method on Codex subagents, each spawned with its OpenAI model and effort; the Claude Code version is unchanged
+
+
 ## [2.2.0] - 2026-12-20
 - Claude can invoke the skill when the user asks for savvy flow by name, not only through the slash command; never on its own initiative
 

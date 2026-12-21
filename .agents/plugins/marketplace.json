@@ -170,6 +170,18 @@
       "category": "workflow"
     },
     {
+      "name": "savvy-flow",
+      "source": {
+        "source": "local",
+        "path": "./codex/savvy-flow"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "workflow"
+    },
+    {
       "name": "skill-retrospective",
       "source": {
         "source": "local",

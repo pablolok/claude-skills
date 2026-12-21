@@ -760,7 +760,7 @@ test('a run the live list holds as running is drawn even when the panel copy pre
 
 test('a run that starts while the theme picker holds the panel is drawn all the same', { options: { theme: 'classic' } }, async ($, on) => {
   // The surface: the ring moves where it is asked.
-  on('ui.focus', () => ({}))
+  on('ui.focus', { plugin: '*' }, () => ({}))
   const { clock, state } = engine(on, { infos: [] }, 0)
   await start($)
   await clock.advance(1000)
@@ -779,7 +779,7 @@ test('a run that starts while the theme picker holds the panel is drawn all the 
 test('the theme picker taking the focus holds the panel still, writing only what no drawing reads, so the open list stays put', { options: { theme: 'auto' } }, async ($, on) => {
   const { clock, state } = engine(on, { infos: [info('w1', 'running')] })
   // The surface: the ring moves where it is asked.
-  on('ui.focus', () => ({}))
+  on('ui.focus', { plugin: '*' }, () => ({}))
   await start($)
   state.seed(AGENTS, [run('w1', { startedAt: 10_000 })])
   state.seed(FLOW, flowOf())
@@ -808,7 +808,7 @@ test('the theme picker taking the focus holds the panel still, writing only what
 
 test('a pick redraws the held panel in the new theme, and the hold outlives the reload the pick causes', { options: { theme: 'auto' } }, async ($, on) => {
   const { clock, state } = engine(on, { infos: [info('w1', 'running')] })
-  on('ui.focus', () => ({}))
+  on('ui.focus', { plugin: '*' }, () => ({}))
   await start($)
   state.seed(AGENTS, [run('w1', { startedAt: 10_000 })])
   state.seed(FLOW, flowOf())
@@ -830,7 +830,7 @@ test('a pick redraws the held panel in the new theme, and the hold outlives the 
 
 test('a focus that never comes back lets the panel go after five minutes', { options: { theme: 'auto' } }, async ($, on) => {
   const { clock, state } = engine(on, { infos: [info('w1', 'running')] })
-  on('ui.focus', () => ({}))
+  on('ui.focus', { plugin: '*' }, () => ({}))
   await start($)
   state.seed(AGENTS, [run('w1', { startedAt: 10_000 })])
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -1563,7 +1563,7 @@ test("the panel's language picker lists every language, and a pick redraws at on
 
 test('the language picker taking the focus holds the panel still, as the theme picker does', { options: { theme: 'auto' } }, async ($, on) => {
   const { clock, state } = engine(on, { infos: [info('w1', 'running')] })
-  on('ui.focus', () => ({}))
+  on('ui.focus', { plugin: '*' }, () => ({}))
   await start($)
   state.seed(AGENTS, [run('w1', { startedAt: 10_000 })])
   state.seed(FLOW, flowOf())

@@ -75,6 +75,22 @@ class TestBuild(unittest.TestCase):
         with self.assertRaisesRegex(build_marketplace.MarketplaceError, "\"codex\": false"):
             build_codex.build(self.root)
 
+    def test_a_skill_s_own_codex_version_ships_in_place_of_the_claude_one(self) -> None:
+        folder = self._plugin("alpha")
+        self._skill(folder, "alpha")
+        self._write(f"{folder}/LICENSE", "licence\n")
+        self._write(f"{folder}/agents/worker.md", "claude only\n")
+        self._write(f"{folder}/codex/CODEX-SKILL.md", "for codex\n")
+        self._write(f"{folder}/codex/references/worker.md", "rules\n")
+        self._write(f"{folder}/codex-entry.json", {"description": "does y"})
+        self._config({"alpha": {"category": "workflow"}})
+        files = build_codex.build(self.root)
+        skill = "codex/alpha/skills/alpha/"
+        self.assertEqual(sorted(name[len(skill):] for name in files if name.startswith(skill)),
+                         ["LICENSE", "SKILL.md", "metadata.json", "references/worker.md"])
+        self.assertEqual(files[skill + "SKILL.md"], b"for codex\n")
+        self.assertEqual(json.loads(files["codex/alpha/.codex-plugin/plugin.json"])["description"], "does y")
+
     def test_an_unknown_codex_field_fails(self) -> None:
         folder = self._plugin("alpha")
         self._skill(folder, "alpha")

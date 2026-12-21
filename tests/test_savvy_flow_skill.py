@@ -95,12 +95,43 @@ class TestSavvyFlowSkill(PublishedSkillChecks, unittest.TestCase):
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class TestCodexStatusScript(unittest.TestCase):
     def test_node_suite_passes(self) -> None:
-        script = SOURCE / "scripts" / "codex-status.test.mjs"
-        result = subprocess.run(
-            ["node", "--test", "--test-isolation=none", str(script)], cwd=REPO,
-            capture_output=True, text=True, encoding="utf-8", check=False, timeout=30,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for script in ("scripts/codex-status.test.mjs", "codex/scripts/flow-status.test.mjs"):
+            with self.subTest(script=script):
+                result = subprocess.run(
+                    ["node", "--test", "--test-isolation=none", str(SOURCE / script)], cwd=REPO,
+                    capture_output=True, text=True, encoding="utf-8", check=False, timeout=30,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class TestCodexVersion(unittest.TestCase):
+    """What Codex installs: its own orchestrator and worker rules, and nothing that only Claude Code can run."""
+
+    PACKAGE = REPO / "codex" / SKILL / "skills" / SKILL
+
+    def setUp(self) -> None:
+        self.files = {path.relative_to(self.PACKAGE).as_posix() for path in self.PACKAGE.rglob("*") if path.is_file()}
+        self.skill = _flat(_read(self.PACKAGE / "SKILL.md"))
+
+    def test_it_ships_its_own_files_and_the_licence_never_the_claude_agents(self) -> None:
+        self.assertLessEqual({"SKILL.md", "LICENSE", "references/worker.md", "scripts/flow-status.mjs"}, self.files)
+        self.assertFalse([name for name in self.files if name.startswith("agents/") or "savvy-progress" in name])
+
+    def test_every_file_it_names_is_shipped(self) -> None:
+        named = set(re.findall(r"<skill>/([\w./-]+\.\w+)", self.skill))
+        self.assertTrue(named, "control: the skill names files of its own")
+        self.assertLessEqual(named, self.files)
+
+    def test_it_asks_for_no_tool_or_model_only_claude_code_has(self) -> None:
+        for text in (self.skill, _flat(_read(self.PACKAGE / "references" / "worker.md"))):
+            self.assertIsNone(re.search(r"mcp__|subagent_type|SendMessage|Opus|Sonnet|Haiku|Fable|\.claude/", text))
+
+    def test_it_runs_only_on_request_and_pins_every_worker(self) -> None:
+        self.assertIn("never on your own initiative", frontmatter(_read(self.PACKAGE / "SKILL.md"))["description"])
+        self.assertIn("If the user did not ask for savvy flow by name, close this file", self.skill)
+        self.assertIn("always pass both", self.skill)
+        self.assertIn("each launch on the user's explicit yes", self.skill)
+        self.assertIn("Never launch `agy`".lower(), self.skill.lower())
 
 
 class TestWorkers(unittest.TestCase):

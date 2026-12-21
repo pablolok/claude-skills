@@ -1,0 +1,6 @@
+{
+  "name": "savvy-flow",
+  "version": "2.3.0",
+  "description": "Orchestrated delivery flow on OpenAI models. The session model plans, owns design, delegates every task to subagents on the model that fits it (Luna, Terra, Sol; Astra for plans, on the user's yes) and adversarially reviews their output. Use only when the user asks for savvy flow by name.",
+  "skills": "./skills/"
+}

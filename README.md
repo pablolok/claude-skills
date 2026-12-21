@@ -151,7 +151,9 @@ codex plugin marketplace upgrade                        # later, for new version
 
 - `skill-retrospective` brings one hook: Codex runs it only after you review and trust it.
 - `jira-workflow` needs an Atlassian connector configured in Codex.
-- Not available in Codex: `savvy-flow` (it drives Claude Code's worker agents), `savvy-progress` and the
+- `savvy-flow` has its own Codex version: the same method, with Codex subagents on OpenAI models, no panel and no
+  enforced budget. Ask for it by name.
+- Not available in Codex: `savvy-progress` and the
   `/backlog-dashboard` pane (Claude Code interface; the backlog's browser dashboard works in both).
 
 ## Publish

@@ -20,7 +20,8 @@ that ships them: individual workflow skills and bundles of related game developm
   manifest and hooks module alone, no `SKILL.md`) sets `"skill": false` there.
 - `codex/` and `.agents/plugins/marketplace.json` are the same plugins in the layout Codex loads, generated from
   `published/` by `build_codex.py` — never edited by hand, never read by Claude Code. `"codex": false` in
-  `install.config.json` leaves a plugin out; a skill's `codex-entry.json` declares its Codex hooks.
+  `install.config.json` leaves a plugin out; a skill's `codex-entry.json` declares its Codex hooks, and its `codex/` folder,
+  when it has one, is the version Codex gets instead of the Claude Code one.
 - `skills/skill-publisher/` is this repository's own skill (the publish flow). It is not published.
 - `bootstrap/claude-skills.mjs` is the managed-copies tool a shared or cloud project copies as
   `scripts/claude-skills.mjs` (`sync`, `check`, `list`; see the README). Its pure decisions are tested in
