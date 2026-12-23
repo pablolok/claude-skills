@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.5.0] - 2026-12-23
+- with one heavy job at a time the turn on the machine is what workers share: every heavy job has a time limit that kills its process group, workers group their runs and test only what changed, deliberate faults take one short turn each, and the orchestrator runs the full suite in chunks and stops redundant checks
+
+
 ## [2.4.0] - 2026-12-21
 - Codex reviews of a diff work again and are sharper: the relays no longer pass instructions to codex exec review, which refuses them; a critical review runs read-only with a shipped prompt and JSON schema (verdict, findings with file, lines, scenario, evidence, confidence, fix), the Codex version gets the same review rules, and every Codex task is told to stay in scope, finish in one run and not guess
 

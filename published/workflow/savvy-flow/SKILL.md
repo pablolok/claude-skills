@@ -408,6 +408,23 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
   list (`pgrep`/`ps`); if one runs anywhere, wait in the background for it to end — two full gates at once can
   exhaust the memory. When you start other sessions (the host's session tools) or workers, their brief carries this
   rule; at every return check that no two run together, and if two do, stop the one that started second at once.
+- **With one heavy job at a time, the turn on the machine is the scarcest thing the workers share.** When several wait
+  for it, more workers finish nothing sooner. Every brief carries these rules:
+  - **every heavy job has a time limit** that kills its whole process group, about twice the time expected. A job
+    without one that never ends holds up every session on the machine. A job that hit its limit is a hang to
+    understand, never to run again unchanged;
+  - few turns, each one full: the failing tests of several fixes in one run, the unit tests with the typecheck and the
+    lint, and in the browser only the new or changed tests, a few minutes at most. While a job waits, the worker
+    writes the next piece;
+  - no worker runs whole end-to-end files, a build or the full suite as its last check when you run the suite on the
+    merged tree anyway;
+  - faults put in on purpose, to see a test fail, take one turn each, with a limit of a minute or two and only the
+    tests they concern; never the whole suite, never several in one turn. The files are restored even when the run is
+    killed. A test that loops until something happens has a maximum of steps, or a fault makes it run forever.
+
+  Your part: run the full suite in chunks of a few minutes, each its own turn, so that short jobs pass in between. At
+  every return look at who holds the turn and for how long: a process busy far past its usual time is hung, so stop it
+  when it is yours. Once a worker's diff is merged and accepted, tell it to drop what it still has waiting and report.
 - A resource with one instance — a visible browser, a device simulator, the dev server's port — has one user at a
   time: two testing workers in parallel each open their own and multiply them on the user's screen. Run them in
   sequence, or start the one instance yourself and tell every brief to attach to it and never open another.

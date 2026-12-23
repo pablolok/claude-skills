@@ -90,6 +90,11 @@ Do not touch: <files other workers hold>
 - **One heavy job at a time on the machine** (full suite, build, typecheck, lint), other sessions and projects
   included: check the process list first. Each worker tests only what it touched; you run the full suite once, at the
   end, with its log in a file and only totals and failures read.
+  - Every heavy job has a time limit that kills its whole process group: one that never ends holds up the machine. A
+    job that hit it is a hang to understand, never to run again unchanged.
+  - The turn is scarce: a worker groups what it runs, tests only what changed, and writes the next piece while it
+    waits. Your full suite runs in chunks of a few minutes, so that short jobs pass in between.
+  - A fault put in on purpose to see a test fail takes one turn each, a minute or two, with only the tests it concerns.
 - A follow-up on the same topic at the same tier goes to the same worker. A different tier, a new topic, or a worker
   that has already read a lot gets a fresh one, with a short handoff note.
 - If spawning is refused because too many agents are open, wait for one to finish. Do not raise the limit.
