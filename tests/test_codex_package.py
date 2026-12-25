@@ -25,7 +25,8 @@ class TestBuild(unittest.TestCase):
     def _write(self, path: str, value: object) -> None:
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(value if isinstance(value, str) else json.dumps(value), encoding="utf-8")
+        # LF on every machine, as the repository checks its files out: the package is compared byte for byte.
+        target.write_text(value if isinstance(value, str) else json.dumps(value), encoding="utf-8", newline="\n")
 
     def _skill(self, folder: str, name: str) -> None:
         self._write(f"{folder}/SKILL.md", f"---\nname: {name}\ndescription: x\n---\n")

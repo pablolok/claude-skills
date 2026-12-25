@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.15] - 2026-12-26
+- A wait for an event nothing records can never be observed: close the entry on its tests, or record the event.
+
+
 ## [1.0.14] - 2026-12-21
 - A project's gates may be in AGENTS.md as well as CLAUDE.md
 

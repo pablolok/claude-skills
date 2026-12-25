@@ -79,7 +79,8 @@ can be picked up now.
 - **Status**: in-progress — code done, tests green; waiting for a review (Manual)
 ```
 
-- Updated **in the same change** that moved the state. What it waits on is **named and linked**.
+- Updated **in the same change** that moved the state. What it waits on is **named and linked**; a wait for
+  something to be seen live names **where it is recorded** (a table, a log), or it is not a closing condition.
 - **Never flattering**: a Status that reads better than the entry is worse than none, because it gets believed.
 - A bare `open` on an untouched entry is honest — no backfill campaigns.
 

@@ -90,7 +90,9 @@ Search for them **in this order** — the first ones invalidate the later ones.
    column never written, a job never seen running) is closed with **one query**, not by reading the document — or by
    running the check by hand (a probe the person can trigger, a live search in the running app) instead of waiting for
    its schedule: ask for that one gesture. A query that comes back **empty** does not close the wait: record the
-   measurement, name what covers the case meanwhile (a test, a gate), and keep the entry open.
+   measurement, name what covers the case meanwhile (a test, a gate), and keep the entry open. A wait for an event
+   **nothing records** (a refusal never logged, an error that only reaches a console) is dead as written: it can
+   never be observed. Close the entry on its tests, or turn the wait into the work of recording it.
 4. **A withdrawn decision has REVIVED because the population changed.** The sneakiest: "⛔ dropped — zero rows"
    stays true on the data of then and turns false when the data changes. Check against **recent** work, not the
    entry's date.

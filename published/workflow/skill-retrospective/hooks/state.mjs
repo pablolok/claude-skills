@@ -14,7 +14,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 /** The last retrospective's commit; the skill writes it. */
 export const MARK = "last-retrospective";
@@ -41,7 +41,8 @@ export function codexEnv(event, env = process.env) {
     const root = execFileSync("git", ["rev-parse", "--show-toplevel"], {
       cwd: event.cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
     }).trim();
-    return root ? { ...rest, CLAUDE_PROJECT_DIR: root } : rest;
+    // git prints forward slashes on Windows too: the project is handed on in the platform's own form.
+    return root ? { ...rest, CLAUDE_PROJECT_DIR: resolve(root) } : rest;
   } catch {
     return rest; // not a git work tree: no project
   }

@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.6] - 2026-12-26
+- A double answers with the real answers' shape in whatever the test measures (length, size, order, failures).
+
+
 ## [1.0.5] - 2026-12-04
 - Test data is invented, never copied from real records
 

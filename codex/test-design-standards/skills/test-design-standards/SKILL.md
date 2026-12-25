@@ -44,6 +44,8 @@ here. The framework and the coverage bar come from the language layer or the pro
    services, the filesystem when it is not the subject). Never mock the unit under test or a value object. Prefer a
    fake with real behaviour (an in-memory store) over a mock scripted call by call, which restates the implementation.
    A double of a seam changes with the seam, in the same change: a stale double keeps a broken contract green.
+   What it answers has the real answers' shape in whatever the test measures (length, size, order, failures): a
+   translator doubled by an echo returns text that always fits, and the overflow it was meant to catch stays green.
 8. **Every boundary and every state the code distinguishes.** For each input: empty, single, many, the edges and the
    invalid cases the code treats differently. Each error path the code has gets a test that asserts the error's type
    or meaning (which argument, which record), not merely that something raised: the wrong error passes "raises".
@@ -71,7 +73,8 @@ is right? Then hunt for:
 - a sleep, `now()`, an unseeded random, a real network call, or an iteration over an unordered collection (item 5);
 - state left behind: an environment variable set and not restored, a global changed, a temp folder never removed,
   a test that fails when run alone (item 6);
-- a mock of the unit under test, or a double whose seam has moved on (item 7);
+- a mock of the unit under test, a double whose seam has moved on, or one whose answers cannot make the measured
+  thing fail (item 7);
 - an error path with no test, or one asserting only that something raised (item 8);
 - a retry wrapper, a skip with no reason, a loosened tolerance, a deleted test in the diff (item 11);
 - a snapshot updated in the same change as the code, with no reviewed diff of the snapshot itself (item 13).

@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.15.2] - 2026-12-26
+- A wait for something to be seen live names where it is recorded, or it is not a closing condition.
+
+
 ## [1.15.1] - 2026-12-21
 - The dashboard instructions name the browser page for agents without the Claude Code pane (Codex)
 

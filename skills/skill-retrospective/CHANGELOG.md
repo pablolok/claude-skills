@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.5.1] - 2026-12-26
+- In Codex on Windows the project folder keeps the platform's own path form: git prints it with forward slashes.
+
+
 ## [2.5.0] - 2026-12-21
 - Works in Codex too: the Stop hook takes the project from the event (codex-entry.json), and stays silent in a Codex run started from Claude Code
 
