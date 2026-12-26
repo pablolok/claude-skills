@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.1.4] - 2026-12-26
+- .env files are ASCII only, comments included, like a script's console output
+
+
 ## [1.1.3] - 2026-11-30
 - fail-fast: a validation limit must come from the system that owns the data, never a borrowed one applied to data read back unchanged
 

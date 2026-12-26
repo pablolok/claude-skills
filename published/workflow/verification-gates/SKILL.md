@@ -117,6 +117,9 @@ unverified, not a fresh green. One reviewer per diff is the default unless the p
   on-screen keyboard or an installed web app is proven on a simulator or device with that input — an emulated
   viewport, a desktop browser or a layout-only probe cannot show it. With none available, the change ships with the
   platform check named as pending, never as verified; a fix that passed every desktop gate shipped with the defect.
+  The same for a file that only a hosted service reads (a deploy, CI or infrastructure config): running or parsing it
+  locally proves its values, not that the service accepts it, since the service can apply rules its docs omit. It is
+  verified by the service's own validator or a test deployment read to its result; otherwise that check is pending.
 - **A layout change is looked at rendered, at the narrowest width it must fit, before it ships**: tests and a fit
   computed from font metrics are a prediction. A tile computed to fit with 2 px to spare wrapped its label once a
   small glyph was added; another, measured nowhere, cut its value short.

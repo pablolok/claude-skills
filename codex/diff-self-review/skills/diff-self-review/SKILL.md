@@ -45,7 +45,8 @@ you meant to write — and trace every hunk to the ask. A behaviour change nobod
    - an approved decision in a document (a spec, a design, a plan) deleted because this change postpones it: moved
      to a "later" section, never deleted — a deletion explained in the hand-back still loses the owner's decision.
    - comments deleted or shortened along with the code they sit on. Count them, do not eyeball them: removed against
-     added comment lines in the diff (`git diff | grep -cE '^-\s*(//|#|\*|/\*|--)'` and the `^\+` twin). Each removed
+     added comment lines in the diff (`git diff | grep -vE '^(---|\+\+\+) ' | grep -cE '^-\s*(//|#|\*|/\*|--)'` and
+     the `^\+` twin; without the first filter every `--- a/file` header counts as a removed comment). Each removed
      line is one the change made false (rewritten in place), or moved to the symbol's new owner, or named in the
      hand-back; the rest is restored verbatim. A rewrite that trades the reasons and measurements for a one-liner
      passes every gate, because no gate reads comments.

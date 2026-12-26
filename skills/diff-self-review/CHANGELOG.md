@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.6] - 2026-12-26
+- the count of removed comment lines leaves out the diff's file headers
+
+
 ## [1.0.5] - 2026-12-06
 - conta le righe di commento tolte e aggiunte: ogni riga tolta e' resa falsa, spostata o dichiarata
 

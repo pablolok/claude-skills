@@ -74,7 +74,8 @@ unit, the refactor isn't done.
     e.g. hardcoded path separators, absolute machine paths, or locale/encoding assumptions. Use the
     platform's path/locale abstractions. Console output included: a script's prints stay ASCII (or set the
     stream's encoding) — a non-ASCII arrow in a status line crashed a script on a legacy Windows code page
-    after its work was done.
+    after its work was done. `.env` files too, comments included (each tool reads them with its own encoding):
+    no accents, box-drawing or symbols.
 14. **Structure mirrors responsibilities.** Folder/package layout reflects what modules *own* —
     group by domain, colocating a unit with its collaborators; add a dedicated seam folder (e.g.
     `Interfaces/`) only when the project convention uses one. Don't organize by technical-type noise

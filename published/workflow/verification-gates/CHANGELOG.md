@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.1.8] - 2026-12-26
+- a file only a hosted service reads is verified by that service's validator or a test deployment, otherwise its check is pending
+
+
 ## [1.1.7] - 2026-12-05
 - before running the gates, check that no other heavy job (gates, suite, typecheck, lint, build) runs on the machine from any session or worktree; wait for it to finish, never run two at once
 
