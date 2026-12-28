@@ -7,13 +7,15 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 ## Pending verification
 
 - **Real panel**: [[BKLG-001]] P1 — in a real flow, reuse a worker on its next task: the first one stays in Finished and the
-  cost does not drop
+  cost does not drop. 1.32.0 still loses the row when the orchestrator drops the accepted task before the reuse; 1.33.0 fixes it
+- **Real panel**: [[BKLG-001]] P2 — the button switches at once, the figures move, the texts stay in their chips; over five
+  minutes with work running the app uses no more CPU than with the list (in a browser, 15 s a run: 6% more in classic, half in christmas)
 
 ## Open
 
 ## BKLG-001 — savvy-progress: a Circuit view beside the list
 
-- **Status**: in-progress — design approved on 2026-12-28; P1 (history) shipped in savvy-progress 1.32.0, not yet seen in a real flow. P2, the Circuit view, is next
+- **Status**: in-progress — design approved on 2026-12-28; P1 (history) shipped in savvy-progress 1.32.0. P2 (the Circuit view) shipped in 1.33.0; neither yet checked in the real panel, P3 (movement) is next
 - **Priority**: medium
 - **Added**: 2026-12-28
 - **Manual**: yes (look at the view in the real panel, in the desktop app, during a real flow)

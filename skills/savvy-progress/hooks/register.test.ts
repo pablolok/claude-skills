@@ -2,7 +2,7 @@ import type { AgentInfo, CommandRunInput, ConfigSetInput, EngineInterface, On, S
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import type { AgentRun, Flow, PastRun, PlanUsage, UsageReadings } from '../types'
+import type { AgentRun, Flow, PastRun, PlannedTask, PlanUsage, UsageReadings } from '../types'
 import { budgetGate, budgetSummary, fitGate, planGate, clearFinished, decideBudget, projectPlanWindow, recordPlanUsage, tierEstimates, topTierGate, userWordsOf } from './register'
 import { activityOf, isCountLeftOpen, textWidth, planTile, formatPlanReset, claudePlanUsage, codexCostOf, codexPlanFrom, codexRun, codexStatusFrom, codexModelName, codexModelsFrom, costOf, figureSvg, fmtTokens, learnClaudeModels, plannedModel, planUsageText, progressOf, runModel, themeNamed, totals, windowOf } from './register'
 import { codexBody, crabBody, pixels, withBody } from './sprite'
@@ -64,6 +64,7 @@ const store = (on: On) => {
     written,
     agents: (): AgentRun[] => (values.get(AGENTS)?.value ?? []) as AgentRun[],
     past: (): PastRun[] => (values.get('past')?.value ?? []) as PastRun[],
+    plan: (): PlannedTask[] => (values.get('plan')?.value ?? []) as PlannedTask[],
     usage: (): UsageReadings => (values.get('usage')?.value ?? { statuses: {} }) as UsageReadings,
     flow: (): Flow | null | undefined => values.get(FLOW)?.value as Flow | null | undefined,
   }
@@ -4363,7 +4364,7 @@ const FIRST_DONE = { description: 'API orders', status: 'done', startedAt: 1000,
 // A worker reused through SendMessage: by the loop's next turn, or by an agent.spawn that resumes it.
 const REUSES = { turn: (_: Engine) => Promise.resolve(), spawn: async ($: Engine) => { await resume($) } }
 
-const reusing = async ($: Engine, on: On, over: { rows?: AgentRun[]; flow?: Flow | null; summary?: string; by?: keyof typeof REUSES; infos?: AgentInfo[] } = {}) => {
+const reusing = async ($: Engine, on: On, over: { rows?: AgentRun[]; flow?: Flow | null; summary?: string; by?: keyof typeof REUSES; infos?: AgentInfo[]; plan?: Flow['tasks'] } = {}) => {
   const { state } = engine(on, { infos: over.infos ?? [] })
   const by = over.by ?? 'turn'
   // A turn that reports no usage: every amount in the totals is the seeded row's.
@@ -4378,6 +4379,7 @@ const reusing = async ($: Engine, on: On, over: { rows?: AgentRun[]; flow?: Flow
   if (over.flow !== null) state.seed(FLOW, over.flow ?? THREE_TASKS)
   await start($)
   if (over.flow !== null) state.seed(FLOW, over.flow ?? THREE_TASKS)
+  if (over.plan) state.seed('plan', over.plan)
   await $.tool.call({ tool: 'SendMessage', tool_use_id: 'send-next', to: 'worker', summary: over.summary ?? 'Export', message: 'Next.' })
   if (by === 'turn') await reusedStep($)
   // The next copy of the panel holds the live values: drop the one taken before.
@@ -4437,6 +4439,23 @@ test('a finished task of a reused worker stays listed after the bar is dismissed
   const state = await reusing($, on)
   state.seed(FLOW, null)
   expect((await panelOf($)).terminal).toContain('API orders')
+})
+
+test('a task accepted and dropped from the plan stays in Finished when its worker takes the next one', async ($, on) => {
+  const { state } = engine(on, { infos: [] })
+  answering(on)
+  on('tool.call', { tool: 'SendMessage' }, () => ({ result: { success: true } }))
+  await start($)
+  await plan($, [{ title: 'API orders', tier: 'careful' }, { title: 'Export', tier: 'careful', after: [1] }])
+  state.seed(AGENTS, [run('worker', FIRST_DONE)])
+  await $.tool.call({ tool: 'mcp__savvy-progress__progress', done: 1, tasks: [{ title: 'Export', tier: 'careful' }] })
+  await $.tool.call({ tool: 'SendMessage', tool_use_id: 'send-next', to: 'worker', summary: 'Export', message: 'Next.' })
+  await reusedStep($)
+  state.seed('shown', null)
+
+  expect(state.past().map(a => [a.description, a.isTask])).toEqual([['API orders', true]])
+  const { rows } = await panelOf($)
+  expect(rows.map(r => ['API orders', 'Export'].filter(t => r.includes(t)))).toEqual([['Export'], ['API orders']])
 })
 
 test('a row replaced while it still reads running is kept as done', async ($, on) => {
@@ -4514,3 +4533,506 @@ test('the history opens no gate, runs nothing and moves no estimate', async ($, 
   await $.tool.call({ tool: 'mcp__savvy-progress__progress', done: 1 })
   expect(state.flow()?.running).toBe(0)
 })
+
+// ---------------------------------------------------------------------------
+// The circuit view: the button that switches to it, what it is handed, and the list it falls back to.
+
+const TASKS = THREE_TASKS.tasks
+const RUNNING = { type: 'savvy-flow:savvy-careful', effort: 'high', startedAt: 6000 } as const
+// API orders delivered by w1, Export under way with w2, Guide waiting for it.
+const CREW = [run('w1', { ...FIRST_DONE, effort: 'high' }), run('w2', { ...RUNNING, description: 'Export' })]
+
+// A session whose orchestrator sent `tasks`, with `rows` and `history` in the panel.
+const working = async ($: Engine, on: On, over: { tasks?: Record<string, unknown>[]; rows?: AgentRun[]; history?: PastRun[]; now?: number } = {}) => {
+  const beneath = engine(on, { infos: [info('w2', 'running')] }, over.now)
+  answering(on)
+  await start($)
+  await plan($, over.tasks ?? TASKS)
+  beneath.state.seed(AGENTS, over.rows ?? CREW)
+  beneath.state.seed('past', over.history ?? [])
+  beneath.state.seed('shown', null)
+  return beneath
+}
+
+// A fresh drawing of the panel: its circuit ('' when it draws none), its other drawings, its buttons, all its words.
+const paneOf = async ($: Engine, surface: 'desktop' | 'terminal' | 'vscode' = 'desktop', bodyColumns: number = PANE.props.bodyColumns) => {
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns }, surface })
+  const drawings = surface === 'desktop' ? (await ui.findAll({ type: 'Svg' })).map(e => ({ source: String(e.props.source), alt: String(e.props.alt) })) : []
+  const buttons = (await ui.findAll({ type: 'Button' })).map(e => String(e.props.label))
+  const tree = JSON.stringify(await ui.drawn())
+  await ui.unmount()
+  const isCircuit = (d: { source: string }): boolean => d.source.includes('id="sv-board"')
+  const circuit = drawings.find(isCircuit)
+  return { circuit: circuit?.source ?? '', alt: circuit?.alt ?? '', others: drawings.filter(d => !isCircuit(d)).map(d => d.source), buttons, tree }
+}
+
+const pressed = async ($: Engine, key: string): Promise<void> => {
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key })
+  await ui.unmount()
+}
+
+const mainStep = async ($: Engine, over: { model?: string; effort?: 'high' | 'xhigh' } = {}): Promise<void> => {
+  const stream = $.turn.step({ turnId: 'main', index: 0, model: 'claude-opus-5-5', messageCount: 1, ...over })
+  for await (const chunk of stream) void chunk
+  await stream.result
+}
+
+const chipsIn = (circuit: string): number => circuit.split('<g class="chip"').length - 1
+const wiresIn = (circuit: string): number => circuit.split('stroke-width="7"').length - 1
+
+test('the panel opens on the list, with a button to the circuit', async ($, on) => {
+  await working($, on)
+  const { circuit, others, buttons } = await paneOf($)
+  expect(circuit).toBe('')
+  // The header and a row for each task.
+  expect(others).toHaveLength(4)
+  expect(buttons).toContain('Circuit view')
+})
+
+test('a press shows the circuit in place of the list and keeps the pick; a second one goes back', async ($, on) => {
+  const { saved } = await working($, on)
+
+  await pressed($, 'view')
+  const drawn = await paneOf($)
+  expect(chipsIn(drawn.circuit)).toBe(3)
+  // The header alone stays: no rows and no Finished heading.
+  expect(drawn.others).toHaveLength(1)
+  expect(drawn.buttons).toContain('List view')
+  expect(drawn.buttons).not.toContain('Clear finished')
+
+  await pressed($, 'view')
+  const back = await paneOf($)
+  expect(back.circuit).toBe('')
+  expect(back.others).toHaveLength(4)
+  expect(saved).toEqual([{ key: 'savvy-progress.view', value: 'circuit' }, { key: 'savvy-progress.view', value: 'list' }])
+})
+
+test('the option opens the panel on the circuit', { options: { view: 'circuit' } }, async ($, on) => {
+  await working($, on)
+  expect(chipsIn((await paneOf($)).circuit)).toBe(3)
+})
+
+test('an option that names no view opens the list', { options: { view: 'spiral' } }, async ($, on) => {
+  await working($, on)
+  const { circuit, buttons } = await paneOf($)
+  expect(circuit).toBe('')
+  expect(buttons).toContain('Circuit view')
+})
+
+test('a view picked in /config is followed at once, and an unknown one is the list', async ($, on) => {
+  const { told } = await working($, on)
+  await $.config.set({ ...picked('circuit'), key: 'savvy-progress.view' })
+  expect(chipsIn((await paneOf($)).circuit)).toBe(3)
+  await $.config.set({ ...picked('spiral'), key: 'savvy-progress.view' })
+  expect((await paneOf($)).circuit).toBe('')
+  // A view is the user's alone: nothing about it is told to the model.
+  expect(told).toEqual([])
+})
+
+const FAILED_SAVES = { 'the option refuses': () => ({ deny: 'read only' }), 'whose save fails': () => { throw new Error('no disk') } }
+for (const [name, answer] of Object.entries(FAILED_SAVES)) test(`a pick ${name} still holds`, async ($, on) => {
+  let asked = 0
+  on('config.set', { key: 'savvy-progress.view' }, () => { asked++; return answer() })
+  const { saved } = await working($, on)
+  await pressed($, 'view')
+  expect(chipsIn((await paneOf($)).circuit)).toBe(3)
+  expect(asked).toBe(1)
+  expect(saved).toEqual([])
+})
+
+// A promise and the call that settles it.
+const signal = () => {
+  let resolve = (): void => undefined
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+// Holds the plugin's own save of `key` until released.
+const holding = (on: On, key: string) => {
+  const reached = signal()
+  const released = signal()
+  let isFirst = true
+  on('config.set', { key }, async (_, e, next) => {
+    if (!isFirst) return next(e)
+    isFirst = false
+    reached.resolve()
+    await released.promise
+    return next(e)
+  })
+  return { reached: reached.promise, release: released.resolve }
+}
+
+test('a view picked in /config while a theme is being saved is followed', async ($, on) => {
+  const theme = holding(on, 'savvy-progress.theme')
+  await working($, on)
+  const saving = $.command.run(typed('carnival'))
+  await theme.reached
+  await $.config.set({ ...picked('circuit'), key: 'savvy-progress.view' })
+  theme.release()
+  await saving
+  expect(chipsIn((await paneOf($)).circuit)).toBe(3)
+})
+
+test('a theme picked in /config while the view is being saved is followed', async ($, on) => {
+  const view = holding(on, 'savvy-progress.view')
+  const { told } = await working($, on)
+  const saving = pressed($, 'view')
+  await view.reached
+  await $.config.set(picked('halloween'))
+  view.release()
+  await saving
+  expect(told.filter(t => /halloween/i.test(t))).toHaveLength(1)
+})
+
+test('only the open desktop panel has the button and the circuit', { options: { view: 'circuit' } }, async ($, on) => {
+  await working($, on)
+  for (const surface of ['terminal', 'vscode'] as const) {
+    const { buttons, tree } = await paneOf($, surface)
+    expect(buttons).toContain('Collapse')
+    expect(buttons).not.toContain('List view')
+    expect(tree).toContain('Export')
+    expect(tree).not.toContain('sv-board')
+  }
+  await pressed($, 'compact')
+  const collapsed = await paneOf($)
+  expect(collapsed.buttons).toContain('Expand')
+  expect(collapsed.buttons).not.toContain('List view')
+  expect(collapsed.circuit).toBe('')
+  expect(collapsed.others).toHaveLength(1)
+})
+
+test('every chip names its model, and the orchestrator its own once a step of the main session names it', { options: { view: 'circuit', theme: 'classic' } }, async ($, on) => {
+  const { state } = await working($, on, { tasks: [...TASKS, { title: 'Relay', tier: 'codex-terra', after: [] }],
+    rows: [...CREW, run('r', { type: 'code-reviewer', description: 'Look around', model: 'claude-sonnet-5-6' })] })
+  const { circuit } = await paneOf($)
+  for (const text of ['Opus 5.5 · high', 'Sonnet · low', 'Terra', 'code-reviewer', 'Sonnet 5.6', 'Outside the plan']) expect(circuit).toContain(`${text}<`)
+  expect(circuit).not.toContain('xhigh')
+
+  await mainStep($, { model: 'claude-fable-5-2', effort: 'xhigh' })
+  await stepOf($, 'w2', 0)
+  state.seed('shown', null)
+  // The engine's reading of the model that answered, and never a worker's.
+  expect((await paneOf($)).circuit).toContain('Opus 5.5 · xhigh<')
+})
+
+test("the orchestrator's model is written only when it changes", async ($, on) => {
+  const { state } = await working($, on)
+  await mainStep($, { effort: 'high' })
+  const writes = state.written.length
+  await mainStep($, { effort: 'high' })
+  expect(state.written.slice(writes)).not.toContain('lead')
+  await mainStep($, { effort: 'xhigh' })
+  expect(state.written.slice(writes)).toContain('lead')
+})
+
+test('the circuit keeps its chips and wires when the bar is dismissed, and when the flow is finished and the plugin loads again', { options: { view: 'circuit' } }, async ($, on) => {
+  const { state } = await working($, on)
+  const { circuit } = await paneOf($)
+  expect([chipsIn(circuit), wiresIn(circuit)]).toEqual([3, 2])
+
+  const bar = await $.ui.mount({ plugin: 'savvy-progress', component: 'AbovePrompt', surface: 'desktop', props: ABOVE_PROMPT })
+  await bar.press({ key: 'savvy-dismiss' })
+  await bar.unmount()
+  expect(state.flow()).toBeNull()
+  state.seed('shown', null)
+  expect((await paneOf($)).circuit).toBe(circuit)
+
+  state.seed(FLOW, { ...THREE_TASKS, isFinished: true })
+  await start($)
+  expect(state.flow()).toBeNull()
+  state.seed(AGENTS, CREW)
+  state.seed('shown', null)
+  expect((await paneOf($)).circuit).toBe(circuit)
+})
+
+test('a new flow replaces the plan on the board; the same flow reported without tasks keeps it', { options: { view: 'circuit' } }, async ($, on) => {
+  const { state } = await working($, on, { rows: [] })
+  await $.tool.call({ tool: 'mcp__savvy-progress__progress', title: 'Fix bug', done: 1 })
+  state.seed('shown', null)
+  expect(chipsIn((await paneOf($)).circuit)).toBe(3)
+
+  await $.tool.call({ tool: 'mcp__savvy-progress__progress', title: 'Another flow', total: 1, tasks: [{ title: 'Paint', tier: 'light' }] })
+  state.seed('shown', null)
+  const next = (await paneOf($)).circuit
+  expect(chipsIn(next)).toBe(1)
+  expect(next).toContain('Paint<')
+
+  // A new flow with no tasks yet has nothing of the old one on its board.
+  await $.tool.call({ tool: 'mcp__savvy-progress__progress', title: 'A third flow', total: 1 })
+  state.seed('shown', null)
+  const { circuit, tree } = await paneOf($)
+  expect(circuit).toBe('')
+  expect(tree).toContain('No subagents yet.')
+})
+
+test('a task accepted and dropped from the plan keeps its chip and its wire', { options: { view: 'circuit' } }, async ($, on) => {
+  const { state } = await working($, on)
+  await $.tool.call({ tool: 'mcp__savvy-progress__progress', done: 1, tasks: [{ title: 'Export', tier: 'careful' }, { title: 'Guide', tier: 'light', after: [1] }] })
+  state.seed('shown', null)
+  const { circuit } = await paneOf($)
+  expect([chipsIn(circuit), wiresIn(circuit)]).toEqual([3, 2])
+  expect(circuit).not.toContain('Outside the plan')
+  // The bar and the list's Planned section go on reading what was sent.
+  expect(state.flow()?.tasks.map(t => [t.title, t.after])).toEqual([['Export', []], ['Guide', [1]]])
+})
+
+// What the board plan holds after each call of one flow, the workers having `worked` on those tasks since the first.
+type Sent = { title: string; after?: number[] }
+const MERGES: Record<string, { calls: [Sent[], ...Sent[][]]; worked: string[]; plan: [string, number[]][] }> = {
+  'three calls in a row each dropping one task keep them all, wired as they were': {
+    calls: [[{ title: 'A' }, { title: 'B', after: [1] }, { title: 'C', after: [2] }, { title: 'D', after: [3] }],
+      [{ title: 'B' }, { title: 'C', after: [1] }, { title: 'D', after: [2] }], [{ title: 'C' }, { title: 'D', after: [1] }], [{ title: 'D' }]],
+    worked: ['A', 'B', 'C'], plan: [['A', []], ['B', [1]], ['C', [2]], ['D', [3]]] },
+  'a wire to a task dropped two calls before stays': {
+    calls: [[{ title: 'A' }, { title: 'B' }, { title: 'C', after: [1] }], [{ title: 'B' }, { title: 'C' }], [{ title: 'C' }]],
+    worked: ['A', 'B'], plan: [['A', []], ['B', []], ['C', [1]]] },
+  'a task nobody started goes when a call leaves it out, with the wires to it': {
+    calls: [[{ title: 'A' }, { title: 'B', after: [1] }, { title: 'C', after: [2] }, { title: 'D', after: [2, 3] }], [{ title: 'D' }]],
+    worked: ['A', 'C'], plan: [['A', []], ['C', []], ['D', [2]]] },
+  'a new task goes last, and a wire to it stands beside one to a dropped task': {
+    calls: [[{ title: 'A' }, { title: 'B', after: [1] }], [{ title: 'New' }, { title: 'B', after: [1] }]],
+    worked: ['A'], plan: [['A', []], ['B', [1, 3]], ['New', []]] },
+  'the wires between tasks still sent are the ones just sent': {
+    calls: [[{ title: 'A' }, { title: 'B', after: [1] }, { title: 'C', after: [2] }], [{ title: 'C' }, { title: 'B', after: [1] }]],
+    worked: ['A'], plan: [['A', []], ['B', [1, 3]], ['C', []]] },
+  'tasks that share a title are matched in order, and one more is a new task': {
+    calls: [[{ title: 'Review' }, { title: 'Review', after: [1] }], [{ title: 'Review' }, { title: 'Review', after: [1] }, { title: 'Review', after: [2] }]],
+    worked: [], plan: [['Review', []], ['Review', [1]], ['Review', [2]]] },
+  'a title written another way is the same task, under the title just sent': {
+    calls: [[{ title: 'API orders' }, { title: 'B', after: [1] }], [{ title: 'Api-orders!' }, { title: 'B', after: [1] }]],
+    worked: [], plan: [['Api-orders!', []], ['B', [1]]] },
+  'a wire that points nowhere, or at its own task, never becomes one to a later task': {
+    calls: [[{ title: 'A', after: [3] }, { title: 'B', after: [2] }], [{ title: 'B', after: [3] }, { title: 'C', after: [2] }]],
+    worked: ['A'], plan: [['A', []], ['B', []], ['C', []]] },
+  'a call with an empty list of tasks changes nothing': {
+    calls: [[{ title: 'A' }, { title: 'B', after: [1] }], []], worked: ['A'], plan: [['A', []], ['B', [1]]] },
+}
+const tiered = (tasks: Sent[]) => tasks.map(t => ({ tier: 'careful', ...t }))
+for (const [name, { calls: [first, ...later], worked, plan: expected }] of Object.entries(MERGES)) test(`the board plan: ${name}`, async ($, on) => {
+  const { state } = await working($, on, { tasks: tiered(first), rows: worked.map(title => run(title, { ...FIRST_DONE, description: title })) })
+  for (const tasks of later) await plan($, tiered(tasks))
+  expect(state.plan().map(t => [t.title, t.after])).toEqual(expected)
+})
+
+test('the board plan: a task whose worker moved on counts as started', async ($, on) => {
+  const { state } = await working($, on, { rows: [run('w1', { ...RUNNING, description: 'Export' })], history: [run('w1@1000', FIRST_DONE)] })
+  await plan($, [{ title: 'Export', tier: 'careful' }, { title: 'Guide', tier: 'light', after: [1] }])
+  expect(state.plan()).toEqual(TASKS)
+})
+
+test('the board plan: a task sent again takes all it now declares', async ($, on) => {
+  const { state } = await working($, on, { tasks: [{ title: 'Export', tier: 'careful', effort: 'max' }, { title: 'Look', tier: 'light' }] })
+  await plan($, [{ title: 'Export', tier: 'heavy', model: 'fable' }, { title: 'Look', tier: 'other', agent: 'code-reviewer', effort: 'low' }])
+  expect(state.plan()).toEqual([
+    { title: 'Export', tier: 'heavy', after: [], model: 'fable' },
+    { title: 'Look', tier: 'other', after: [], effort: 'low', agent: 'code-reviewer' },
+  ])
+})
+
+test('the board plan: a new flow keeps no task of the one before, not even one still running', async ($, on) => {
+  const { state } = await working($, on)
+  await $.tool.call({ tool: 'mcp__savvy-progress__progress', title: 'Another flow', total: 1, tasks: [{ title: 'Paint', tier: 'light' }] })
+  expect(byId(state.agents(), 'w2')?.description).toBe('Export')
+  expect(state.plan()).toEqual([{ title: 'Paint', tier: 'light', after: [] }])
+})
+
+test("the board plan: with none saved, as an older version leaves it, a call adds to the flow's own tasks", async ($, on) => {
+  const { state } = engine(on, { infos: [info('w2', 'running')] })
+  state.seed(FLOW, THREE_TASKS)
+  state.seed(AGENTS, CREW)
+  await start($)
+  await plan($, [{ title: 'Export', tier: 'careful' }, { title: 'Guide', tier: 'light', after: [1] }])
+  expect(state.plan()).toEqual(TASKS)
+})
+
+test('two calls that overlap leave the bar and the board on the same plan', async ($, on) => {
+  // The first call's read of the history is answered only after the second call is over.
+  let isHeld = false
+  const { promise: released, resolve: release } = signal()
+  on('state.get', { key: 'past' }, async (_, e, next) => {
+    if (isHeld) {
+      isHeld = false
+      await released
+    }
+    return next(e)
+  })
+  const { state } = engine(on, { infos: [] })
+  await start($)
+  await plan($, tiered([{ title: 'A' }]))
+  isHeld = true
+  const first = plan($, tiered([{ title: 'First' }]))
+  await plan($, tiered([{ title: 'Second' }]))
+  expect(isHeld).toBe(false)
+  release()
+  await first
+  expect(state.plan()).toEqual(state.flow()?.tasks ?? [])
+})
+
+// A flow an earlier version saved: its tasks are in the flow alone.
+const LEAVES: Record<string, { isFinished: boolean; leave: ($: Engine) => Promise<void> }> = {
+  'finished before the plugin loads': { isFinished: true, leave: () => Promise.resolve() },
+  'whose bar is dismissed': { isFinished: false, leave: async $ => {
+    const bar = await $.ui.mount({ plugin: 'savvy-progress', component: 'AbovePrompt', surface: 'desktop', props: ABOVE_PROMPT })
+    await bar.press({ key: 'savvy-dismiss' })
+    await bar.unmount()
+  } },
+}
+for (const [name, { isFinished, leave }] of Object.entries(LEAVES)) test(`an older version's flow ${name} keeps its chips and wires`, { options: { view: 'circuit' } }, async ($, on) => {
+  const { state } = engine(on, { infos: [info('w2', 'running')] })
+  state.seed(FLOW, { ...THREE_TASKS, isFinished })
+  state.seed(AGENTS, CREW)
+  await start($)
+  await leave($)
+  expect(state.flow()).toBeNull()
+  state.seed('shown', null)
+  const { circuit } = await paneOf($)
+  expect([chipsIn(circuit), wiresIn(circuit)]).toEqual([3, 2])
+})
+
+test('a finished flow found at load does not replace the plan already kept', async ($, on) => {
+  const { state } = engine(on, { infos: [] })
+  state.seed(FLOW, { ...THREE_TASKS, isFinished: true, tasks: TASKS.slice(2) })
+  state.seed('plan', TASKS)
+  await start($)
+  expect(state.plan()).toEqual(TASKS)
+})
+
+for (const by of ['turn', 'spawn'] as const) test(`a follow-up after the bar is dismissed is a further round of its task (${by})`, async ($, on) => {
+  const state = await reusing($, on, { by, flow: null, plan: TASKS, summary: 'One more check' })
+  expect(byId(state.agents(), 'worker')).toMatchObject({ description: 'API orders', round: 2, stepNote: 'One more check' })
+  expect(state.past().map(a => a.isTask)).toEqual([true])
+})
+
+test('a task finished before the bar was dismissed stays in Finished when its worker takes other work', async ($, on) => {
+  await reusing($, on, { flow: null, plan: TASKS, summary: 'Export' })
+  const { rows } = await panelOf($)
+  expect(rows.map(r => ['API orders', 'Export'].filter(t => r.includes(t)))).toEqual([['Export'], ['API orders']])
+})
+
+test('a second in which nothing changes draws the same circuit, with a worker running and the plan usage known', { options: { view: 'circuit', theme: 'christmas' } }, async ($, on) => {
+  const { clock, state } = await working($, on, { rows: [...CREW, run('w3', { description: 'Wait', isWaiting: true, waitingSince: 7000 })] })
+  state.seed('usage', { statuses: {}, claude: { fiveHour: { percentUsed: 40 } }, claudeReadAt: 9000 })
+  await clock.advance(1000)
+  const before = await paneOf($)
+  await clock.advance(1000)
+  const after = await paneOf($)
+  // The clock did move: the header tells the time.
+  expect(after.others).not.toEqual(before.others)
+  expect(chipsIn(after.circuit)).toBe(4)
+  expect(after.circuit).toBe(before.circuit)
+})
+
+test('a flow too long to draw shows the list, with one line saying why', { options: { view: 'circuit', theme: 'classic' } }, async ($, on) => {
+  await working($, on, { tasks: Array.from({ length: 900 }, (_, i) => ({ title: `Move the orders to the new model ${i}`, tier: 'careful', after: i ? [i] : [] })) })
+  const { circuit, others, buttons, tree } = await paneOf($)
+  expect(circuit).toBe('')
+  // The header, the two runs, the nine hundred tasks.
+  expect(others).toHaveLength(903)
+  expect(buttons).toContain('List view')
+  expect(tree).toContain('The circuit cannot be drawn here: showing the list.')
+})
+
+test('a plan of tasks that all wait for one another shows the list, with its line', { options: { view: 'circuit' } }, async ($, on) => {
+  await working($, on, { tasks: Array.from({ length: 450 }, (_, i) => ({ title: `Task ${i}`, tier: 'careful', after: Array.from({ length: i }, (_, k) => k + 1) })) })
+  const { circuit, tree } = await paneOf($)
+  expect(circuit).toBe('')
+  expect(tree).toContain('The circuit cannot be drawn here: showing the list.')
+})
+
+test('a row that breaks the drawing shows the list too', { options: { view: 'circuit' } }, async ($, on) => {
+  const { state } = await working($, on)
+  // Not a plan this version writes: a task with no title.
+  state.seed('plan', [{ tier: 'careful', after: [] }])
+  state.seed('shown', null)
+  const { circuit, others, tree } = await paneOf($)
+  expect(circuit).toBe('')
+  expect(others).toHaveLength(4)
+  expect(tree).toContain('The circuit cannot be drawn here: showing the list.')
+})
+
+test('state saved by an older version opens on the list, and its flow can be drawn', async ($, on) => {
+  const { state } = engine(on, { infos: [info('w2', 'running')] })
+  state.seed(FLOW, THREE_TASKS)
+  state.seed(AGENTS, CREW)
+  state.seed('shown', { flow: THREE_TASKS, agents: CREW, now: 10_000 })
+  await start($)
+  expect((await paneOf($)).circuit).toBe('')
+  await pressed($, 'view')
+  expect(chipsIn((await paneOf($)).circuit)).toBe(3)
+})
+
+test('the circuit speaks Italian', { options: { view: 'circuit', language: 'it', theme: 'classic' } }, async ($, on) => {
+  const { state } = await working($, on, { rows: [...CREW, run('x', { description: 'Altro', type: 'Explore' })],
+    tasks: [...TASKS, { title: 'Free', tier: 'light', after: [1] }] })
+  const { circuit, buttons } = await paneOf($)
+  for (const text of ['Direttore', '1/5 consegnato · 3 worker', 'aspetta 2', 'pronto a partire', 'consegnato', 'Messaggi', 'Fuori dal piano', 'nuovo compito: Export', 'consegnato: API orders']) {
+    expect(circuit).toContain(`${text}<`)
+  }
+  expect(buttons).toContain('Vista lista')
+  state.seed('plan', [{ tier: 'careful', after: [] }])
+  state.seed('shown', null)
+  expect((await paneOf($)).tree).toContain('Il circuito non si può disegnare: mostro la lista.')
+})
+
+test('the tally counts deliveries, workers and reuses, the last left out when there are none', { options: { view: 'circuit' } }, async ($, on) => {
+  const { state } = await working($, on, { rows: [CREW[0]!] })
+  expect((await paneOf($)).circuit).toContain('>1/3 delivered · 1 worker<')
+  state.seed(AGENTS, [run('w1', { ...RUNNING, description: 'Export' })])
+  state.seed('past', [{ ...run('w1@1000', { ...FIRST_DONE, agentId: 'w1' }), isTask: true }])
+  state.seed('shown', null)
+  expect((await paneOf($)).circuit).toContain('>1/3 delivered · 1 worker · 1 reuse<')
+})
+
+test('Clear finished empties the list and leaves the circuit its chips', { options: { view: 'circuit' } }, async ($, on) => {
+  const { state } = await working($, on)
+  const { circuit } = await paneOf($)
+  await pressed($, 'view')
+  expect((await paneOf($)).others).toHaveLength(4)
+  await pressed($, 'clear-done')
+  expect(byId(state.agents(), 'w1')?.isCleared).toBe(true)
+  expect((await paneOf($)).others).toHaveLength(3)
+  await pressed($, 'view')
+  expect((await paneOf($)).circuit).toBe(circuit)
+})
+
+test('the circuit says in its alt text how many tasks run, are finished and wait', { options: { view: 'circuit' } }, async ($, on) => {
+  await working($, on)
+  expect((await paneOf($)).alt).toBe('Running · 1, Finished · 1, Planned · 1')
+})
+
+// What a chip says its row is doing: never a time, or the drawing would change every second.
+const NOTES: Record<string, { row: Partial<AgentRun>; note: string }> = {
+  'a step under way': { row: { stepNote: 'reading a.ts', stepDone: 1, stepTotal: 4 }, note: 'reading a.ts' },
+  'a tool call that lasts': { row: { activity: 'Bash: build', activityAt: 60_000, stepNote: 'reading a.ts' }, note: 'Bash: build' },
+  'a tool call just begun': { row: { activity: 'Bash: build', activityAt: 99_000, stepNote: 'reading a.ts' }, note: 'reading a.ts' },
+  'a worker parked on its own work': { row: { isWaiting: true, waitingSince: 20_000, stepNote: 'reading a.ts' }, note: 'in background' },
+  'a delivery': { row: { status: 'done', endedAt: 9000, stepNote: 'reading a.ts' }, note: 'delivered' },
+  'a delivery with work left running': { row: { status: 'done', endedAt: 9000, isHandedBack: true, leftBackground: true }, note: 'left work running' },
+  'a count never closed': { row: { status: 'done', endedAt: 9000, stepDone: 1, stepTotal: 4 }, note: 'counter not closed' },
+  'a failure': { row: { status: 'failed', endedAt: 9000, stepNote: 'reading a.ts' }, note: 'error' },
+}
+for (const [state, { row, note }] of Object.entries(NOTES)) {
+  test(`a chip says what its row is doing: ${state}`, { options: { view: 'circuit', theme: 'classic' } }, async ($, on) => {
+    await working($, on, { now: 100_000, tasks: [{ title: 'Export', tier: 'careful' }], rows: [run('w2', { ...RUNNING, description: 'Export', ...row })] })
+    // One column of chips, wide enough for the longest note to stand whole.
+    const [, chip = ''] = /<g class="chip"[^>]*>(.*?)<!--chip-->/.exec((await paneOf($, 'desktop', 50)).circuit) ?? []
+    const texts = [...chip.matchAll(/<text[^>]*>([^<]*)</g)].map(m => m[1])
+    expect(texts).toContain(note)
+    expect(texts.includes('1/4')).toBe(row.stepTotal !== undefined)
+    expect(texts.join(' ')).not.toMatch(/\d:\d\d/)
+  })
+}
+
+// A chip is narrow: the list's words for these two would be cut there.
+const PARKED: Partial<AgentRun> = { isWaiting: true, waitingSince: 20_000 }
+const WORK_LEFT: Partial<AgentRun> = { status: 'done', endedAt: 9000, isHandedBack: true, leftBackground: true }
+for (const [language, words] of Object.entries({ en: ['in background', 'left work running'], it: ['in background', 'resta lavoro attivo'] })) {
+  test(`the narrowest chip says whole that its worker has background work (${language})`, { options: { view: 'circuit', theme: 'classic', language } }, async ($, on) => {
+    await working($, on, { rows: [run('w1', { ...RUNNING, description: 'API orders', ...WORK_LEFT }), run('w2', { ...RUNNING, description: 'Export', ...PARKED })] })
+    // 52 columns make two chips a row, each of the least width a chip has.
+    const { circuit } = await paneOf($, 'desktop', 52)
+    expect(circuit).toContain('data-w="170"')
+    for (const text of words) expect(circuit).toContain(`>${text}<`)
+  })
+}

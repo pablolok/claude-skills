@@ -1,6 +1,6 @@
 {
   "name": "savvy-progress",
-  "version": "1.32.0",
+  "version": "1.33.0",
   "description": "Progress bar above the prompt for /savvy-flow, plus an agents panel (/agents-info): running, finished and planned subagents with model, task progress, context, cost and time, the figures dressed for the holidays and seasons.",
   "author": {
     "name": "johnnyvizz",
@@ -58,6 +58,16 @@
         "summer",
         "autumn",
         "winter"
+      ]
+    },
+    "view": {
+      "type": "string",
+      "title": "Panel view",
+      "description": "list shows a row per agent; circuit draws the plan as a board of chips and wires, on the desktop app only; the panel's button sets it too",
+      "default": "list",
+      "options": [
+        "list",
+        "circuit"
       ]
     }
   },

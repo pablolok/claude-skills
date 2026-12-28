@@ -1,16 +1,24 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, CommandRunInput, EngineInterface, Register, SessionMessage, SessionRateLimit } from 'claude-code'
 
-import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, Flow, ModelHints, Panel, PastRun, Phase, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, TierEstimates, UsageReadings, WindowHistory } from '../types'
+import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, Flow, Lead, ModelHints, PaneView, Panel, PanelView, PastRun, Phase, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, TierEstimates, UsageReadings, WindowHistory } from '../types'
+import { boardOf, circuit, isDrawable } from './circuit'
+import type { CircuitLook, CircuitRun, CircuitTask, CircuitWords } from './circuit'
 import { readsAsRecipe, saysWhyNotTools } from './fit'
 import { CLAY, INK, codexBadge, codexBody, crabBody, pixels, stamp, withBody } from './sprite'
 import type { Fill } from './sprite'
+import { FONT, fitText, textWidth, xml } from './text'
 import { DRESSES, THEMES, THEME_CSS, THEME_LABEL, THEME_LABEL_IT, costumeIn, themeOf, themeOn } from './themes'
 import type { Dress, Theme } from './themes'
+
+export { textWidth } from './text'
 
 const flow = atom({ plugin: 'savvy-progress', key: 'flow' } as const, null)
 const agents = atom({ plugin: 'savvy-progress', key: 'agents' } as const, [])
 const past = atom({ plugin: 'savvy-progress', key: 'past' } as const, [])
+const lastPlan = atom({ plugin: 'savvy-progress', key: 'plan' } as const, [])
+const leadModel = atom({ plugin: 'savvy-progress', key: 'lead' } as const, null)
+const pickedView = atom({ plugin: 'savvy-progress', key: 'view' } as const, 'list')
 const panel = atom({ plugin: 'savvy-progress', key: 'panel' } as const, {
   isCompact: false,
   isDoneCollapsed: false,
@@ -68,6 +76,10 @@ const LANG_OPTION = 'savvy-progress.language'
 // The 5-hour cap as the user chose it: written out, or as a symbol where the full words do not fit.
 type CapLabels = Readonly<Record<FiveHourCap, { readonly full: string; readonly short: string }>>
 
+// The circuit's words of its own; the round and the failure are the list's. `parked` and `workLeft` are the notes of a
+// chip, too narrow for the list's words for the same.
+type BoardWords = Omit<CircuitWords, 'round' | 'failed'> & { parked: string; workLeft: string }
+
 const STRINGS = {
   en: {
     pane: 'Agents',
@@ -110,6 +122,24 @@ const STRINGS = {
     notKept: 'Not kept for the next sessions',
     ctx: 'ctx',
     clearFinished: 'Clear finished',
+    showCircuit: 'Circuit view',
+    showList: 'List view',
+    noCircuit: 'The circuit cannot be drawn here: showing the list.',
+    board: {
+      lead: 'Orchestrator',
+      messages: 'Messages',
+      outside: 'Outside the plan',
+      ready: 'ready to start',
+      waitsFor: tasks => `waits for ${tasks}`,
+      folded: count => `${count} finished`,
+      tally: (delivered, all, workers, reuses) => [`${delivered}/${all} delivered`, `${workers} ${workers === 1 ? 'worker' : 'workers'}`,
+        reuses ? `${reuses} ${reuses === 1 ? 'reuse' : 'reuses'}` : ''].filter(Boolean).join(' · '),
+      task: 'new task',
+      again: 'another round',
+      delivered: 'delivered',
+      parked: 'in background',
+      workLeft: 'left work running',
+    } satisfies BoardWords,
     planWord: 'plan',
     policy: { within: 'within', full: 'full', pace: 'pace' } as Record<BudgetPolicy, string>,
     cap: { resume: { full: '5h resume', short: '5h ⏵' }, hold: { full: '5h hold', short: '5h ⏸' } } satisfies CapLabels,
@@ -214,6 +244,24 @@ const STRINGS = {
     notKept: 'Non salvato per le prossime sessioni',
     ctx: 'cont',
     clearFinished: 'Svuota finiti',
+    showCircuit: 'Vista circuito',
+    showList: 'Vista lista',
+    noCircuit: 'Il circuito non si può disegnare: mostro la lista.',
+    board: {
+      lead: 'Direttore',
+      messages: 'Messaggi',
+      outside: 'Fuori dal piano',
+      ready: 'pronto a partire',
+      waitsFor: tasks => `aspetta ${tasks}`,
+      folded: count => `${count} ${count === 1 ? 'finito' : 'finiti'}`,
+      tally: (delivered, all, workers, reuses) => [`${delivered}/${all} ${delivered === 1 ? 'consegnato' : 'consegnati'}`, `${workers} worker`,
+        reuses ? `${reuses} ${reuses === 1 ? 'riuso' : 'riusi'}` : ''].filter(Boolean).join(' · '),
+      task: 'nuovo compito',
+      again: 'altro giro',
+      delivered: 'consegnato',
+      parked: 'in background',
+      workLeft: 'resta lavoro attivo',
+    } satisfies BoardWords,
     planWord: 'piano',
     policy: { within: 'entro', full: 'pieno', pace: 'ritmo' } as Record<BudgetPolicy, string>,
     cap: { resume: { full: '5h riprendi', short: '5h ⏵' }, hold: { full: '5h attendi', short: '5h ⏸' } } satisfies CapLabels,
@@ -407,20 +455,25 @@ async function pickTheme($: EngineInterface, value: string, isSeen: boolean): Pr
   await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } }).catch(() => undefined)
 }
 
-// True while this plugin saves its own pick, which its `config.set` hook leaves alone.
-let isSaving = false
+// The options this plugin is saving a pick of its own for: the `config.set` hook of each leaves that save alone.
+const saving = new Set<string>()
 
-async function saveTheme($: EngineInterface, value: string): Promise<string | undefined> {
-  isSaving = true
+async function savePick($: EngineInterface, key: string, value: string): Promise<string | undefined> {
+  saving.add(key)
   try {
-    const { deny } = await $.config.set({ key: OPTION, value })
+    const { deny } = await $.config.set({ key, value })
     return deny
   } catch (err) {
     return err instanceof Error ? err.message : String(err)
   } finally {
-    isSaving = false
+    saving.delete(key)
   }
 }
+
+// The panel's view: the `view` option, whose value lives in its atom too, as the theme's does.
+const VIEW_OPTION = 'savvy-progress.view'
+
+const viewOf = (value: unknown): PanelView => (value === 'circuit' ? 'circuit' : 'list')
 
 // The agents panel draws `shown`, a copy of the live values the tick refreshes once
 // a second, never the live values themselves: every redraw sent the theme picker's
@@ -437,7 +490,7 @@ async function showPanel($: EngineInterface, isForced = false): Promise<void> {
   const since = await read($, picking)
   if (!isForced && since && (await $.clock.now()) - since < PICK_HOLD_MS) return
   const { cacheReadAt: _, statusMtimes: __, claudeCacheReadAt: ___, ...usage } = await read($, usageReadings)
-  const view = { flow: await read($, flow), agents: await read($, agents), past: await read($, past), now: hasPlans(usage) ? await $.clock.now() : await read($, now), models: shownModels(await read($, models)), usage }
+  const view = { flow: await read($, flow), agents: await read($, agents), past: await read($, past), plan: await read($, lastPlan), lead: await read($, leadModel), now: hasPlans(usage) ? await $.clock.now() : await read($, now), models: shownModels(await read($, models)), usage }
   const last = await read($, shown)
   if (JSON.stringify(last) !== JSON.stringify(view)) await update($, shown, () => view)
 }
@@ -539,29 +592,8 @@ const H = 22
 const BAR_H = 16
 const CRAB_W = 26
 const CELL = 3
-const FONT = "-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',sans-serif"
-
-const xml = (s: string): string =>
-  s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c)
 
 const clip = (s: string, max: number): string => (s.length > max ? s.slice(0, Math.max(1, max - 1)) + '…' : s)
-
-// Rough advance of system UI text, in em; good enough to size the title's slot.
-const charEm = (ch: string): number =>
-  /[\s.,:;'|!il1()[\]]/.test(ch) ? 0.3 : /[A-ZА-ЯЁmwшщжюМШЩЖЮ@%]/.test(ch) ? 0.72 : 0.56
-
-export const textWidth = (s: string, size: number): number => [...s].reduce((w, ch) => w + charEm(ch) * size, 0)
-
-// Cuts `s` to fit `maxW` pixels, with an ellipsis when it had to cut; `widthOf` is the measure, charEm's by default.
-const fitText = (s: string, size: number, maxW: number, widthOf = (text: string): number => textWidth(text, size)): string => {
-  if (widthOf(s) <= maxW) return s
-  let out = ''
-  for (const ch of s) {
-    if (widthOf(out + ch + '…') > maxW) break
-    out += ch
-  }
-  return out + '…'
-}
 
 const rowSvg = (f: Flow, W: number, active: number): string => {
   // The title takes what it needs, up to 40% of the row; the bar takes the rest.
@@ -1322,6 +1354,12 @@ async function rememberClaudeModels($: EngineInterface, ids: string[]): Promise<
   }
 }
 
+// The model the main session last ran on, for the circuit's orchestrator.
+async function rememberLead($: EngineInterface, model: string, effort: string | undefined): Promise<void> {
+  const last = await read($, leadModel)
+  if (last?.model !== model || last.effort !== effort) await update($, leadModel, () => ({ model, ...(effort ? { effort } : {}) }))
+}
+
 // What a run shows as its model: a Codex relay names its intensity, not the
 // Claude model relaying it (its cost and tokens stay the relay's own).
 export const runModel = (a: AgentRun, withEffort = true, hints: ModelHints = EMPTY_MODELS): string => {
@@ -1744,7 +1782,10 @@ const headerHeight = (title: string, W: number, usage: UsageReadings): number =>
 // A worker's own count as its row reads it: the steps it left undone stand beside
 // the count, so 6/6 with one skipped is not taken for 6/6.
 const stepCount = (a: AgentRun): string =>
-  a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepSkipped ? ` · ${a.stepSkipped} ${a.stepSkipped === 1 ? tr().skippedOne : tr().skipped}` : ''}` : ''
+  a.stepTotal ? `${stepShare(a)}${a.stepSkipped ? ` · ${a.stepSkipped} ${a.stepSkipped === 1 ? tr().skippedOne : tr().skipped}` : ''}` : ''
+
+// Its share alone, where the steps left undone have no room.
+const stepShare = (a: AgentRun): string => (a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}` : '')
 
 // A worker whose own count is still open: it declared steps and has not closed them (done below total).
 const isCountOpen = (a: AgentRun): boolean => !!a.stepTotal && (a.stepDone ?? 0) < a.stepTotal
@@ -1770,16 +1811,25 @@ export const activityOf = (e: Record<string, unknown>): string => {
   return (what ? `${name}: ${what}` : name).slice(0, ACTIVITY_MAX)
 }
 
+// A running row in one tool call for a while now.
+const isInLongCall = (a: AgentRun, at: number): boolean =>
+  a.status === 'running' && !!a.activity && a.activityAt !== undefined && at - a.activityAt >= ACTIVITY_AFTER_MS
+
+// A running row parked on background work it owns.
+const isParked = (a: AgentRun): boolean =>
+  a.status === 'running' && a.isWaiting === true && !a.isHandedBack && a.waitingSince !== undefined
+
+// A worker that reported with work of its own still in the background.
+const isWorkLeft = (a: AgentRun): boolean => a.isHandedBack === true && a.leftBackground === true
+
 // The row's step line: the worker's count and its note, or the tool call it has been in
 // for a while with its time, or how long it has been parked on its own background work;
 // a worker that reported with work still in the background says so.
 const stepLine = (a: AgentRun, at: number): string => {
-  const isLong = a.status === 'running' && !!a.activity && a.activityAt !== undefined && at - a.activityAt >= ACTIVITY_AFTER_MS
-  const isParked = a.status === 'running' && a.isWaiting === true && !a.isHandedBack && a.waitingSince !== undefined
-  const note = isLong ? `${a.activity} · ${fmtTime(at - a.activityAt!)}`
-    : isParked ? `${tr().waitingBackground} · ${fmtTime(at - a.waitingSince!)}`
+  const note = isInLongCall(a, at) ? `${a.activity} · ${fmtTime(at - a.activityAt!)}`
+    : isParked(a) ? `${tr().waitingBackground} · ${fmtTime(at - a.waitingSince!)}`
     : isCountLeftOpen(a) ? tr().countOpen : a.stepNote
-  return [a.stepTotal ? stepCount(a) : '', note, a.isHandedBack && a.leftBackground ? tr().leftBackground : '']
+  return [a.stepTotal ? stepCount(a) : '', note, isWorkLeft(a) ? tr().leftBackground : '']
     .filter(Boolean).join(' · ')
 }
 
@@ -1864,6 +1914,65 @@ ${hasPlans(usage) ? `<text class="s" x="0" y="80" font-family="${FONT}" font-siz
 }
 
 const compactHeight = (usage: UsageReadings): number => hasPlans(usage) ? 84 : 68
+
+// --- the circuit: the same rows as `circuit.ts` takes them, in words, colors and figures.
+
+// What a row is doing, with no time in it: the circuit is drawn again only when something happens.
+const chipNote = (a: AgentRun, at: number): string => {
+  const s = tr()
+  if (a.status === 'failed') return s.failed
+  if (a.status === 'done') return isWorkLeft(a) ? s.board.workLeft : isCountLeftOpen(a) ? s.countOpen : s.board.delivered
+  if (isParked(a)) return s.board.parked
+  return (isInLongCall(a, at) ? a.activity : a.stepNote) ?? ''
+}
+
+const circuitTask = (p: PlannedTask, hints: ModelHints): CircuitTask => ({
+  key: norm(p.title), title: p.title, after: p.after,
+  tag: plannedName(p), color: colorOf(plannedTier(p)), model: plannedModel(p, hints), figure: plannedTier(p),
+})
+
+const circuitRun = (a: PastRun, isLive: boolean, at: number, hints: ModelHints): CircuitRun => {
+  const tier = tierOf(a.type)
+  return {
+    key: norm(a.description), title: a.description || a.type, worker: a.agentId ?? a.id, isLive, isTask: a.isTask,
+    state: isParked(a) ? 'waiting' : a.status, startedAt: a.startedAt, endedAt: a.endedAt, round: a.round,
+    tag: tier === 'other' ? a.type : tier, color: colorOf(tier), model: runModel(a, true, hints), figure: costumeOf(a.type),
+    note: chipNote(a, at), count: stepShare(a), progress: progressOf(a),
+  }
+}
+
+const circuitLook = (lead: Lead | null): CircuitLook => {
+  const s = tr()
+  const { parked: _, workLeft: _w, ...words } = s.board
+  return {
+    lead: lead ? [modelName(lead.model), lead.effort].filter(Boolean).join(' · ') : '',
+    words: { ...words, round: s.round, failed: s.failed },
+    css: crabCss(),
+    figure: (name, isWalking) => figureSvg(name, dressOf() ?? null, isWalking, 1),
+  }
+}
+
+type CircuitDrawing = { source: string; height: number; alt: string }
+
+// The circuit of what the panel shows, `W` wide: 'empty' with nothing to put on the board, null when it cannot be
+// drawn. A broken drawing must never leave the user without a panel, so an error is a null too: the list is drawn.
+const circuitOf = (view: PaneView, W: number, at: number): CircuitDrawing | 'empty' | null => {
+  try {
+    const s = tr()
+    const hints = view.models ?? EMPTY_MODELS
+    const look = circuitLook(view.lead ?? null)
+    const tasks = boardTasks(view.plan, view.flow).map(p => circuitTask(p, hints))
+    if (!isDrawable(tasks)) return null
+    const board = boardOf(tasks, [...(view.past ?? []).map(a => circuitRun(a, false, at, hints)), ...view.agents.map(a => circuitRun(a, true, at, hints))], look.words)
+    if (!board.chips.length) return 'empty'
+    const drawn = circuit(board, W, look)
+    const count = (...states: string[]): number => board.chips.filter(c => states.includes(c.state)).length
+    return drawn && { ...drawn,
+      alt: `${s.running} · ${count('running', 'waiting')}, ${s.finished} · ${count('done', 'failed')}, ${s.planned} · ${count('planned')}` }
+  } catch {
+    return null
+  }
+}
 
 // --- terminal drawing: the same rows in text.
 
@@ -2010,37 +2119,76 @@ async function debugResume($: EngineInterface, event: string, received: unknown,
 
 const PAST_MAX = 200
 
-// A finished flow's plan still names its tasks: a follow-up often comes after the last delivery.
-const isTaskOf = (plan: Flow | null, title: string): boolean =>
-  (plan?.tasks ?? []).some(t => norm(t.title) === norm(title))
+// The tasks work is matched to: the board plan, which outlives the flow, as a follow-up often comes after the last
+// delivery; the flow's own in state an earlier version saved, which holds no others.
+const boardTasks = (kept: PlannedTask[] | undefined, f: Flow | null): PlannedTask[] => (kept?.length ? kept : f?.tasks ?? [])
+
+// The board plan once `sent` arrives. The orchestrator leaves out the tasks it has accepted and numbers the others from
+// 1 again, so a stored task missing from the call stays if it was `started` (the normalised titles that have a row), and
+// goes if it never was: that one was planned away. Stored tasks keep their place, new ones follow.
+const mergedPlan = (stored: PlannedTask[], sent: PlannedTask[], started: ReadonlySet<string>): PlannedTask[] => {
+  const titles = stored.map(t => norm(t.title))
+  // Where a stored task is in the call, by index: the first one left when a title repeats.
+  const again = new Map<number, number>()
+  const added: number[] = []
+  sent.forEach((t, now) => {
+    const title = norm(t.title)
+    const was = titles.findIndex((other, i) => other === title && !again.has(i))
+    if (was < 0) added.push(now)
+    else again.set(was, now)
+  })
+  const rows: { was?: number; now?: number }[] = [
+    ...titles.flatMap((title, was) => (again.has(was) || started.has(title) ? [{ was, now: again.get(was) }] : [])),
+    ...added.map(now => ({ now })),
+  ]
+
+  // Each numbering read into the new one; a link to a task that went, or that never was, reads as none.
+  const placeOfStored = new Map(rows.map((r, i) => [r.was, i + 1]))
+  const placeOfSent = new Map(rows.map((r, i) => [r.now, i + 1]))
+  const links = (after: number[], placeOf: Map<number | undefined, number>): number[] => after.flatMap(n => placeOf.get(n - 1) ?? [])
+  return rows.flatMap(({ was, now }, i) => {
+    const old = was === undefined ? undefined : stored[was]
+    const latest = now === undefined ? undefined : sent[now]
+    const task = latest ?? old
+    if (!task) return []
+    // The call speaks for the links between the tasks it holds; those to a task it left out are the stored ones.
+    const oldLinks = (old?.after ?? []).filter(n => !latest || !again.has(n - 1))
+    const after = [...links(oldLinks, placeOfStored), ...links(latest?.after ?? [], placeOfSent)]
+    return [{ ...task, after: after.filter(n => n !== i + 1) }]
+  })
+}
+
+const readTasks = async ($: EngineInterface): Promise<PlannedTask[]> => boardTasks(await read($, lastPlan), await read($, flow))
+
+const isTaskOf = (tasks: PlannedTask[], title: string): boolean => tasks.some(t => norm(t.title) === norm(title))
 
 // What a resumed worker's row becomes under the title it was resumed with. A worker on a
 // task of the plan, sent a title that is no task, does a further round of its task: the row
 // keeps the task's title and the one sent is its note.
-const nextTask = (a: AgentRun, title: string, plan: Flow | null): Pick<AgentRun, 'description' | 'round' | 'stepNote'> => {
+const nextTask = (a: AgentRun, title: string, tasks: PlannedTask[]): Pick<AgentRun, 'description' | 'round' | 'stepNote'> => {
   if (norm(title) === norm(a.description)) return { description: title, round: a.round + 1 }
-  return isTaskOf(plan, a.description) && !isTaskOf(plan, title)
+  return isTaskOf(tasks, a.description) && !isTaskOf(tasks, title)
     ? { description: a.description, round: a.round + 1, stepNote: title } : { description: title, round: 1 }
 }
 
 // A resume starts the row over: the row as it was goes to `past`, ended, without what only
 // a live run has. Its id gains its start, as the live row keeps the old one.
-const retired = (a: AgentRun, at: number, plan: Flow | null): PastRun => {
+const retired = (a: AgentRun, at: number, tasks: PlannedTask[]): PastRun => {
   const { nextTitle: _, isWaiting: _w, waitingSince: _s, pendingCompletion: _p, activity: _a, activityId: _i, activityAt: _t,
     codexState: _c, relayStatus: _r, relayEndedAt: _e, ...row } = a
   return { ...row, id: `${a.id}@${a.startedAt}`, status: a.status === 'failed' ? 'failed' : 'done', endedAt: a.endedAt ?? at,
-    ...(isTaskOf(plan, a.description) ? { isTask: true } : {}) }
+    ...(isTaskOf(tasks, a.description) ? { isTask: true } : {}) }
 }
 
-async function keepPast($: EngineInterface, replaced: AgentRun | undefined, at: number, plan: Flow | null): Promise<void> {
-  if (replaced && hasClaudeUsage(replaced)) await update($, past, rows => [...rows, retired(replaced, at, plan)].slice(-PAST_MAX))
+async function keepPast($: EngineInterface, replaced: AgentRun | undefined, at: number, tasks: PlannedTask[]): Promise<void> {
+  if (replaced && hasClaudeUsage(replaced)) await update($, past, rows => [...rows, retired(replaced, at, tasks)].slice(-PAST_MAX))
 }
 
 // SendMessage can reuse an agent directly, without an agent.spawn event.
 // Consume its title on a new model turn, before requesting the model or usage.
 async function beginQueuedTask($: EngineInterface, agentId: string, turnId: string, index: number): Promise<void> {
   const at = await $.clock.now()
-  const plan = await read($, flow)
+  const tasks = await readTasks($)
   // Set on every run of the updater, which may run again on a conflict.
   let replaced: AgentRun | undefined
   await update($, agents, list => {
@@ -2050,14 +2198,14 @@ async function beginQueuedTask($: EngineInterface, agentId: string, turnId: stri
       const isNewTurn = (a.relayStatus ?? a.status) !== 'running' || (index === 0 && a.turnId !== turnId)
       if (!a.nextTitle || !isNewTurn) return a.turnId === turnId ? a : { ...a, turnId }
       replaced = a
-      return { id: a.id, agentId: a.agentId, type: a.type, ...nextTask(a, a.nextTitle, plan),
+      return { id: a.id, agentId: a.agentId, type: a.type, ...nextTask(a, a.nextTitle, tasks),
         ...(a.name ? { name: a.name } : {}), model: a.model, ...(a.effort ? { effort: a.effort } : {}),
         turnId, status: 'running', startedAt: at, contextMax: a.contextMax, contextTokens: 0, tokens: 0, costUsd: 0, steps: 0,
         ...(a.isWorkflow ? { isWorkflow: true } : {}) }
     })
   })
   if (replaced) {
-    await keepPast($, replaced, at, plan)
+    await keepPast($, replaced, at, tasks)
     await update($, now, () => at)
     await syncRunning($)
     await showPanel($)
@@ -2233,6 +2381,7 @@ export const register: Register = (on, options) => {
     langOption = options.language === 'auto' || isLang(options.language) ? options.language : 'auto'
     lang = await detectLang($, langOption)
     await update($, picked, () => (typeof options.theme === 'string' ? options.theme : 'auto'))
+    await update($, pickedView, () => viewOf(options.view))
     await applyTheme($)
     await $.tool.register({
       name: 'progress',
@@ -2371,6 +2520,9 @@ export const register: Register = (on, options) => {
     await refreshClaudeUsage($, true)
     await refreshCodexUsage($, true)
     await rememberClaudeModels($, (await read($, agents)).map(a => a.model))
+    // An earlier version kept the tasks in the flow alone: the board takes them before the flow goes, here or dismissed.
+    const saved = await read($, flow)
+    if (saved && !(await read($, lastPlan)).length) await update($, lastPlan, kept => boardTasks(kept, saved))
     await update($, flow, f => (f?.isFinished ? null : f))
     try {
       await reconcile($)
@@ -2411,14 +2563,20 @@ export const register: Register = (on, options) => {
     const value = themeNamed(asked)
     if (!value) return { text: tr().noTheme(asked) }
     await pickTheme($, value, true)
-    const deny = await saveTheme($, value)
+    const deny = await savePick($, OPTION, value)
     return { text: `${tr().themeIs}: ${describeTheme(value, at)}.${deny ? ` ${tr().notKept}: ${deny}` : ''}` }
   })
 
   // A pick in `/config`: the panel follows it at once (this plugin's own save is not one).
   on('config.set', { key: OPTION }, async ($, e, next) => {
     const result = await next(e)
-    if (!isSaving && typeof result.value === 'string') await pickTheme($, result.value, false)
+    if (!saving.has(OPTION) && typeof result.value === 'string') await pickTheme($, result.value, false)
+    return result
+  })
+
+  on('config.set', { key: VIEW_OPTION }, async ($, e, next) => {
+    const result = await next(e)
+    if (!saving.has(VIEW_OPTION) && result.deny === undefined) await update($, pickedView, () => viewOf(result.value))
     return result
   })
 
@@ -2433,12 +2591,18 @@ export const register: Register = (on, options) => {
     if (e.agentId) return { result: tr().ignoredFlow }
     const input = e as unknown as ProgressInput
     const prev = await read($, flow)
-    if (isNewFlow(prev, input) && input.title !== undefined) {
+    const isAnotherFlow = isNewFlow(prev, input) && input.title !== undefined
+    const sent = cleanTasks(input.tasks) ?? []
+    const started = new Set([...await read($, agents), ...await read($, past)].map(a => norm(a.description)))
+    if (isAnotherFlow) {
       // A new flow starts with a clean list; agents still running stay.
       await update($, agents, list => list.filter(a => a.status === 'running'))
       await update($, past, () => [])
     }
+    // One right after the other, every read done, or a call that overlaps this one leaves them on different plans.
     await update($, flow, p => merge(p, input))
+    if (isAnotherFlow) await update($, lastPlan, () => mergedPlan([], sent, started))
+    else if (sent.length) await update($, lastPlan, stored => mergedPlan(boardTasks(stored, prev), sent, started))
     if (input.clearFinished === true) await clearDone($)
     await syncRunning($)
     const next = await read($, flow)
@@ -2606,14 +2770,14 @@ export const register: Register = (on, options) => {
     await rememberClaudeModels($, [started.model])
     // Until the first model request names the run's own, the effort its Agent call asked for.
     const effort = askedEffort.get(e.tool_use_id)
-    const plan = await read($, flow)
+    const tasks = await readTasks($)
     // Set on every run of the updater, which may run again on a conflict.
     let replaced: AgentRun | undefined
     await update($, agents, list => {
       const previous = e.resume && list.find(a => a.agentId === e.resume?.agentId)
       replaced = previous || undefined
       const existing = list.find(a => started.agentId && a.agentId === started.agentId)
-      const task = previous ? nextTask(previous, previous.nextTitle || e.description, plan)
+      const task = previous ? nextTask(previous, previous.nextTitle || e.description, tasks)
         : { description: e.description, round: existing && norm(e.description) === norm(existing.description) ? existing.round : 1 }
       const run: AgentRun = {
         id: started.agentId ?? e.tool_use_id,
@@ -2634,7 +2798,7 @@ export const register: Register = (on, options) => {
       }
       return [...list.filter(a => a.id !== run.id && (!run.agentId || a.agentId !== run.agentId)), run].slice(-200)
     })
-    await keepPast($, replaced, at, plan)
+    await keepPast($, replaced, at, tasks)
     await update($, now, () => at)
     await syncRunning($)
     if (isSavvy(e.subagentType)) {
@@ -2659,6 +2823,7 @@ export const register: Register = (on, options) => {
     // Every model step, the main session's too, is Claude spend: the window moves with all of it.
     const spent = usage ? costOf(usage.model || e.model, usage) : 0
     if (spent > 0) await update($, usageReadings, prev => ({ ...prev, spentUsd: { ...prev.spentUsd, claude: (prev.spentUsd?.claude ?? 0) + spent } }))
+    if (!agentId) await rememberLead($, usage?.model || e.model, typeof e.effort === 'string' ? e.effort : undefined)
     if (!agentId || !usage) return result
 
     const model = usage.model || e.model
@@ -2822,7 +2987,7 @@ export const register: Register = (on, options) => {
             await pickTheme($, value, false)
             const at = await $.clock.now()
             await update($, picking, () => at)
-            await saveTheme($, value)
+            await savePick($, OPTION, value)
           })()
         }}
       />
@@ -2852,7 +3017,7 @@ export const register: Register = (on, options) => {
     // started and not refreshed since, or held by the picker): the live values then.
     const copy = await read($, shown)
     const isBehind = copy !== null && (await read($, runningIds)).some(id => !copy.agents.some(a => a.id === id && a.status === 'running'))
-    const view = copy && !isBehind ? copy : { flow: await read($, flow), agents: await read($, agents), past: await read($, past), now: await $.clock.now(), models: await read($, models), usage: await read($, usageReadings) }
+    const view: PaneView = copy && !isBehind ? copy : { flow: await read($, flow), agents: await read($, agents), past: await read($, past), plan: await read($, lastPlan), lead: await read($, leadModel), now: await $.clock.now(), models: await read($, models), usage: await read($, usageReadings) }
     const hints = view.models ?? EMPTY_MODELS
     const usage = view.usage ?? EMPTY_USAGE
     const history = view.past ?? []
@@ -2904,9 +3069,10 @@ export const register: Register = (on, options) => {
       </Box>
     )
     const isEmpty = list.filter(isShown).length === 0 && planned.length === 0
-    const controls = (
+    const controls = (viewButton?: typeof toggleCompact) => (
       <Box flexDirection="row" flexWrap="wrap" alignItems="center" gap={1}>
         {toggleCompact}
+        {viewButton}
         {themePicker}
         {languagePicker}
       </Box>
@@ -2926,14 +3092,41 @@ export const register: Register = (on, options) => {
         return (
           <Box flexDirection="column" gap={1}>
             <Svg source={compactSvg(W, list.filter(isShown), planned, t, usage, at)} alt={`${list.filter(isShown).length} ${s.agentsCount}, ${summary}`} width={W} height={compactHeight(usage)} />
-            {controls}
+            {controls()}
+          </Box>
+        )
+      }
+      const header = <Svg source={headerSvg(W, title, t, at, usage)} alt={title ? `${title}: ${summary}` : summary} width={W} height={headerHeight(title, W, usage)} />
+      // Read as it is, never from the copy: a press shows the other view at once.
+      const isCircuit = (await read($, pickedView)) === 'circuit'
+      const toggleView = (
+        <Button
+          key="view"
+          label={isCircuit ? s.showList : s.showCircuit}
+          plain
+          onPress={async () => {
+            const next = isCircuit ? 'list' : 'circuit'
+            await update($, pickedView, () => next)
+            // Not kept: the pick still holds until the next load.
+            await savePick($, VIEW_OPTION, next)
+          }}
+        />
+      )
+      const drawn = isCircuit ? circuitOf(view, W, at) : null
+      if (drawn) {
+        return (
+          <Box flexDirection="column">
+            {header}
+            {controls(toggleView)}
+            {drawn === 'empty' ? <Text dimColor>{s.empty}</Text> : <Svg source={drawn.source} alt={drawn.alt} width={W} height={drawn.height} />}
           </Box>
         )
       }
       return (
         <Box flexDirection="column">
-          <Svg source={headerSvg(W, title, t, at, usage)} alt={title ? `${title}: ${summary}` : summary} width={W} height={headerHeight(title, W, usage)} />
-          {controls}
+          {header}
+          {controls(toggleView)}
+          {isCircuit && <Text dimColor>{s.noCircuit}</Text>}
           {isEmpty && <Text dimColor>{s.empty}</Text>}
           {running.length > 0 && section('h-run', `${s.running} · ${running.length}`)}
           {running.map(a => (

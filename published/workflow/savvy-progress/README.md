@@ -64,6 +64,13 @@ the mod needs.
   it spent stays in the header's cost, tokens and time, until a new flow starts.
   This also works when SendMessage reuses an existing loop without `agent.spawn`: the queued title takes effect
   before that agent's next model turn, without renaming steps of its current turn.
+- **Circuit view**: on the desktop app, the button beside Collapse switches the open panel between the list (the
+  default) and the circuit: the plan as a board, each task a chip with its worker's figure, tier, model, state and
+  steps, each dependency a wire, the orchestrator with its own model on top and the last four messages below. Work
+  outside the plan has a group of its own. The board keeps every chip until a new flow starts, also after the bar is
+  dismissed, the flow is finished or the finished runs are cleared from the list. It shows no times, so it is drawn
+  again only when something changes. A plan too long to draw shows the list, with a line saying so. The terminal, the
+  editor and the collapsed panel have no circuit.
 - **Live tool call**: a running worker's row shows the tool call it has been in for 30 seconds or more, with its
   description (or a file's own name, a pattern, a command's program) and its time, in place of its step note
   (`2/6 · Bash: Run the full test suite · 3:05`); the note comes back when the call returns. A worker parked on its
@@ -280,6 +287,8 @@ work is covered by its subscription; the displayed API-equivalent estimate is no
 - `theme`: `auto` (default), `classic`, or one theme pinned until `auto` is chosen again (every id `/savvy-theme`
   lists, from `new-year` to `winter`). `auto` follows the calendar above by the local date, and moves on when the date
   does; `classic` keeps the tiers' everyday costumes (astronaut, detective, engineer, chef, racer, pirate).
+- `view`: `list` (default) or `circuit`, what the open panel shows on the desktop app. The panel's button sets it as
+  well, and the option keeps the pick across sessions.
 
 Set them with `/plugin configure savvy-progress@pablolok-skills`, or
 `claude plugin install savvy-progress@pablolok-skills --config language=en --config theme=classic`.
@@ -330,10 +339,12 @@ payload and timing are unconfirmed, and that transition order is a tested race s
 
 | File | Role |
 | :--- | :--- |
-| `.claude-plugin/plugin.json` | The mod's own manifest: name, version (the publish keeps it equal to `metadata.json`), the `language` and `theme` options, the types. |
+| `.claude-plugin/plugin.json` | The mod's own manifest: name, version (the publish keeps it equal to `metadata.json`), the `language`, `theme` and `view` options, the types. |
 | `.claude-plugin/icon.png` | The mod's icon: the crab over a progress bar, a 512 px square. |
 | `hooks/hooks.json` | Names the hooks module. |
 | `hooks/register.tsx` | The module: the four tools, the gates on Agent calls, `/agents-info`, `/savvy-theme`, `/savvy-budget`, usage projections, the bar and the panel with its theme picker. |
+| `hooks/circuit.ts` | The circuit view: rows to chips, wires and messages, their layout, the drawing; its tests are in `circuit.test.ts`. |
+| `hooks/text.ts` | Text in the drawings: the font, its rough measure, cutting to a width, escaping. |
 | `hooks/fit.ts` | The fit gate's rule: does a brief read as a ready run through a connected tool. |
 | `hooks/sprite.ts` | The pixel crab every figure is drawn on. |
 | `hooks/themes.ts` | The calendar, the theme list and the seasons' and first holidays' costumes. |

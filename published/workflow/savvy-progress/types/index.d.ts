@@ -94,6 +94,12 @@ export type Panel = {
   autoOpenedFor: string
 }
 
+/** How the agents panel draws the flow: a row per agent, or the plan as a board. */
+export type PanelView = 'list' | 'circuit'
+
+/** The main session's model and effort, as its last model step ran. */
+export type Lead = { model: string; effort?: string }
+
 export type ModelHints = {
   codex: Record<string, string>
   /** First resolved model label seen for each Claude alias. */
@@ -194,6 +200,10 @@ export type PaneView = {
   agents: AgentRun[]
   /** Absent in a copy an earlier version saved. */
   past?: PastRun[]
+  /** Absent as above. */
+  plan?: PlannedTask[]
+  /** Absent as above. */
+  lead?: Lead | null
   now: number
   models?: ModelHints
   usage?: UsageReadings
@@ -206,6 +216,16 @@ declare module 'claude-code' {
       agents: AgentRun[]
       /** What resumed workers did before, oldest first; no gate, estimate or running count reads it. */
       past: PastRun[]
+      /**
+       * The flow's tasks so far: those of the last `progress` call that sent any, and the started ones it left out, as the
+       * orchestrator does once it accepts them. `after` counts in this list, not in the call. It outlives a dismissed or
+       * finished flow, until a new one.
+       */
+      plan: PlannedTask[]
+      /** The main session's model and effort; null until one of its model steps is seen. */
+      lead: Lead | null
+      /** The `view` option's value as last picked. */
+      view: PanelView
       panel: Panel
       now: number
       models: ModelHints

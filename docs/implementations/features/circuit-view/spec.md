@@ -99,7 +99,7 @@ flowchart TD
     F[flow: plan]
     G[agents: live rows]
     O[past: replaced rows]
-    K[board plan: last plan sent]
+    K[board plan: tasks so far]
     M[panel.view]
   end
   subgraph pure[circuit.ts, pure]
@@ -126,9 +126,12 @@ flowchart TD
      zero, as today.
    - `refreshCodexUsage` (1177) also keeps the status files named by `past` rows, or a Codex task would still lose its
      cost.
-   - **The board plan** is a second atom: the tasks of the last `progress` call that sent any. It outlives the flow, so
-     the Circuit keeps its wires after the bar is dismissed (3017) or the flow is closed and the plugin reloads (2330).
-     A new flow replaces it.
+   - **The board plan** is a second atom: the flow's tasks so far. The orchestrator drops each accepted task from its
+     next `progress` call and numbers the rest from 1 again, so the last call alone would lose the finished chips and
+     their wires. Each call that sends tasks is merged into the stored ones, matched by title: a task it leaves out stays
+     if it was started (it has a row) and goes if it never was; `after` holds positions in the stored plan. It outlives
+     the flow, so the Circuit keeps its wires after the bar is dismissed (3017) or the flow is closed and the plugin
+     reloads (2330). A new flow empties it.
 2. **`circuit.ts`** is a new module with no `$` and no clock: `(plan, agents, past, at, width) → { svg, height }`. The
    same input always gives the same drawing, so tests need no engine.
 3. **The board** turns rows into chips:
@@ -203,7 +206,7 @@ not measured yet: phase 2 closes only with that number.
 | Phase | State | What it delivers |
 |---|---|---|
 | **P1** History | ⏳ — shipped in 1.32.0 ([plan.md](plan.md)); to see in the real panel | the list is right after a reuse: finished tasks stay finished and the total keeps their cost (D1, D2) |
-| **P2** Circuit | 📋 | the switch and the still drawing: chips, wires, models, states, message lines. First phase that gives the owner what was asked |
+| **P2** Circuit | ⏳ — shipped in 1.33.0 ([plan.md](plan.md)); its look and its CPU to see in the real panel | the switch and the still drawing: chips, wires, models, states, message lines. First phase that gives the owner what was asked |
 | **P3** Movement | 📋 | letters travel, reused workers walk, new ones come out of the orchestrator |
 | **P4** PC strip | 📋 | CPU and memory under the orchestrator, with the last 30 seconds. First step: prove that `$.process` answers in a desktop session (its types say "CLI only", and this plugin has never used it); if it does not, the phase is dropped |
 | **P5** Roles | 📋 | the optional label, and one line in the savvy-flow skill telling the orchestrator it may set it |
