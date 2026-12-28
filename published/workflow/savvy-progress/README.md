@@ -58,7 +58,10 @@ the mod needs.
   work waking it) makes it a running row that has not reported yet. The host hands that tool to a background
   subagent only in some permission modes (auto among them); a worker without it ends with a plain answer and,
   with background work left, stays `waiting` until the roster settles.
-  A resumed worker takes a new task title from SendMessage's `summary` and starts at round 1 for that title.
+  A resumed worker takes a new task title from SendMessage's `summary` and starts at round 1 for that title. On a task
+  of the plan, a `summary` that is no task's title is a further round of that task: the row keeps the task's title and
+  shows the summary as its note. The task a worker finished before it was resumed on another stays in Finished, and what
+  it spent stays in the header's cost, tokens and time, until a new flow starts.
   This also works when SendMessage reuses an existing loop without `agent.spawn`: the queued title takes effect
   before that agent's next model turn, without renaming steps of its current turn.
 - **Live tool call**: a running worker's row shows the tool call it has been in for 30 seconds or more, with its

@@ -1,0 +1,24 @@
+# Backlog
+
+Open work on this repository's plugins. savvy-flow keeps its own register of orchestration rules
+(`skills/savvy-flow/BACKLOG.md`). Work is verified with the plugin's own tests (`claude plugin test`), `claude plugin
+validate` and the Python suite in `tests/`; it ships through `skills/skill-publisher/SKILL.md`.
+
+## Pending verification
+
+- **Real panel**: [[BKLG-001]] P1 — in a real flow, reuse a worker on its next task: the first one stays in Finished and the
+  cost does not drop
+
+## Open
+
+## BKLG-001 — savvy-progress: a Circuit view beside the list
+
+- **Status**: in-progress — design approved on 2026-12-28; P1 (history) shipped in savvy-progress 1.32.0, not yet seen in a real flow. P2, the Circuit view, is next
+- **Priority**: medium
+- **Added**: 2026-12-28
+- **Manual**: yes (look at the view in the real panel, in the desktop app, during a real flow)
+- **Architecture**: —
+- **Doc**: [spec.md](features/circuit-view/spec.md)
+- **Summary**: the agents panel gains a second view that draws tasks, dependencies and workers as a circuit. The list
+  stays. The first phase also fixes the list: a finished task whose worker is reused goes back to "Planned" and its
+  cost leaves the total.

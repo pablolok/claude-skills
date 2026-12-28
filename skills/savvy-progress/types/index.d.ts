@@ -82,6 +82,12 @@ export type AgentRun = {
   isCountNudged?: boolean
 }
 
+/** A row as it was when its worker was resumed: ended, under an id of its own (`agentId` still names the worker). */
+export type PastRun = AgentRun & {
+  /** Its title was a task of the plan: the panel still lists it as finished. */
+  isTask?: boolean
+}
+
 export type Panel = {
   isCompact: boolean
   isDoneCollapsed: boolean
@@ -186,6 +192,8 @@ export type UsageReadings = {
 export type PaneView = {
   flow: Flow | null
   agents: AgentRun[]
+  /** Absent in a copy an earlier version saved. */
+  past?: PastRun[]
   now: number
   models?: ModelHints
   usage?: UsageReadings
@@ -196,6 +204,8 @@ declare module 'claude-code' {
     'savvy-progress': {
       flow: Flow | null
       agents: AgentRun[]
+      /** What resumed workers did before, oldest first; no gate, estimate or running count reads it. */
+      past: PastRun[]
       panel: Panel
       now: number
       models: ModelHints

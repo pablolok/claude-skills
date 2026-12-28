@@ -2,7 +2,7 @@ import type { AgentInfo, CommandRunInput, ConfigSetInput, EngineInterface, On, S
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import type { AgentRun, Flow, PlanUsage, UsageReadings } from '../types'
+import type { AgentRun, Flow, PastRun, PlanUsage, UsageReadings } from '../types'
 import { budgetGate, budgetSummary, fitGate, planGate, clearFinished, decideBudget, projectPlanWindow, recordPlanUsage, tierEstimates, topTierGate, userWordsOf } from './register'
 import { activityOf, isCountLeftOpen, textWidth, planTile, formatPlanReset, claudePlanUsage, codexCostOf, codexPlanFrom, codexRun, codexStatusFrom, codexModelName, codexModelsFrom, costOf, figureSvg, fmtTokens, learnClaudeModels, plannedModel, planUsageText, progressOf, runModel, themeNamed, totals, windowOf } from './register'
 import { codexBody, crabBody, pixels, withBody } from './sprite'
@@ -63,6 +63,7 @@ const store = (on: On) => {
     reads,
     written,
     agents: (): AgentRun[] => (values.get(AGENTS)?.value ?? []) as AgentRun[],
+    past: (): PastRun[] => (values.get('past')?.value ?? []) as PastRun[],
     usage: (): UsageReadings => (values.get('usage')?.value ?? { statuses: {} }) as UsageReadings,
     flow: (): Flow | null | undefined => values.get(FLOW)?.value as Flow | null | undefined,
   }
@@ -4349,4 +4350,167 @@ test('a stale window already at its limit still asks: within a window usage only
   expect(budgetGate('savvy-flow:savvy-codex-sol', full, [], BUDGET_AT)).toContain('Budget gate')
 })
 
+// ---------------------------------------------------------------------------
+// The history: a reused worker's finished tasks stay finished, and their cost stays counted.
 
+const THREE_TASKS = flowOf({ total: 3, tasks: [
+  { title: 'API orders', tier: 'careful', after: [] },
+  { title: 'Export', tier: 'careful', after: [1] },
+  { title: 'Guide', tier: 'light', after: [2] },
+] })
+const FIRST_DONE = { description: 'API orders', status: 'done', startedAt: 1000, endedAt: 5000, steps: 3, tokens: 1000, contextTokens: 1000, costUsd: 2.4 } as const
+
+// A worker reused through SendMessage: by the loop's next turn, or by an agent.spawn that resumes it.
+const REUSES = { turn: (_: Engine) => Promise.resolve(), spawn: async ($: Engine) => { await resume($) } }
+
+const reusing = async ($: Engine, on: On, over: { rows?: AgentRun[]; flow?: Flow | null; summary?: string; by?: keyof typeof REUSES; infos?: AgentInfo[] } = {}) => {
+  const { state } = engine(on, { infos: over.infos ?? [] })
+  const by = over.by ?? 'turn'
+  // A turn that reports no usage: every amount in the totals is the seeded row's.
+  on('turn.step', async function* ($, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: null }
+  })
+  on('tool.call', { tool: 'SendMessage' }, async () => {
+    await REUSES[by]($)
+    return { result: { success: true } }
+  })
+  state.seed(AGENTS, over.rows ?? [run('worker', FIRST_DONE)])
+  if (over.flow !== null) state.seed(FLOW, over.flow ?? THREE_TASKS)
+  await start($)
+  if (over.flow !== null) state.seed(FLOW, over.flow ?? THREE_TASKS)
+  await $.tool.call({ tool: 'SendMessage', tool_use_id: 'send-next', to: 'worker', summary: over.summary ?? 'Export', message: 'Next.' })
+  if (by === 'turn') await reusedStep($)
+  // The next copy of the panel holds the live values: drop the one taken before.
+  state.seed('shown', null)
+  return state
+}
+
+const barCount = async ($: Engine): Promise<string> => {
+  const ui = await $.ui.mount({ plugin: 'savvy-progress', component: 'AbovePrompt', surface: 'desktop', props: ABOVE_PROMPT })
+  const [count] = await ui.findAll({ type: 'Button', text: '×' })
+  await ui.unmount()
+  return String(count?.props.label)
+}
+
+for (const by of ['turn', 'spawn'] as const) {
+  test(`a worker reused on the next task leaves the first one finished and its cost counted (${by})`, async ($, on) => {
+    const state = await reusing($, on, { by })
+    expect(state.agents().map(a => [a.description, a.round, a.costUsd])).toEqual([['Export', 1, 0]])
+    expect(state.past().map(a => [a.description, a.status, a.costUsd, a.endedAt, a.isTask])).toEqual([['API orders', 'done', 2.4, 5000, true]])
+    const { terminal, rows } = await panelOf($)
+    expect(terminal).toContain('Claude $2.40')
+    expect(rows.map(r => ['API orders', 'Export', 'Guide'].filter(t => r.includes(t)))).toEqual([['Export'], ['API orders'], ['Guide']])
+    expect(await barCount($)).toBe('×3')
+  })
+
+  test(`a follow-up on a plan task keeps the task's title, adds a round and takes the summary as its note (${by})`, async ($, on) => {
+    const state = await reusing($, on, { by, summary: 'Fix the refund test' })
+    expect(byId(state.agents(), 'worker')).toMatchObject({ description: 'API orders', round: 2, stepNote: 'Fix the refund test' })
+    const { terminal, rows } = await panelOf($)
+    expect(rows.filter(r => r.includes('API orders'))).toHaveLength(1)
+    expect(rows).toHaveLength(3)
+    expect(terminal).toContain('Fix the refund test')
+    expect(terminal).toContain('Claude $2.40')
+  })
+
+  test(`without a plan a reused worker takes the summary as its title, and the cost before it stays counted (${by})`, async ($, on) => {
+    const state = await reusing($, on, { by, flow: null, summary: 'Something else' })
+    expect(byId(state.agents(), 'worker')).toMatchObject({ description: 'Something else', round: 1 })
+    const { terminal, rows } = await panelOf($)
+    expect(rows).toHaveLength(1)
+    expect(terminal).toContain('Claude $2.40')
+  })
+}
+
+test('a worker outside the plan is renamed by a summary outside it, and leaves no line behind', async ($, on) => {
+  const state = await reusing($, on, { rows: [run('worker', { ...FIRST_DONE, description: 'Look around' })], summary: 'Look again' })
+  expect(byId(state.agents(), 'worker')).toMatchObject({ description: 'Look again', round: 1 })
+  expect((await panelOf($)).terminal).not.toContain('Look around')
+})
+
+test('a follow-up after the flow is finished still keeps its task', async ($, on) => {
+  const state = await reusing($, on, { flow: { ...THREE_TASKS, isFinished: true }, summary: 'One more check' })
+  expect(byId(state.agents(), 'worker')).toMatchObject({ description: 'API orders', round: 2, stepNote: 'One more check' })
+})
+
+test('a finished task of a reused worker stays listed after the bar is dismissed', async ($, on) => {
+  const state = await reusing($, on)
+  state.seed(FLOW, null)
+  expect((await panelOf($)).terminal).toContain('API orders')
+})
+
+test('a row replaced while it still reads running is kept as done', async ($, on) => {
+  const state = await reusing($, on, { infos: [info('worker', 'running')], rows: [run('worker', { ...FIRST_DONE, status: 'running', endedAt: undefined, isWaiting: true, activity: 'Bash', turnId: 'before' })] })
+  expect(state.past()[0]).toMatchObject({ status: 'done' })
+  expect(state.past()[0]?.endedAt).toBeGreaterThan(1000)
+  expect(state.past()[0]?.isWaiting).toBeUndefined()
+  expect(state.past()[0]?.activity).toBeUndefined()
+})
+test('a failed row that is resumed is kept as failed', async ($, on) => {
+  const state = await reusing($, on, { rows: [run('worker', { ...FIRST_DONE, status: 'failed' })] })
+  expect(state.past().map(a => a.status)).toEqual(['failed'])
+})
+
+test('a row that never spent anything is not kept', async ($, on) => {
+  const state = await reusing($, on, { rows: [run('worker', { description: 'API orders', status: 'done' })] })
+  expect(state.past()).toEqual([])
+})
+
+test('the history keeps its last two hundred rows', async ($, on) => {
+  const { state } = engine(on, { infos: [] })
+  answering(on)
+  on('tool.call', { tool: 'SendMessage' }, () => ({ result: { success: true } }))
+  state.seed(AGENTS, [run('worker', FIRST_DONE)])
+  state.seed('past', Array.from({ length: 200 }, (_, i) => run(`old-${i}`, { status: 'done' })))
+  await start($)
+  await $.tool.call(REUSED_RELAY_SEND)
+  await reusedStep($)
+  expect(state.past()).toHaveLength(200)
+  expect(state.past().at(0)?.id).toBe('old-1')
+  expect(state.past().at(-1)?.description).toBe('API orders')
+})
+
+test('clearing the finished runs clears the tasks of reused workers too, and keeps their cost', async ($, on) => {
+  const state = await reusing($, on)
+  await $.tool.call({ tool: 'mcp__savvy-progress__progress', clearFinished: true })
+  state.seed('shown', null)
+  const { terminal } = await panelOf($)
+  expect(terminal).not.toContain('API orders')
+  expect(terminal).toContain('Claude $2.40')
+  expect(await barCount($)).toBe('×2')
+})
+
+test('a new flow empties the history; the same flow reported again keeps it', async ($, on) => {
+  const state = await reusing($, on)
+  await $.tool.call({ tool: 'mcp__savvy-progress__progress', title: THREE_TASKS.title, done: 1 })
+  expect(state.past()).toHaveLength(1)
+  await $.tool.call({ tool: 'mcp__savvy-progress__progress', title: 'Another flow', total: 2 })
+  expect(state.past()).toEqual([])
+})
+
+test('a Codex task keeps its cost after its relay takes another task', async ($, on) => {
+  const { clock, state } = engine(on, { infos: [] }, 0, { HOME: '/home/worker' })
+  statusFiles(on, STATUS_ONE)
+  answering(on)
+  on('tool.call', { tool: 'SendMessage' }, () => ({ result: { success: true } }))
+  state.seed(AGENTS, [relay({ id: 'worker', agentId: 'worker', status: 'done', steps: 2, costUsd: 0.1 })])
+  await start($)
+  const before = /Codex \$[\d.]+/.exec((await panelOf($)).terminal)?.[0]
+  expect(before).toBeDefined()
+  await $.tool.call(REUSED_RELAY_SEND)
+  await reusedStep($)
+  await clock.advance(10_000)
+  expect((await panelOf($)).terminal).toContain(before!)
+})
+
+test('the history opens no gate, runs nothing and moves no estimate', async ($, on) => {
+  const { state } = engine(on, { infos: [] })
+  state.seed(FLOW, THREE_TASKS)
+  state.seed(AGENTS, [run('live', { description: 'Export', costUsd: 1, steps: 1 })])
+  state.seed('past', [{ ...run('old', { ...FIRST_DONE, costUsd: 900 }), isTask: true }])
+  await start($)
+  const { result } = await $.tool.call({ tool: 'mcp__savvy-progress__budget' })
+  expect(JSON.stringify(result)).not.toContain('900')
+  await $.tool.call({ tool: 'mcp__savvy-progress__progress', done: 1 })
+  expect(state.flow()?.running).toBe(0)
+})

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Circuito dei worker</title>
+<meta name="claude:search" content="Esempio animato di un circuito per seguire degli agenti al lavoro: ogni chip è un compito, ogni granchietto in pixel art è un worker che cammina da un compito al successivo quando viene riusato. In alto CPU, memoria e strumenti condivisi con chi li usa e chi è in coda; in basso una lavagna di appunti e il registro dei messaggi. Aspetto scuro, verde scheda elettronica.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600&family=IBM+Plex+Sans:wght@400;700&display=swap">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#0b2b27;color:#eaf3f0;font:16px/1.5 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Chakra Petch",system-ui,sans-serif;font-weight:600;line-height:1.08;margin:0}
+h1{font-size:clamp(32px,5.500vw,46px)}h2{font-size:28px}h3{font-size:19px}p{margin:8px 0 0;max-width:62ch}
+header,main,form,#ruoli{padding-inline:max(16px,calc((100vw - 1040px)/2))}
+header{padding-block:26px 18px}
+form{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center;padding-block:8px;background:#e6f0ed;color:#0d211e}
+label{display:flex;gap:8px;align-items:center;min-height:44px}.time{flex:1 1 200px}input{flex:1;accent-color:#c4512a;height:44px}
+button,select{font:inherit;min-height:44px;padding:0 12px;border-radius:6px;border:0;cursor:pointer}
+button{background:#ff8f66;color:#2b1206;font-weight:700}select{background:#123a34;color:#eaf3f0}
+:focus-visible{outline:3px solid #4aa3ff;outline-offset:2px}
+main{display:grid;grid-template-columns:minmax(0,auto) minmax(220px,1fr);gap:32px;padding-block:28px 44px;align-items:start}
+.pane{background:#1d1d1c;border-radius:12px;padding:12px;width:fit-content;max-width:100%}
+.pane img{display:block;color-scheme:dark}.pane p{margin:10px 0 4px;font-size:13px;color:#a8a8a4}.view{display:flex;gap:4px;margin:10px 0}.view button{min-height:44px;padding:0 14px;font-size:14px;font-weight:400;background:#2c2c2b;color:#ececec}.view [aria-pressed=true]{background:#ececec;color:#1d1d1c;font-weight:700}
+.pane svg{display:block;border-radius:6px;font-family:"Segoe UI",system-ui,sans-serif}
+aside h3{margin-top:22px}aside h3:first-child{margin-top:4px}aside p{color:#c4d6d1}
+aside button{margin:6px 6px 0 0;background:#1d5a50;color:#fff;font-weight:400}
+#ruoli{background:#e6f0ed;color:#0d211e;padding-block:36px}
+.tasks{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:4px 32px;margin-top:12px}.tasks label{justify-content:space-between}.tasks input{flex:0 0 150px;font:inherit;padding:0 10px;border-radius:6px;border:1px solid #6f938c;background:#fff;color:#0d211e}
+@media(max-width:720px){main{grid-template-columns:minmax(0,1fr)}}
+.mv{animation:mv 1s ease-in-out both}@keyframes mv{from{transform:translate(var(--a))}to{transform:translate(var(--b))}}
+.env{animation:env 1s linear both}@keyframes env{0%{transform:translate(var(--p0))}12.5%{transform:translate(var(--p1))}25%{transform:translate(var(--p2))}37.5%{transform:translate(var(--p3))}50%{transform:translate(var(--p4))}62.5%{transform:translate(var(--p5))}75%{transform:translate(var(--p6))}87.5%{transform:translate(var(--p7))}to{transform:translate(var(--p8))}}
+.fade{animation:fade 1s ease-in both}@keyframes fade{from{opacity:0}}
+.born{animation:born 1s ease-out both}@keyframes born{from{opacity:0;transform:translateY(-26px)}}
+.tw{animation:tw 1s steps(1) infinite}@keyframes tw{50%{opacity:.3}}
+.pulse{animation:pu 1s ease-in-out infinite}@keyframes pu{50%{opacity:.08}}
+.flow{animation:fl 1s linear infinite}@keyframes fl{to{stroke-dashoffset:-48}}
+@media(prefers-reduced-motion:reduce){.mv{animation:none;transform:translate(var(--b))}.env{animation:none;transform:translate(var(--p8))}.fade,.born,.tw,.pulse,.flow{animation:none}}
+</style><style id="dress"></style></head><body>
+<header><h1>Il circuito dei worker</h1><p>Esempio con un lavoro inventato. È una seconda vista accanto alla lista di oggi. Il chip è il compito, il granchietto è il worker: quando savvy lo riusa, cammina fino al compito dopo.</p></header>
+<form id="bar"><button type="button" id="play">Pausa</button>
+<label class="time" for="time"><span id="sec"></span><input type="range" id="time" min="0" max="110" value="12" aria-label="Momento del lavoro, in secondi"></label>
+<label for="size">Compiti <select id="size"><option value="piccolo">8 + 1</option><option value="grande">16</option></select></label>
+<label for="wear">Costumi <select id="wear"><option value="classic">classici</option><option value="christmas">Natale</option></select></label>
+<label for="wide">Pannello <select id="wide"><option value="340">stretto</option><option value="430" selected>medio</option><option value="640">largo</option></select></label></form>
+<main><div class="pane" id="pane"><img id="head" alt="Costo, token, tempo e utilizzo dei piani Claude e Codex">
+<div class="view" role="group" aria-label="Vista"><button type="button" id="vlist">Lista</button><button type="button" id="vmap">Circuito</button></div><div id="body"></div></div>
+<aside><h3>Due viste, stesso pannello</h3><p>In cima restano costo, token, tempo e utilizzo di Claude e Codex, con previsione e ora del reset. "Lista" è la vista di oggi, "Circuito" è quella nuova. Intestazione e lista sono disegnate dal codice vero di savvy-progress, con dati inventati.</p>
+<h3>Chi aspetta cosa</h3><p>Il chip in coda diventa ambra e dice quale strumento aspetta, chi lo sta usando e da quanto. Il cavo tratteggiato porta allo strumento, quello azzurro a chi lo sta usando.</p>
+<h3>Risorse del PC</h3><p>CPU e memoria con gli ultimi 30 secondi. I valori qui sono inventati. Lo strumento "Build e test" è uno solo per tutto il PC, quindi può averlo anche un'altra sessione.</p>
+<h3>La lavagna</h3><p>Un worker scrive una scoperta una volta sola. La legge chi inizia un compito che ne ha bisogno, senza svegliare nessuno.</p>
+<h3>Worker nuovi e riusati</h3><p>Il chip è il compito, il granchietto è il worker. Se viene riusato cammina fino al compito dopo, se è nuovo esce dal direttore.</p>
+<h3>Salta a un momento</h3><div id="jumps"></div></aside></main>
+<section id="ruoli"><h2>I ruoli sono etichette</h2><p>Il ruolo sta sul compito e cambia solo nome e colore. Il worker, il livello e i tempi restano uguali. Puoi sceglierne uno, scriverne uno nuovo o lasciarlo vuoto.</p>
+<datalist id="known"></datalist><div class="tasks" id="tasks"></div></section>
+<script src="sprites.js"></script><script src="scenes.js"></script><script src="panel.js"></script>
+<script>{
+const $ = i => document.getElementById(i), css = d => $('dress').textContent = SPR.css[d].replace(/<\/?style>/g, '')
+const JUMPS = { piccolo: [[38, 'D aspetta la build di C'], [53, 'Build occupata da un’altra sessione'], [44, 'C scrive sulla lavagna'], [70, 'Il tester trova un errore'], [72, 'C torna a correggere']], grande: [[30, 'Limite di 5 ore a rischio'], [47, 'F in coda dietro a E'], [54, 'Contesto pieno: K al posto di F'], [61, 'K in coda dietro a E']] }
+// Dati inventati, nella forma che il pannello riceve davvero: una riga per worker, che cambia titolo quando viene riusato.
+const T0 = Date.now(), HOUR = 36e5, COST = { explore: .002, heavy: .055, careful: .034, medium: .012, light: .006, 'codex-sol': .008, other: .03 }
+const MODEL_ID = { explore: 'claude-haiku-5-5', heavy: 'claude-opus-5-6', careful: 'claude-opus-5-6', medium: 'claude-sonnet-5-6', light: 'claude-sonnet-5-6', 'codex-sol': 'claude-sonnet-5-6', other: 'claude-opus-5-6' }
+const EFFORT = { heavy: 'xhigh', careful: 'high', medium: 'medium', light: 'low' }
+const runs = t => Object.entries(plan.workers).flatMap(([w, tier]) => {
+  const jobs = plan.tasks.map((k, i) => ({ ...k, i: i + 1 })).filter(k => k.w === w && t >= k.s); if (!jobs.length) return []
+  const job = jobs.at(-1), now = stateOf(job, t), busy = jobs.reduce((s, k) => s + Math.min(t, k.e) - k.s, 0), done = now.st === 'done'
+  return [{ id: w, agentId: w, type: tier === 'explore' ? 'Explore' : tier === 'other' ? 'security-reviewer' : 'savvy-flow:savvy-' + tier, description: job.t, model: MODEL_ID[tier], effort: EFFORT[tier], ...(tier === 'codex-sol' ? { codexModel: 'gpt-6.1-sol', codexEffort: 'high' } : {}),
+    status: done ? 'done' : 'running', startedAt: T0 + jobs[0].s * 1000, ...(done ? { endedAt: T0 + job.e * 1000 } : {}), contextTokens: 80000 + busy * 5200, contextMax: 1e6, tokens: busy * 21000, costUsd: busy * COST[tier], steps: busy + 1, round: 1, stepDone: now.k, stepTotal: now.n, stepNote: now.note }]
+})
+const usage = t => { const big = $('size').value === 'grande'; return { statuses: {}, claudeReadAt: T0 + t * 1000, codexReadAt: T0 + t * 1000,
+  claude: { fiveHour: { percentUsed: (big ? 71 : 38) + Math.floor(t / 12), resetsAt: new Date(T0 + 1.9 * HOUR).toISOString() }, week: { percentUsed: (big ? 58 : 44) + Math.floor(t / 60), resetsAt: new Date(T0 + 62 * HOUR).toISOString() } },
+  codex: { fiveHour: { percentUsed: 12 + (t > 95 ? 2 : 0), resetsAt: new Date(T0 + 3.2 * HOUR).toISOString() }, week: { percentUsed: 21, resetsAt: new Date(T0 + 90 * HOUR).toISOString() } } } }
+const src = s => 'data:image/svg+xml,' + encodeURIComponent(s)
+const list = (W, t) => {
+  const all = runs(t), at = T0 + t * 1000, u = usage(t), img = (s, a) => `<img alt="${esc(a)}" src="${src(s)}">`
+  const part = (n, a) => a.length ? `<p>${n} · ${a.length}</p>` + a.join('') : ''
+  const rows = st => all.filter(a => a.status === st).reverse().map(a => img(PANEL.run(W, a, at, PANEL.hints, u), a.description))
+  return part('In corso', rows('running')) + part('Finiti', rows('done')) + part('Pianificati', plan.tasks.map((k, i) => ({ ...k, i: i + 1 })).filter(k => t < k.s && !k.extra).map(k => img(PANEL.plan(W, { n: k.i, title: k.t, tier: plan.workers[k.w] === 'explore' || plan.workers[k.w] === 'other' ? 'other' : plan.workers[k.w], after: k.after || [], ...(plan.workers[k.w] === 'explore' ? { agent: 'Explore', model: 'haiku' } : plan.workers[k.w] === 'other' ? { agent: 'security-reviewer', model: 'opus' } : {}) }, PANEL.hints), k.t)))
+}
+let view = 'map', t = 12, high = 0, on = !matchMedia('(prefers-reduced-motion:reduce)').matches, key = ''
+const width = () => Math.min(+$('wide').value, document.documentElement.clientWidth - 56)
+const draw = () => {
+  const W = width(), k = W + $('size').value
+  if (k !== key) { key = k; let h = 0; for (let s = 0; s <= plan.end; s++) h = Math.max(h, circuito(W, s).H); high = h }
+  PANEL.setup('it', dress)
+  $('head').src = src(PANEL.header(W, 'Nuovi ordini', runs(t), T0 + t * 1000, usage(t)))
+  $('body').style.minHeight = view === 'map' ? high + 'px' : ''; $('body').style.width = W + 'px'
+  $('body').innerHTML = view === 'map' ? circuito(W, t).svg : list(W, t)
+  $('vlist').setAttribute('aria-pressed', view === 'list'); $('vmap').setAttribute('aria-pressed', view === 'map')
+  $('time').value = t; $('sec').textContent = t + ' s'; $('play').textContent = on ? 'Pausa' : 'Avvia'
+}
+const forms = () => {
+  $('time').max = plan.end
+  $('jumps').innerHTML = JUMPS[$('size').value].map(([s, x]) => `<button type="button" data-t="${s}">${x}</button>`).join('')
+  $('tasks').innerHTML = plan.tasks.map((k, i) => `<label for="r${i}">${i + 1}. ${k.t}<input id="r${i}" list="known" maxlength="16" placeholder="senza ruolo" value="${esc(k.r)}"></label>`).join('')
+  plan.tasks.forEach((k, i) => $('r' + i).oninput = e => { k.r = e.target.value.trim(); draw() })
+}
+$('known').innerHTML = Object.keys(ROLES).map(r => `<option value="${r}">`).join('')
+$('vlist').onclick = () => { view = 'list'; draw() }; $('vmap').onclick = () => { view = 'map'; draw() }
+$('play').onclick = () => { on = !on; draw() }
+$('time').oninput = e => { t = +e.target.value; on = false; draw() }
+$('size').onchange = e => { plan = PLANS[e.target.value]; t = 12; forms(); draw() }
+$('wear').onchange = e => { dress = e.target.value; css(dress); draw() }
+$('wide').onchange = draw; addEventListener('resize', draw)
+$('jumps').onclick = e => { if (e.target.dataset.t) { t = +e.target.dataset.t; on = true; view = 'map'; draw(); $('pane').scrollIntoView({ block: 'nearest' }) } }
+$('bar').onsubmit = e => e.preventDefault()
+setInterval(() => { if (on && !document.hidden) { t = (t + 1) % (plan.end + 1); draw() } }, 1000)
+css(dress); forms(); draw()
+}</script></body></html>

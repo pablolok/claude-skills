@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, CommandRunInput, EngineInterface, Register, SessionMessage, SessionRateLimit } from 'claude-code'
 
-import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, Flow, ModelHints, Panel, Phase, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, TierEstimates, UsageReadings, WindowHistory } from '../types'
+import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, Flow, ModelHints, Panel, PastRun, Phase, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, TierEstimates, UsageReadings, WindowHistory } from '../types'
 import { readsAsRecipe, saysWhyNotTools } from './fit'
 import { CLAY, INK, codexBadge, codexBody, crabBody, pixels, stamp, withBody } from './sprite'
 import type { Fill } from './sprite'
@@ -10,6 +10,7 @@ import type { Dress, Theme } from './themes'
 
 const flow = atom({ plugin: 'savvy-progress', key: 'flow' } as const, null)
 const agents = atom({ plugin: 'savvy-progress', key: 'agents' } as const, [])
+const past = atom({ plugin: 'savvy-progress', key: 'past' } as const, [])
 const panel = atom({ plugin: 'savvy-progress', key: 'panel' } as const, {
   isCompact: false,
   isDoneCollapsed: false,
@@ -436,7 +437,7 @@ async function showPanel($: EngineInterface, isForced = false): Promise<void> {
   const since = await read($, picking)
   if (!isForced && since && (await $.clock.now()) - since < PICK_HOLD_MS) return
   const { cacheReadAt: _, statusMtimes: __, claudeCacheReadAt: ___, ...usage } = await read($, usageReadings)
-  const view = { flow: await read($, flow), agents: await read($, agents), now: hasPlans(usage) ? await $.clock.now() : await read($, now), models: shownModels(await read($, models)), usage }
+  const view = { flow: await read($, flow), agents: await read($, agents), past: await read($, past), now: hasPlans(usage) ? await $.clock.now() : await read($, now), models: shownModels(await read($, models)), usage }
   const last = await read($, shown)
   if (JSON.stringify(last) !== JSON.stringify(view)) await update($, shown, () => view)
 }
@@ -1174,7 +1175,7 @@ async function refreshCodexUsage($: EngineInterface, force = false): Promise<voi
       const files = (await $.fs.list(directory)).filter(f => f.kind === 'file' && !f.isLink &&
         f.name.endsWith('.json') && STATUS_NAME.test(f.name.slice(0, -5)) && f.size <= STATUS_MAX_BYTES)
         .sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name))
-      const wanted = new Set((await read($, agents)).map(a => a.codexStatus).filter(Boolean))
+      const wanted = new Set([...(await read($, past)), ...(await read($, agents))].map(a => a.codexStatus).filter(Boolean))
       wanted.add('snapshot')
       for (const file of files) {
         const name = file.name.slice(0, -5)
@@ -1380,10 +1381,18 @@ const plannedOf = (f: Flow | null, list: AgentRun[]): Planned[] => {
 
 // The finished runs leave the panel's Finished list; the rows stay, so the totals, the
 // estimates and the planned tasks' matching still count them. A run that runs again returns.
-export const clearFinished = (list: AgentRun[]): AgentRun[] =>
+export const clearFinished = <Row extends AgentRun>(list: Row[]): Row[] =>
   list.map(a => (a.status !== 'running' && !a.isCleared ? { ...a, isCleared: true } : a))
 
 const isShown = (a: AgentRun): boolean => a.status === 'running' || !a.isCleared
+
+// The plan's tasks whose worker moved on to another one, the last row of each: a task
+// with a live row is that row's, and a round before it only counts in the totals.
+const movedOn = (history: PastRun[], list: AgentRun[]): PastRun[] => {
+  const last = new Map(history.filter(a => a.isTask).map(a => [norm(a.description), a]))
+  for (const a of list) last.delete(norm(a.description))
+  return history.filter(a => last.get(norm(a.description)) === a)
+}
 
 export const totals = (list: AgentRun[], at: number, usage: UsageReadings = EMPTY_USAGE) => {
   // Every engine request is Claude's, including the relay around Codex.
@@ -1999,30 +2008,65 @@ async function debugResume($: EngineInterface, event: string, received: unknown,
   } catch { /* Diagnostics must never prevent a send or a resume. */ }
 }
 
+const PAST_MAX = 200
+
+// A finished flow's plan still names its tasks: a follow-up often comes after the last delivery.
+const isTaskOf = (plan: Flow | null, title: string): boolean =>
+  (plan?.tasks ?? []).some(t => norm(t.title) === norm(title))
+
+// What a resumed worker's row becomes under the title it was resumed with. A worker on a
+// task of the plan, sent a title that is no task, does a further round of its task: the row
+// keeps the task's title and the one sent is its note.
+const nextTask = (a: AgentRun, title: string, plan: Flow | null): Pick<AgentRun, 'description' | 'round' | 'stepNote'> => {
+  if (norm(title) === norm(a.description)) return { description: title, round: a.round + 1 }
+  return isTaskOf(plan, a.description) && !isTaskOf(plan, title)
+    ? { description: a.description, round: a.round + 1, stepNote: title } : { description: title, round: 1 }
+}
+
+// A resume starts the row over: the row as it was goes to `past`, ended, without what only
+// a live run has. Its id gains its start, as the live row keeps the old one.
+const retired = (a: AgentRun, at: number, plan: Flow | null): PastRun => {
+  const { nextTitle: _, isWaiting: _w, waitingSince: _s, pendingCompletion: _p, activity: _a, activityId: _i, activityAt: _t,
+    codexState: _c, relayStatus: _r, relayEndedAt: _e, ...row } = a
+  return { ...row, id: `${a.id}@${a.startedAt}`, status: a.status === 'failed' ? 'failed' : 'done', endedAt: a.endedAt ?? at,
+    ...(isTaskOf(plan, a.description) ? { isTask: true } : {}) }
+}
+
+async function keepPast($: EngineInterface, replaced: AgentRun | undefined, at: number, plan: Flow | null): Promise<void> {
+  if (replaced && hasClaudeUsage(replaced)) await update($, past, rows => [...rows, retired(replaced, at, plan)].slice(-PAST_MAX))
+}
+
 // SendMessage can reuse an agent directly, without an agent.spawn event.
 // Consume its title on a new model turn, before requesting the model or usage.
 async function beginQueuedTask($: EngineInterface, agentId: string, turnId: string, index: number): Promise<void> {
   const at = await $.clock.now()
-  let applied = false
+  const plan = await read($, flow)
+  // Set on every run of the updater, which may run again on a conflict.
+  let replaced: AgentRun | undefined
   await update($, agents, list => {
-    applied = false
+    replaced = undefined
     return list.map(a => {
       if (a.agentId !== agentId) return a
       const isNewTurn = (a.relayStatus ?? a.status) !== 'running' || (index === 0 && a.turnId !== turnId)
       if (!a.nextTitle || !isNewTurn) return a.turnId === turnId ? a : { ...a, turnId }
-      applied = true
-      return { id: a.id, agentId: a.agentId, type: a.type, description: a.nextTitle,
+      replaced = a
+      return { id: a.id, agentId: a.agentId, type: a.type, ...nextTask(a, a.nextTitle, plan),
         ...(a.name ? { name: a.name } : {}), model: a.model, ...(a.effort ? { effort: a.effort } : {}),
-        round: norm(a.nextTitle) === norm(a.description) ? a.round + 1 : 1,
         turnId, status: 'running', startedAt: at, contextMax: a.contextMax, contextTokens: 0, tokens: 0, costUsd: 0, steps: 0,
         ...(a.isWorkflow ? { isWorkflow: true } : {}) }
     })
   })
-  if (applied) {
+  if (replaced) {
+    await keepPast($, replaced, at, plan)
     await update($, now, () => at)
     await syncRunning($)
     await showPanel($)
   }
+}
+
+async function clearDone($: EngineInterface): Promise<void> {
+  await update($, agents, list => clearFinished(list))
+  await update($, past, rows => clearFinished(rows))
 }
 
 async function reconcile($: EngineInterface, stoppingAgentId?: string): Promise<void> {
@@ -2392,9 +2436,10 @@ export const register: Register = (on, options) => {
     if (isNewFlow(prev, input) && input.title !== undefined) {
       // A new flow starts with a clean list; agents still running stay.
       await update($, agents, list => list.filter(a => a.status === 'running'))
+      await update($, past, () => [])
     }
     await update($, flow, p => merge(p, input))
-    if (input.clearFinished === true) await update($, agents, clearFinished)
+    if (input.clearFinished === true) await clearDone($)
     await syncRunning($)
     const next = await read($, flow)
     if (next && input.tasks?.length) await autoOpen($, next.title)
@@ -2561,17 +2606,20 @@ export const register: Register = (on, options) => {
     await rememberClaudeModels($, [started.model])
     // Until the first model request names the run's own, the effort its Agent call asked for.
     const effort = askedEffort.get(e.tool_use_id)
+    const plan = await read($, flow)
+    // Set on every run of the updater, which may run again on a conflict.
+    let replaced: AgentRun | undefined
     await update($, agents, list => {
       const previous = e.resume && list.find(a => a.agentId === e.resume?.agentId)
-      const description = previous?.nextTitle || e.description
-      const existing = previous || list.find(a => started.agentId && a.agentId === started.agentId)
-      const round = existing && norm(description) === norm(existing.description)
-        ? existing.round + (previous ? 1 : 0) : 1
+      replaced = previous || undefined
+      const existing = list.find(a => started.agentId && a.agentId === started.agentId)
+      const task = previous ? nextTask(previous, previous.nextTitle || e.description, plan)
+        : { description: e.description, round: existing && norm(e.description) === norm(existing.description) ? existing.round : 1 }
       const run: AgentRun = {
         id: started.agentId ?? e.tool_use_id,
         agentId: started.agentId,
         type: e.subagentType,
-        description,
+        ...task,
         ...(e.name ? { name: e.name } : previous?.name ? { name: previous.name } : {}),
         model: started.model,
         ...(effort ? { effort } : {}),
@@ -2582,11 +2630,11 @@ export const register: Register = (on, options) => {
         tokens: 0,
         costUsd: 0,
         steps: 0,
-        round,
         ...(e.workflow ? { isWorkflow: true } : {}),
       }
       return [...list.filter(a => a.id !== run.id && (!run.agentId || a.agentId !== run.agentId)), run].slice(-200)
     })
+    await keepPast($, replaced, at, plan)
     await update($, now, () => at)
     await syncRunning($)
     if (isSavvy(e.subagentType)) {
@@ -2804,18 +2852,21 @@ export const register: Register = (on, options) => {
     // started and not refreshed since, or held by the picker): the live values then.
     const copy = await read($, shown)
     const isBehind = copy !== null && (await read($, runningIds)).some(id => !copy.agents.some(a => a.id === id && a.status === 'running'))
-    const view = copy && !isBehind ? copy : { flow: await read($, flow), agents: await read($, agents), now: await $.clock.now(), models: await read($, models), usage: await read($, usageReadings) }
+    const view = copy && !isBehind ? copy : { flow: await read($, flow), agents: await read($, agents), past: await read($, past), now: await $.clock.now(), models: await read($, models), usage: await read($, usageReadings) }
     const hints = view.models ?? EMPTY_MODELS
     const usage = view.usage ?? EMPTY_USAGE
-    const list = view.agents
+    const history = view.past ?? []
+    // Every row the panel lists: the tasks reused workers finished before, then the live rows.
+    const list = [...movedOn(history, view.agents), ...view.agents]
+    const everyRun = [...history, ...view.agents]
     const f = view.flow
     const p: Panel = await read($, panel)
     const at = Math.max(view.now, ...list.map(a => a.startedAt), 0)
 
     const running = list.filter(a => a.status === 'running').reverse()
     const finished = list.filter(a => a.status !== 'running' && isShown(a)).reverse()
-    const planned = plannedOf(f, list)
-    const t = totals(list, at, usage)
+    const planned = plannedOf(f, everyRun)
+    const t = totals(everyRun, at, usage)
     // The pane's title says "Agents"; inside, only the flow's own name.
     const title = f && !f.isFinished ? f.title : ''
 
@@ -2835,13 +2886,13 @@ export const register: Register = (on, options) => {
         onPress={() => update($, panel, prev => ({ ...prev, isDoneCollapsed: !prev.isDoneCollapsed }))}
       />
     )
-    const clearDone = (
+    const clearButton = (
       <Button
         key="clear-done"
         label={s.clearFinished}
         plain
         onPress={async () => {
-          await update($, agents, clearFinished)
+          await clearDone($)
           await showPanel($, true)
         }}
       />
@@ -2849,7 +2900,7 @@ export const register: Register = (on, options) => {
     const doneHeader = (
       <Box key="done-header" flexDirection="row" flexWrap="wrap" alignItems="center" gap={1}>
         {toggleDone}
-        {clearDone}
+        {clearButton}
       </Box>
     )
     const isEmpty = list.filter(isShown).length === 0 && planned.length === 0
@@ -3002,7 +3053,8 @@ export const register: Register = (on, options) => {
     const { Box, Text, Button } = ui
     const list = await read($, agents)
     // The panel's rows: running, finished and planned.
-    const crew = list.filter(isShown).length + plannedOf(f, list).length
+    const history = await read($, past)
+    const crew = [...movedOn(history, list), ...list].filter(isShown).length + plannedOf(f, [...history, ...list]).length
     const active = runningOf(list)
     const crewButton = (
       <Button key="savvy-agents" label={`×${crew}`} plain onPress={() => void togglePane($)} />

@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.32.0] - 2026-12-28
+- a reused worker's finished task stays in Finished and its cost stays in the totals; a follow-up on a plan task keeps the task's title and shows the message as its note
+
+
 ## [1.31.2] - 2026-12-21
 - The mod's tests answer ui.focus for the plugin that names itself, as Claude Code 2.1.353 requires; the mod itself is unchanged
 
