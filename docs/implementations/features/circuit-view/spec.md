@@ -207,7 +207,7 @@ not measured yet: phase 2 closes only with that number.
 |---|---|---|
 | **P1** History | ⏳ — shipped in 1.32.0 ([plan.md](plan.md)); to see in the real panel | the list is right after a reuse: finished tasks stay finished and the total keeps their cost (D1, D2) |
 | **P2** Circuit | ⏳ — shipped in 1.33.0 ([plan.md](plan.md)); its look and its CPU to see in the real panel | the switch and the still drawing: chips, wires, models, states, message lines. First phase that gives the owner what was asked |
-| **P3** Movement | 📋 | letters travel, reused workers walk, new ones come out of the orchestrator |
+| **P3** Movement | ⏳ — shipped in 1.34.0 ([plan.md](plan.md)); to see in the real panel | letters travel, reused workers walk, new ones come out of the orchestrator |
 | **P4** PC strip | 📋 | CPU and memory under the orchestrator, with the last 30 seconds. First step: prove that `$.process` answers in a desktop session (its types say "CLI only", and this plugin has never used it); if it does not, the phase is dropped |
 | **P5** Roles | 📋 | the optional label, and one line in the savvy-flow skill telling the orchestrator it may set it |
 

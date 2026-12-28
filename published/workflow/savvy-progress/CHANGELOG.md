@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.34.0] - 2026-12-28
+- the Circuit view moves: new workers walk out of the orchestrator, reused ones walk to their next task, letters travel both ways, and dots run along the wires feeding work in progress
+
+
 ## [1.33.0] - 2026-12-28
 - Circuit view: a second view of the open panel that draws the plan as a board of chips and wires, with each worker's figure, model, state and steps; tasks accepted before their worker is reused stay in Finished
 

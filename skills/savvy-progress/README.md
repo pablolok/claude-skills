@@ -68,7 +68,8 @@ the mod needs.
   default) and the circuit: the plan as a board, each task a chip with its worker's figure, tier, model, state and
   steps, each dependency a wire, the orchestrator with its own model on top and the last four messages below. Work
   outside the plan has a group of its own. The board keeps every chip until a new flow starts, also after the bar is
-  dismissed, the flow is finished or the finished runs are cleared from the list. It shows no times, so it is drawn
+  dismissed, the flow is finished or the finished runs are cleared from the list. Workers walk to their chips, letters
+  travel both ways, and dots run along wires feeding work in progress. It shows no times, so it is drawn
   again only when something changes. A plan too long to draw shows the list, with a line saying so. The terminal, the
   editor and the collapsed panel have no circuit.
 - **Live tool call**: a running worker's row shows the tool call it has been in for 30 seconds or more, with its

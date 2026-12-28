@@ -4923,6 +4923,43 @@ test('a second in which nothing changes draws the same circuit, with a worker ru
   expect(after.circuit).toBe(before.circuit)
 })
 
+test('with no workers running the Circuit ticks until the last reply from history lands', { options: { view: 'circuit' } }, async ($, on) => {
+  const { clock, state } = await working($, on, { rows: [CREW[0]!], history: [run('v', { ...FIRST_DONE, description: 'Export', endedAt: 10_000 })] })
+  state.seed('now', 10_000)
+  const sent = (await paneOf($)).circuit
+  expect(sent).toContain('animation:sv-t0 2s linear 0s backwards')
+
+  // What redraws an open panel is the write of the time: `paneOf` draws a new one.
+  const idle = state.written.length
+  await clock.advance(1000)
+  expect(state.written.slice(idle)).toContain('now')
+  expect((await paneOf($)).circuit).toContain('animation:sv-t0 2s linear -1s backwards')
+  await clock.advance(1000)
+  const landed = (await paneOf($)).circuit
+  expect(chipsIn(landed)).toBe(3)
+  expect(landed).not.toContain('class="sv-trip"')
+
+  const writes = state.written.length
+  await clock.advance(1000)
+  expect((await paneOf($)).circuit).toBe(landed)
+  expect(state.written.slice(writes)).not.toContain('now')
+})
+
+test('with no workers running the List does not advance its clock or redraw for a recent reply', async ($, on) => {
+  const { clock, state } = await working($, on, { rows: [run('w1', { ...FIRST_DONE, endedAt: 10_000 })] })
+  state.seed('now', 10_000)
+  const before = await paneOf($)
+  expect(before.others).toHaveLength(4)
+  const writes = state.written.length
+
+  await clock.advance(1000)
+  await clock.advance(1000)
+  const after = await paneOf($)
+  expect(after.circuit).toBe('')
+  expect(after.others).toEqual(before.others)
+  expect(state.written.slice(writes)).not.toContain('now')
+})
+
 test('a flow too long to draw shows the list, with one line saying why', { options: { view: 'circuit', theme: 'classic' } }, async ($, on) => {
   await working($, on, { tasks: Array.from({ length: 900 }, (_, i) => ({ title: `Move the orders to the new model ${i}`, tier: 'careful', after: i ? [i] : [] })) })
   const { circuit, others, buttons, tree } = await paneOf($)

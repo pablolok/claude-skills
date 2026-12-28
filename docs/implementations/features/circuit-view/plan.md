@@ -80,3 +80,52 @@ replaced), `PluginState.past: PastRun[]`, `PaneView.past?: PastRun[]`. In `hooks
 - [x] **Board, layout, drawing.** `hooks/circuit.test.ts` first.
 - [x] **Panel.** Atoms, option, switch, fallback; README, both languages.
 - [x] **Look.** Drawings opened as images in a browser: small, large and long-titled plans, four widths, several themes.
+
+---
+
+# P3 Movement: implementation plan
+
+**Goal:** the eye sees who is sent where: a new worker walks out of the orchestrator, a reused one walks from its last task
+to the next, letters travel both ways, and dots run along the wires that feed work in progress.
+**Spec:** [spec.md](spec.md), section 3 point 6.
+
+## Constraints
+
+- The List, the bar, the compact panel, the gates and the counts do not change.
+- `hooks/circuit.ts` stays pure: the time comes in as `at`, and nothing outside a trip follows it. The panel passes the
+  clock's own time, not its copy's: the copy can fall back, and a trip already landed would start again. With no trip under way,
+  the source a second later is the same.
+- A redraw reloads the image, and every CSS animation in it starts over. A trip therefore says how much of it has passed,
+  in whole seconds, as a negative `animation-delay`: the picture goes on from where it was at each one-second tick.
+- The rest position is the end position: with `prefers-reduced-motion`, or once a trip is over with no redraw, the worker is
+  on its chip and the letter is not there.
+- No motion is worth losing the drawing: too long with its trips, the board is drawn still before any level is folded.
+
+## Interfaces
+
+| Where | Name | What it is |
+|---|---|---|
+| `hooks/circuit.ts` | `MOVE_MS = 2000` | how long a trip lasts, from its event |
+| | `Trip { kind: 'letter' \| 'walk', worker, from, to, at, state? }`, `Board.trips` | every trip of the flow; `from` and `to` are chip ids, `null` the orchestrator; `state` is the end a reply reports |
+| | `lastMoveAt(runs): number` | when the last start or end was, 0 with no run |
+| | `circuit(board, W, look, at)` | draws the trips under way at `at` |
+| `hooks/register.tsx` | the one-second tick | in the Circuit view, `now` goes on until `lastMoveAt + MOVE_MS`, also when nothing runs |
+
+## Rules the spec left open
+
+- **Which trips.** A worker's first row: it walks from the orchestrator, with no letter. A row on another chip than its last
+  one: it walks from there, and a letter goes from the orchestrator to the new chip; both take the same two seconds. A row
+  on the same chip (a further round, or new work outside the plan): the letter alone. A row's end: a letter back, green when
+  delivered, red when failed. A worker walks only to the chip it sits on now; its chip's seat stays empty meanwhile.
+- **Way.** Letters follow the orchestrator's line to the chip. A worker follows the wire between the two chips when there is
+  one, otherwise the orchestrator's lines, along the gutter alone when both chips are in one row. A chip folded away counts
+  as the orchestrator, and nothing travels to one.
+- **How.** One `@keyframes` per trip, `translate` at each corner with its share of the distance. The walker carries its letter.
+- **Wires.** The dots run where the source is delivered and the target is being worked on, one period a second.
+- Chips do not slide when the layout changes: the drawing does not know the one before it.
+
+## Tasks
+
+- [x] **Trips and dots.** `boardOf`, `circuit`, the tick; tests first.
+- [x] **Look.** In a browser: a trip at every quarter of its way, the redraw in the middle of it, reduced motion, CPU
+  (15 s a run, with trips and dots: 2.5 s against the list's 2.1 in classic, 3.3 against 6.5 in christmas).

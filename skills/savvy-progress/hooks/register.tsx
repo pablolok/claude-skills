@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { AgentInfo, CommandRunInput, EngineInterface, Register, SessionMessage, SessionRateLimit } from 'claude-code'
 
 import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, Flow, Lead, ModelHints, PaneView, Panel, PanelView, PastRun, Phase, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, TierEstimates, UsageReadings, WindowHistory } from '../types'
-import { boardOf, circuit, isDrawable } from './circuit'
+import { boardOf, circuit, isDrawable, lastMoveAt, MOVE_MS } from './circuit'
 import type { CircuitLook, CircuitRun, CircuitTask, CircuitWords } from './circuit'
 import { readsAsRecipe, saysWhyNotTools } from './fit'
 import { CLAY, INK, codexBadge, codexBody, crabBody, pixels, stamp, withBody } from './sprite'
@@ -1956,7 +1956,7 @@ type CircuitDrawing = { source: string; height: number; alt: string }
 
 // The circuit of what the panel shows, `W` wide: 'empty' with nothing to put on the board, null when it cannot be
 // drawn. A broken drawing must never leave the user without a panel, so an error is a null too: the list is drawn.
-const circuitOf = (view: PaneView, W: number, at: number): CircuitDrawing | 'empty' | null => {
+const circuitOf = (view: PaneView, W: number, at: number, moveAt: number): CircuitDrawing | 'empty' | null => {
   try {
     const s = tr()
     const hints = view.models ?? EMPTY_MODELS
@@ -1965,7 +1965,7 @@ const circuitOf = (view: PaneView, W: number, at: number): CircuitDrawing | 'emp
     if (!isDrawable(tasks)) return null
     const board = boardOf(tasks, [...(view.past ?? []).map(a => circuitRun(a, false, at, hints)), ...view.agents.map(a => circuitRun(a, true, at, hints))], look.words)
     if (!board.chips.length) return 'empty'
-    const drawn = circuit(board, W, look)
+    const drawn = circuit(board, W, look, moveAt)
     const count = (...states: string[]): number => board.chips.filter(c => states.includes(c.state)).length
     return drawn && { ...drawn,
       alt: `${s.running} · ${count('running', 'waiting')}, ${s.finished} · ${count('done', 'failed')}, ${s.planned} · ${count('planned')}` }
@@ -2531,7 +2531,7 @@ export const register: Register = (on, options) => {
     }
 
     // Ticks the running agents' clocks and, now and then, checks them against the
-    // engine's list; quiet when nothing runs.
+    // engine's list. The Circuit keeps ticking until the last trip lands.
     $.clock.every(1000, () => {
       void (async () => {
         await refreshCodexModels($)
@@ -2542,6 +2542,12 @@ export const register: Register = (on, options) => {
           const at = await $.clock.now()
           await update($, now, () => at)
           if (at - lastListAt >= LIST_EVERY_MS) await reconcile($)
+        } else if ((await read($, pickedView)) === 'circuit') {
+          const rows = [...list, ...await read($, past)]
+          if (rows.length && (await read($, now)) < lastMoveAt(rows) + MOVE_MS) {
+            const at = await $.clock.now()
+            await update($, now, last => Math.max(last, at))
+          }
         }
         await showPanel($)
       })().catch(() => undefined)
@@ -2971,7 +2977,8 @@ export const register: Register = (on, options) => {
     await applyTheme($)
     // The theme picker, on every surface that draws one.
     const Select = 'Select' in ui ? ui.Select : undefined
-    const calendar = themeLabel(themeOn(await $.clock.now()))
+    const clockAt = await $.clock.now()
+    const calendar = themeLabel(themeOn(clockAt))
     const themePicker = Select && (
       <Select
         key="theme"
@@ -3112,7 +3119,8 @@ export const register: Register = (on, options) => {
           }}
         />
       )
-      const drawn = isCircuit ? circuitOf(view, W, at) : null
+      // The panel's copy can lag behind, so a redraw uses the current time for trips.
+      const drawn = isCircuit ? circuitOf(view, W, at, clockAt) : null
       if (drawn) {
         return (
           <Box flexDirection="column">
