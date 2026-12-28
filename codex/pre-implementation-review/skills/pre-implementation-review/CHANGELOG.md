@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.2.18] - 2026-12-28
+- A rule that refuses or restricts an attempt keeps it out of the counters that measure failures, and a restriction on a shared thing is decided per person: one unknown use leaves everybody as today
+
+
 ## [1.2.17] - 2026-11-29
 - A read that confirms a write to a remote service waits for the service to show it, allows a second read, and reports the unconfirmed case as sent, not failed
 

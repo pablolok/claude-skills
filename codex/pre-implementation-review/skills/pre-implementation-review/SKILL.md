@@ -78,7 +78,7 @@ you just made. Read `references/hard-fails.md` whenever the change touches code 
 - rebuilds or replaces something, closes a gap a document lists, shows existing data, or relies on a claim about an
   outside system — find its users first, probe the system;
 - enters a problem the field solves a known way, or an approach stops converging — the standard method first;
-- has a job, setup, builder, correction, fallback or retry read its own output, or records a negative as permanent;
+- has a job, setup, builder, correction, fallback or retry read its own output, records a negative as permanent, or limits what ran before;
 - adds a capability to a port many consumers use — an extending interface, not the shared one;
 - writes from reads that refresh independently — condition the write where it lands;
 - adds a constraint to stored data, or a new writer — every writer, every constraint;
@@ -92,7 +92,7 @@ you just made. Read `references/hard-fails.md` whenever the change touches code 
 - selects an item by position, or by being listed, named or nearest;
 - lists observed values or refusals (hosts, labels, ids, formats), moves one (a domain, a path), or fixes a reported symptom from a cause read in the code;
 - finds something by a conventional name;
-- adds a default for a whole family, a member to one, or a condition that decides when something runs.
+- adds a default for a family, a member to one, or a condition on when it runs;
 - builds a baseline, or drops a safeguard before a fallible step.
 
 ## File placement — decide the FOLDER before writing

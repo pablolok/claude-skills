@@ -66,6 +66,13 @@ change touches before writing the note.
   A **negative recorded as permanent** ("asked, nobody knew") needs proof the asker really got an answer: a layer that
   folds a timeout or a throw into its empty result must also report who answered, and the recorder writes only for those
   (and only ever less, never more).
+  An attempt the new rule **refuses or restricts** is such a non-answer: find every counter, backoff and state its
+  outcome feeds, and keep it from advancing them as a failure of the target would — a spare forbidden the costly route
+  while the main one works piles up failures nobody caused, and is shut out on the day the main one breaks. Test that
+  sequence: weeks of refusals, then the main one down.
+- **A restriction on something several people share is decided from each of them, not from their union.** One person
+  whose use cannot be determined means "unknown", and unknown keeps today's behaviour for all: merged with the others'
+  answers it reads as "nobody uses it".
 - **A capability added to a port many consumers use goes on an extending interface or an optional method, not on the
   shared one** — the consumers and their test fakes stay untouched, and only the new caller asks for the richer type.
 - **A write decided from reads that refresh independently is conditioned where it lands.** When client code
