@@ -5393,7 +5393,7 @@ test('it speaks Italian', { options: { language: 'it' } }, async ($, on) => {
   await pressed($, 'gantt')
   const { labels, board } = await screenOf($)
   expect(labels[0]).toBe('Indietro')
-  expect(board).toContain('Fine stimata')
+  expect(board).toContain('Fine del piano')
 })
 
 test('a button of the drawing holds an image of its size that paints nothing, and no two share a key', { options: { view: 'circuit' } }, async ($, on) => {
@@ -5464,19 +5464,20 @@ test('what cannot be drawn leaves the view under it', async ($, on) => {
 test('the end is estimated with the tasks this flow finished; with none the Gantt is the order alone, and says so', async ($, on) => {
   const { state } = await working($, on)
   await pressed($, 'gantt')
-  expect((await screenOf($)).board).toContain('Estimated end')
+  expect((await screenOf($)).board).toContain('Plan ends')
   state.seed(AGENTS, [CREW[1]!])
   state.seed('runs', {})
   state.seed('recorded', { tasks: {}, codexUsd: {} })
   state.seed('shown', null)
   const { board } = await screenOf($)
-  expect(board).not.toContain('Estimated end')
+  expect(board).not.toContain('Plan ends')
   expect(board).toContain('order')
 })
 
 for (const [name, key] of Object.entries({ card: 'open-w2@6000', gantt: 'gantt' })) {
   test(`what moves on the ${name} is not replaced by the clock, a note or a count, and its words are`, async ($, on) => {
-    const { state, clock } = await working($, on)
+    const paced = CREW.map(a => a.status === 'running' ? { ...a, stepDone: 2, stepTotal: 4 } : a)
+    const { state, clock } = await working($, on, { rows: paced })
     await pressed($, key)
     const opening = await screenOf($)
     expect(opening.actors).toContain('wipe')
@@ -5486,7 +5487,7 @@ for (const [name, key] of Object.entries({ card: 'open-w2@6000', gantt: 'gantt' 
     await clock.advance(1000)
     const first = await screenOf($)
     expect(first.actors).not.toContain('wipe')
-    state.seed(AGENTS, CREW.map(a => (a.status === 'running' ? { ...a, stepNote: 'running the tests', stepDone: 1, stepTotal: 3 } : a)))
+    state.seed(AGENTS, paced.map(a => (a.status === 'running' ? { ...a, stepNote: 'running the tests', stepDone: 3 } : a)))
     state.seed('shown', null)
     await clock.advance(60_000)
     const later = await screenOf($)
@@ -5776,4 +5777,238 @@ test('a delivered report is not asked for its check at the stop', async ($, on) 
   await $.tool.call(HANDBACK)
   expect((await $.tool.call(HANDBACK)).result).toBe('delivered')
   expect((await stopWorker($)).block).toBeUndefined()
+})
+
+// ---------------------------------------------------------------------------
+// The backlog entry a flow works on.
+
+const ROOT = '/work/shop'
+const OTHER_ROOT = '/work/blog'
+const REGISTER = 'docs/implementations/BACKLOG.md'
+const cardOf = (id: string, spent?: string, name = 'Spent'): string => `### ${id} — Orders\n\n- **Status**: in-progress\n${spent === undefined ? '' : `- **${name}**: ${spent}\n`}\n`
+
+// The project's files by path, and every path the plugin read.
+const disk = (on: On, files: Record<string, string>) => {
+  const reads: string[] = []
+  // An absolute path gains a drive on Windows.
+  const pathOf = (path: string): string => path.replace(/\\/g, '/').replace(/^[A-Z]:(?=\/work)/i, '')
+  on('session.root', () => ({ value: ROOT }))
+  on('fs.exists', ($, e) => ({ value: files[pathOf(e.path)] !== undefined }))
+  on('fs.read', ($, e) => {
+    const path = pathOf(e.path)
+    reads.push(path)
+    const text = files[path]
+    if (text === undefined) throw new Error(`no file ${path}`)
+    return { value: text }
+  })
+  return { files, reads }
+}
+
+const progress = async ($: Engine, input: Record<string, unknown>): Promise<string> =>
+  String((await $.tool.call({ tool: 'mcp__savvy-progress__progress', ...input })).result)
+const spentLines = (answer: string): string[] => answer.split('\n').filter(line => line.startsWith('spent:'))
+
+// Minute 100 of a session with a flow under way: `at` moves to a minute, with the runs, Claude's spend and the Codex
+// sessions' there. The session is not started, so that no tick runs for each second of it.
+const entryFlow = async ($: Engine, on: On, files: Record<string, string>) => {
+  const { state, clock } = engine(on, { infos: [] }, 100 * MINUTE)
+  const project = disk(on, files)
+  await progress($, { title: 'Orders', total: 2, phase: 'delegate' })
+  const at = async (minute: number, claudeUsd: number, rows?: AgentRun[], codex: [name: string, sessionId: string, usd: number][] = []): Promise<void> => {
+    await clock.set(minute * MINUTE)
+    state.seed('usage', { statuses: Object.fromEntries(codex.map(([name, sessionId, usd]) => [name, codexStatusOf(sessionId, usd)])), spentUsd: { claude: claudeUsd } })
+    if (rows) state.seed(AGENTS, rows)
+  }
+  const says = async (input: Record<string, unknown>): Promise<string[]> => spentLines(await progress($, input))
+  return { state, project, at, says }
+}
+// Sol's output is $10 a million tokens.
+const codexStatusOf = (sessionId: string, usd: number) => codexStatusFrom(JSON.stringify({ ...STATUS_ONE, sessionId, rateLimits: null,
+  totalTokenUsage: { input_tokens: 0, cached_input_tokens: 0, output_tokens: usd * 100_000, reasoning_output_tokens: 0 } }))
+const worked = (id: string, from: number, to: number, over: Partial<AgentRun> = {}): AgentRun =>
+  run(id, { status: 'done', startedAt: from * MINUTE, endedAt: to * MINUTE, steps: 1, ...over })
+
+test('with no entry the answer is what it was, nothing is read from the project and nothing more is stored', async ($, on) => {
+  const { state, project, at } = await entryFlow($, on, { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012') })
+  await at(110, 5, [worked('w1', 100, 110)])
+  expect(await progress($, { done: 1, phase: 'review' })).toMatch(/^ok: Review 1\/2\nbudget: \{[^\n]*\}$/)
+  expect(await progress($, { finished: true })).toMatch(/^ok: Done\nbudget: \{[^\n]*\}$/)
+  expect(project.reads).toEqual([])
+  expect(state.written).not.toContain('entry')
+})
+
+test('a phase change and the finish give what the entry has cost, on top of what it had', async ($, on) => {
+  const { project, at, says } = await entryFlow($, on, { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012', '5 h 40 min · $148') })
+  await at(101, 3)
+  expect(await says({ entry: { id: 'BKLG-012', phase: 'P1' } })).toEqual([])
+  await at(130, 7.5, [worked('w1', 101, 121)])
+  expect(await says({ done: 1 })).toEqual([])
+  expect(await says({ entry: { id: 'BKLG-012', phase: 'P1' } })).toEqual([])
+  expect(await says({ entry: { id: 'BKLG-012', phase: 'P2' } })).toEqual(['spent: BKLG-012 "6 h · $152.5"'])
+  // The register is read once: a line copied into it, or not, changes nothing.
+  project.files[`${ROOT}/${REGISTER}`] = cardOf('BKLG-012', '6 h · $152.5')
+  await at(140, 8.5, [worked('w1', 101, 121), worked('w2', 131, 136)])
+  expect(await says({ finished: true })).toEqual(['spent: BKLG-012 "6 h 5 min · $153.5"'])
+  expect(project.reads.filter(path => path.endsWith('BACKLOG.md'))).toHaveLength(1)
+})
+
+test('an entry named while the flow is still planned counts from there, and the plan need not name it again', async ($, on) => {
+  const { at, says } = await entryFlow($, on, { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012') })
+  await at(101, 3)
+  expect(await says({ title: 'Export', phase: 'plan', entry: { id: 'BKLG-012', phase: 'P1' } })).toEqual([])
+  await at(110, 5)
+  expect(await says({ title: 'Export', total: 1, phase: 'delegate', tasks: [{ title: 'Write it', tier: 'light' }] })).toEqual([])
+  await at(120, 6, [worked('w1', 111, 119)])
+  expect(await says({ finished: true })).toEqual(['spent: BKLG-012 "8 min · $3.00"'])
+})
+
+test('the line comes before the routing card, which ends the answer', async ($, on) => {
+  const { at } = await entryFlow($, on, { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012') })
+  await progress($, { entry: { id: 'BKLG-012', phase: 'P1' } })
+  await at(110, 5)
+  const lines = (await progress($, { entry: { id: 'BKLG-012', phase: 'P2' }, tasks: [{ title: 'Next', tier: 'light' }] })).split('\n')
+  expect(lines[2]).toBe('spent: BKLG-012 "< 1 min · $5.00"')
+  expect(lines[3]).toMatch(/^routing:/)
+})
+
+test('an entry of another project than the session\'s is read there, and its project is named once', async ($, on) => {
+  const { project, at, says } = await entryFlow($, on, {
+    [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012', '1 h · $1.00'), [`${OTHER_ROOT}/${REGISTER}`]: cardOf('BKLG-012', '2 h · $2.00') })
+  await progress($, { entry: { id: 'BKLG-012', phase: 'P1', project: '\\work\\blog\\' } })
+  await at(110, 5, [worked('w1', 100, 110)])
+  expect(await says({ entry: { id: 'BKLG-012', phase: 'P2' } })).toEqual(['spent: BKLG-012 "2 h 10 min · $7.00"'])
+  expect(project.reads.filter(path => path.startsWith(ROOT))).toEqual([])
+})
+
+test('workers that overlap, and one that began before the entry was named, count from there and once', async ($, on) => {
+  const { at, says } = await entryFlow($, on, { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012') })
+  await at(105, 0)
+  await progress($, { entry: { id: 'BKLG-012' } })
+  await at(130, 1, [worked('early', 90, 110), worked('w2', 108, 118), worked('w3', 112, 115)])
+  expect(await says({ finished: true })).toEqual(['spent: BKLG-012 "13 min · $1.00"'])
+})
+
+test('a finish sent twice gives no bigger line, and the next flow on the entry reads the register again', async ($, on) => {
+  const { project, at, says } = await entryFlow($, on, { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012') })
+  await progress($, { entry: { id: 'BKLG-012' } })
+  await at(110, 2, [worked('w1', 100, 110)])
+  expect(await says({ finished: true })).toEqual(['spent: BKLG-012 "10 min · $2.00"'])
+  await at(111, 3)
+  expect(await says({ finished: true })).toEqual([])
+  expect(await says({ finished: true, entry: { id: 'BKLG-012' } })).toEqual([])
+  project.files[`${ROOT}/${REGISTER}`] = cardOf('BKLG-012', '10 min · $2.00')
+  expect(await says({ title: 'Orders again', entry: { id: 'BKLG-012' } })).toEqual([])
+  await at(120, 4, [worked('w2', 112, 116)])
+  expect(await says({ finished: true })).toEqual(['spent: BKLG-012 "14 min · $3.00"'])
+})
+
+test('a call that names another entry gives the line of the one left', async ($, on) => {
+  const { at, says } = await entryFlow($, on, { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012', '1 h · $10') + cardOf('BKLG-013', '2 h · $20') })
+  await progress($, { entry: { id: 'BKLG-012' } })
+  await at(110, 2, [worked('w1', 100, 110)])
+  expect(await says({ entry: { id: 'BKLG-013' } })).toEqual(['spent: BKLG-012 "1 h 10 min · $12"'])
+  await at(120, 5, [worked('w1', 100, 110), worked('w2', 111, 116)])
+  expect(await says({ finished: true })).toEqual(['spent: BKLG-013 "2 h 5 min · $23"'])
+})
+
+test('a re-plan under a new title that names the entry again loses nothing of what was measured', async ($, on) => {
+  const { state, at, says } = await entryFlow($, on, { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012', '1 h · $10') })
+  await progress($, { entry: { id: 'BKLG-012', phase: 'P1' } })
+  await at(110, 2, [worked('w1', 100, 108)])
+  expect(await says({ title: 'Orders, new plan', entry: { id: 'BKLG-012', phase: 'P1' } })).toEqual([])
+  expect(state.agents()).toEqual([])
+  await at(120, 3, [worked('w2', 111, 116)])
+  expect(await says({ entry: { id: 'BKLG-012', phase: 'P2' } })).toEqual(['spent: BKLG-012 "1 h 13 min · $13"'])
+})
+
+test('a re-plan that also changes the phase gives the line, and its rows are not counted again', async ($, on) => {
+  const { at, says } = await entryFlow($, on, { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012', '1 h · $10') })
+  await progress($, { entry: { id: 'BKLG-012', phase: 'P1' } })
+  await at(110, 2, [worked('w1', 100, 108)])
+  expect(await says({ title: 'Orders, P2', entry: { id: 'BKLG-012', phase: 'P2' } })).toEqual(['spent: BKLG-012 "1 h 8 min · $12"'])
+  await at(120, 3, [worked('w2', 111, 116)])
+  expect(await says({ finished: true })).toEqual(['spent: BKLG-012 "1 h 13 min · $13"'])
+})
+
+test('a new title that names no entry leaves the one there was, with its line', async ($, on) => {
+  const { at, says } = await entryFlow($, on, { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012', '1 h · $10') })
+  await progress($, { entry: { id: 'BKLG-012' } })
+  await at(110, 2, [worked('w1', 100, 108)])
+  expect(await says({ title: 'Something else' })).toEqual(['spent: BKLG-012 "1 h 8 min · $12"'])
+  await at(120, 3, [worked('w2', 111, 116)])
+  expect(await says({ finished: true })).toEqual([])
+})
+
+test('a new title that names another entry gives the line of the one left', async ($, on) => {
+  const { at, says } = await entryFlow($, on, { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012', '1 h · $10') + cardOf('BKLG-013') })
+  await progress($, { entry: { id: 'BKLG-012' } })
+  await at(110, 2, [worked('w1', 100, 108)])
+  expect(await says({ title: 'Export', entry: { id: 'BKLG-013' } })).toEqual(['spent: BKLG-012 "1 h 8 min · $12"'])
+  await at(120, 3, [worked('w2', 111, 116)])
+  expect(await says({ finished: true })).toEqual(['spent: BKLG-013 "5 min · $1.00"'])
+})
+
+test('a Codex session resumed from an earlier flow counts only what it added, across a re-plan too', async ($, on) => {
+  const { at, says } = await entryFlow($, on, { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012') })
+  const relayed = (id: string, from: number, to: number, codexStatus: string) => worked(id, from, to, { type: 'savvy-codex-sol', codexStatus, status: 'failed' })
+  await at(110, 0, [relayed('r1', 100, 110, 'first')], [['first', 'session-one', 4]])
+  await progress($, { title: 'Orders, entry', entry: { id: 'BKLG-012' } })
+  await at(120, 0, [relayed('r2', 112, 117, 'second')], [['second', 'session-one', 5]])
+  expect(await says({ title: 'Orders, new plan', entry: { id: 'BKLG-012', phase: 'P2' } })).toEqual(['spent: BKLG-012 "5 min · $1.00"'])
+  await at(130, 0, [relayed('r3', 122, 125, 'third'), relayed('r4', 122, 125, 'other')], [['third', 'session-one', 7], ['other', 'session-two', 1]])
+  expect(await says({ finished: true })).toEqual(['spent: BKLG-012 "8 min · $4.00"'])
+})
+
+test('a Codex session whose rows are long gone is known by what was recorded of it', async ($, on) => {
+  const { state, at, says } = await entryFlow($, on, { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012') })
+  state.seed('recorded', { tasks: {}, codexUsd: { 'session-one': 4 } })
+  await progress($, { entry: { id: 'BKLG-012' } })
+  await at(110, 0, [worked('r1', 105, 110, { type: 'savvy-codex-sol', codexStatus: 'first' })], [['first', 'session-one', 4.5]])
+  expect(await says({ finished: true })).toEqual(['spent: BKLG-012 "5 min · $0.50"'])
+})
+
+for (const [name, files, why] of [
+  ['no register', {}, 'register not read'],
+  ['a config that is no JSON', { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012'), [`${ROOT}/.claude/backlog.json`]: '{' }, 'register not read'],
+  ['a register outside the project', { '/work/BACKLOG.md': cardOf('BKLG-012'), [`${ROOT}/.claude/backlog.json`]: '{"docsDir":".."}' }, 'register not read'],
+  ['an entry that is not in it', { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-013') }, 'not in the register'],
+  ['a Spent that is no time and cost', { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012', 'two days') }, 'its Spent not understood'],
+] as const) {
+  test(`the line is what the work added, all of it each time: ${name}`, async ($, on) => {
+    const { at, says } = await entryFlow($, on, files)
+    await progress($, { entry: { id: 'BKLG-012', phase: 'P1' } })
+    await at(170, 12.4, [worked('w1', 100, 170)])
+    const note = `(${why}, total since the entry was named: add it to the entry's own)`
+    expect(await says({ entry: { id: 'BKLG-012', phase: 'P2' } })).toEqual([`spent: BKLG-012 "+1 h 10 min · +$12.4" ${note}`])
+    await at(180, 13.4)
+    expect(await says({ finished: true })).toEqual([`spent: BKLG-012 "+1 h 10 min · +$13.4" ${note}`])
+  })
+}
+
+test('the project\'s own folder and field name are read from its config', async ($, on) => {
+  const { at, says } = await entryFlow($, on, { [`${ROOT}/.claude/backlog.json`]: '{"docsDir":"docs/lavori","fieldNames":{"Spent":"Speso"}}',
+    [`${ROOT}/docs/lavori/BACKLOG.md`]: cardOf('BKLG-012', '1 h · $10', 'Speso') })
+  await progress($, { entry: { id: 'BKLG-012' } })
+  await at(110, 2, [worked('w1', 100, 110)])
+  expect(await says({ finished: true })).toEqual(['spent: BKLG-012 "1 h 10 min · $12"'])
+})
+
+for (const entry of [{ phase: 'P2' }, { id: 12 }, { id: 'BKLG-NNN' }, { id: 'PROJ-12' }, 'BKLG-013', null]) {
+  test(`an entry with no id of the register's form is ignored, and the answer says so: ${JSON.stringify(entry)}`, async ($, on) => {
+    const { state, at, says } = await entryFlow($, on, { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012', '1 h · $10') })
+    expect((await progress($, { entry })).split('\n').slice(2)).toEqual(['entry ignored: its id must be like BKLG-012'])
+    expect(state.written).not.toContain('entry')
+    await progress($, { entry: { id: 'BKLG-012', phase: 'P1' } })
+    await at(110, 2, [worked('w1', 100, 110)])
+    expect((await progress($, { entry })).split('\n').slice(2)).toEqual(['entry ignored: its id must be like BKLG-012'])
+    expect(await says({ finished: true })).toEqual(['spent: BKLG-012 "1 h 10 min · $12"'])
+  })
+}
+
+test('the measuring goes on after a reload', async ($, on) => {
+  const { at, says } = await entryFlow($, on, { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012', '1 h · $10') })
+  await progress($, { entry: { id: 'BKLG-012' } })
+  await start($)
+  await at(110, 2, [worked('w1', 100, 110)])
+  expect(await says({ finished: true })).toEqual(['spent: BKLG-012 "1 h 10 min · $12"'])
 })

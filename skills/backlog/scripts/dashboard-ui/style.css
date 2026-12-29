@@ -9,6 +9,7 @@
   --accent: #3b6fd8;
   --accent-soft: #e4ecfb;
   --done: #2f9e5b;
+  --verify: #7052b3;
   --active: #d98b16;
   --planned: #9aa4b2;
   --dropped: #c4c9d1;
@@ -32,6 +33,7 @@
     --accent: #6d9bff;
     --accent-soft: #1d2a44;
     --done: #45c07a;
+    --verify: #ad92ef;
     --active: #f0a73a;
     --planned: #5d6673;
     --dropped: #3a414b;
@@ -111,12 +113,14 @@ h1, h2, h3 { margin: 0; line-height: 1.25; }
 .bar { display: flex; height: 8px; border-radius: 99px; overflow: hidden; background: var(--surface-2); }
 .bar > span { display: block; height: 100%; }
 .bar .done { background: var(--done); }
+.bar .verify { background: var(--verify); }
 .bar .active { background: var(--active); }
 .bar .planned { background: var(--planned); }
 .bar .dropped { background: var(--dropped); }
 .legend { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 6px; }
 .legend span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: 0; }
 .legend .done::before { background: var(--done); }
+.legend .verify::before { background: var(--verify); border-radius: 0; transform: rotate(45deg); }
 .legend .active::before { background: var(--active); }
 .legend .planned::before { background: var(--planned); }
 .legend .dropped::before { background: var(--dropped); }
@@ -205,6 +209,7 @@ table.entries td.bar-cell { width: 160px; }
 .phases td:first-child { font-family: var(--mono); white-space: nowrap; }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
 .dot.done { background: var(--done); }
+.dot.verify { background: var(--verify); border-radius: 0; transform: rotate(45deg); }
 .dot.active { background: var(--active); }
 .dot.planned { background: var(--planned); }
 .dot.dropped { background: var(--dropped); }

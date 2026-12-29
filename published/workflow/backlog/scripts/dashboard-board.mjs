@@ -27,9 +27,10 @@ import { ISO_DAY, closeDayOf, closedLines, isOpenHeading, openEntries } from "./
 /** A phase row's state, by the mark its state cell opens with (the backlog skill's set, and 🔨 for "building"). */
 export const PHASE_MARKS = Object.freeze({
   done: ["✅"],
+  verify: ["🔎"],
   active: ["⏳", "🔨"],
-  dropped: ["⛔"],
   planned: ["📋"],
+  dropped: ["⛔"],
 });
 
 /** The phase states, in the order a progress bar draws them. */

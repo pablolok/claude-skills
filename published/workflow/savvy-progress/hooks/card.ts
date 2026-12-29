@@ -6,7 +6,7 @@ import type { CircuitRun, CircuitTask, CircuitWords } from './circuit'
 import { currentOf, inOrder, isOpen, lettersOf, linksOf, stepsOf } from './crew'
 import { forecast } from './forecast'
 import type { Durations, Slot } from './forecast'
-import { COLOR, coversMarkup, cut, dashedBar, entranceOf, eventsOf, isWithinLimit, joinPixels, lasted, MINUTE_MS, num, pill, pillWidth, rect, shownAt, text, tick, TIME_WORDS, widthOf, wrapped } from './sketch'
+import { COLOR, coversMarkup, cut, dashedBar, endingOf, entranceOf, eventsOf, forecastAt, isWithinLimit, joinPixels, lasted, MINUTE_MS, num, pill, pillWidth, rect, shownAt, text, tick, TIME_WORDS, widthOf, wrapped } from './sketch'
 import type { Actors, Cover, Entrance, Layers, SketchLook, TimeWords } from './sketch'
 import { FONT, xml } from './text'
 import type { ActionKind, Trail, TrailAction, TrailCommand, TrailFile } from './trail'
@@ -18,6 +18,7 @@ export type CardWords = TimeWords & {
   finished: string
   since: (time: string) => string
   ago: (time: string) => string
+  remaining: (time: string) => string
   /** The kinds of the timeline and of the lines on the screen. */
   kinds: Record<ActionKind | 'think', string>
   noTrail: string
@@ -48,7 +49,7 @@ const listed = (items: string[], and: string): string => (items.length > 1 ? `${
 export const CARD_WORDS: Readonly<Record<'en' | 'it', CardWords>> = {
   en: {
     ...TIME_WORDS.en, doing: { read: 'is reading a file', edit: 'is writing a file', cmd: 'is running a command' }, stopped: 'has stopped', finished: 'has delivered',
-    since: time => `for ${time}`, ago: time => `${time} ago`, kinds: { read: 'reads', edit: 'writes', cmd: 'commands', think: 'thinks' },
+    since: time => `for ${time}`, ago: time => `${time} ago`, remaining: time => `in ${time}`, kinds: { read: 'reads', edit: 'writes', cmd: 'commands', think: 'thinks' },
     noTrail: 'No record of what it did', codex: 'It works in Codex: what it does there is not seen here',
     steps: 'Steps', time: 'Time', tokens: 'Tokens', context: 'Context', links: 'Links', uses: 'Uses the work of', serves: 'Is needed by',
     timeline: 'Timeline', earlier: n => `${n} earlier ${n === 1 ? 'task' : 'tasks'}`, next: title => `after this: ${title}`,
@@ -58,7 +59,7 @@ export const CARD_WORDS: Readonly<Record<'en' | 'it', CardWords>> = {
   },
   it: {
     ...TIME_WORDS.it, doing: { read: 'legge un file', edit: 'scrive un file', cmd: 'esegue un comando' }, stopped: 'si è fermato', finished: 'ha consegnato',
-    since: time => `da ${time}`, ago: time => `${time} fa`, kinds: { read: 'legge', edit: 'scrive', cmd: 'comandi', think: 'ragiona' },
+    since: time => `da ${time}`, ago: time => `${time} fa`, remaining: time => `tra ${time}`, kinds: { read: 'legge', edit: 'scrive', cmd: 'comandi', think: 'ragiona' },
     noTrail: 'Non c\'è traccia di quello che ha fatto', codex: 'Lavora in Codex: da qui non si vede cosa fa',
     steps: 'Passi', time: 'Tempo', tokens: 'Token', context: 'Contesto', links: 'Collegamenti', uses: 'Usa il lavoro di', serves: 'Serve a',
     timeline: 'Linea del tempo', earlier: n => `${n} ${n === 1 ? 'compito' : 'compiti'} prima`, next: title => `dopo di lui: ${title}`,
@@ -151,7 +152,7 @@ type Facts = {
   servesTo: string[]
   lanes: Lane[]
   /** When it ends, as an estimate. */
-  estimate?: { from: number; to: number }
+  estimate?: Slot
   nexts: Next[]
   /** It holds its task still: nobody else took it. */
   isHolder: boolean
@@ -165,7 +166,7 @@ const factsOf = (input: CardInput, look: CardLook, at: number): Facts | null => 
   if (!run) return null
   const trails = own.map(input.trailOf)
   const now = shownAt(at, [...eventsOf(runs), ...trails.flatMap(t => t?.spans ?? []).flatMap(s => (s.to === undefined ? [s.from] : [s.from, s.to]))])
-  const seen = forecast(tasks, runs, input.durations, now)
+  const seen = forecast(tasks, runs, input.durations, forecastAt(runs, at))
   const links = linksOf(tasks)
   const index = tasks.findIndex(t => t.key === run.key)
   const n = index < 0 ? undefined : index + 1
@@ -189,7 +190,7 @@ const factsOf = (input: CardInput, look: CardLook, at: number): Facts | null => 
   return {
     run, own, n, now, nexts, isHolder, letter: lettersOf(runs).get(worker) ?? '', trail: trails[own.indexOf(run)], title: tasks[index]?.title ?? run.title,
     usesWorkOf: (links[index] ?? []).map(nameOf), servesTo: servesTo.map(nameOf), lanes: [...lanes.values()],
-    ...(slot?.isEstimate && isHolder ? { estimate: { from: isOpen(run) ? now : slot.from, to: slot.to } } : {}),
+    ...(slot?.isEstimate && isHolder ? { estimate: { ...slot, from: isOpen(run) ? now : slot.from } } : {}),
   }
 }
 
@@ -403,14 +404,16 @@ const laneLetters = (runs: CircuitRun[], X: Scale, right: number, y: number): st
   return body
 }
 
-const drawTimeline = ({ W, look: { words, clock }, facts }: Sheet, above: number, trailOf: CardInput['trailOf'], hasSpans: boolean): Section => {
+const drawTimeline = ({ W, look, facts }: Sheet, above: number, trailOf: CardInput['trailOf'], hasSpans: boolean): Section => {
+  const { words, clock } = look
   const { run, now, estimate } = facts
   const [x0, room] = [PAD, W - 2 * PAD]
   const lanes = facts.lanes.slice(-LANES_SHOWN)
   const nexts = facts.nexts.slice(0, NEXT_SHOWN)
   const isNowShown = isOpen(run) || !!estimate || nexts.some(n => n.slot)
   const times = lanes.flatMap(l => l.runs.flatMap(r => [r.startedAt, isOpen(r) ? now : r.endedAt ?? r.startedAt]))
-  const foreseen = [estimate, ...nexts.map(n => n.slot)].reduce((last, s) => Math.max(last, s?.to ?? 0), 0)
+  const slots = [estimate, ...nexts.map(n => n.slot)]
+  const foreseen = slots.reduce((last, s) => Math.max(last, s?.to ?? 0), 0)
   const start = times.reduce((a, b) => Math.min(a, b), Infinity)
   const end = times.reduce((a, b) => Math.max(a, b), Math.max(foreseen, isNowShown ? now : 0))
   const X: Scale = time => x0 + (Math.max(0, time - start) / Math.max(MINUTE_MS, end - start)) * room
@@ -435,22 +438,32 @@ const drawTimeline = ({ W, look: { words, clock }, facts }: Sheet, above: number
     covers.push({ x: x0, y: y + BAR_Y - .6, w: room + .6, h: BAR_H + 1.2, fill: COLOR.tile, delay, isWipe: true })
     return rect(x0, y + BAR_Y, room, BAR_H, COLOR.tile, ' rx="3"')
   }
-  const foreseenBar = (from: number, to: number, color: string): string => dashedBar(X(from), y + BAR_Y, Math.max(2, X(to) - X(from)), BAR_H, color)
+  const foreseenBar = (from: number, to: number, color: string): string => {
+    const w = Math.max(2, X(to) - X(from))
+    return dashedBar(Math.min(X(from), x0 + room - w), y + BAR_Y, w, BAR_H, color)
+  }
+  const ending = endingOf(estimate, facts.n, look)
+  const currentEnd = estimate && isOpen(run) && estimate.lateTask === undefined ? `${ending} · ${words.remaining(lasted(estimate.to - now))}` : ending
 
   lanes.forEach((lane, i) => {
     const { current } = lane
+    const label = current === run ? currentEnd : ''
+    const endW = label ? widthOf(label, LABEL) + 10 : 0
     body += (current.state === 'done' ? tick(x0 + 5, y + 11) : `<circle${isOpen(current) ? ' class="wc-now"' : ''} cx="${x0 + 5}" cy="${y + 11}" r="4" fill="${xml(toneOf(current))}"/>`)
-      + text(x0 + 16, y + 15, cut(lane.title, room - 16, LINE), LINE) + track(.25 + i * .2)
+      + text(x0 + 16, y + 15, cut(lane.title, room - 16 - endW, LINE), LINE) + text(W - PAD, y + 15, label, { ...LABEL, end: 'end' }) + track(.25 + i * .2)
       + lane.runs.map(r => runBars(r, hasSpans ? stretchesOf(r, trailOf(r), now) : [], now, X, y + BAR_Y)).join('')
       + (estimate && current === run ? foreseenBar(estimate.from, estimate.to, toneOf(run)) : '')
       + laneLetters(lane.runs, X, x0 + room, y + BAR_Y + 2)
     y += LANE_H
   })
   nexts.forEach((next, i) => {
-    const whyW = Math.min(widthOf(next.why, LABEL), room * .5)
+    const label = endingOf(next.slot, undefined, look)
+    const endW = label ? widthOf(label, LABEL) + 10 : 0
+    const whyW = Math.min(widthOf(next.why, LABEL), (room - endW) * .5)
     const why = cut(next.why, whyW, LABEL)
     body += `<circle cx="${x0 + 5}" cy="${y + 11}" r="4.500" fill="none" stroke="${COLOR.quiet}" stroke-dasharray="2.500 2"/>`
-      + text(x0 + 16, y + 15, cut(words.next(next.title), room - 16 - (why ? whyW + 10 : 0), LINE), { ...LINE, fill: COLOR.soft }) + text(W - PAD, y + 15, why, { ...LABEL, end: 'end' })
+      + text(x0 + 16, y + 15, cut(words.next(next.title), room - 16 - endW - (why ? whyW + 10 : 0), LINE), { ...LINE, fill: COLOR.soft })
+      + text(W - PAD - endW, y + 15, why, { ...LABEL, end: 'end' }) + text(W - PAD, y + 15, label, { ...LABEL, end: 'end' })
     if (next.slot) body += track(1.1 + i * .1) + foreseenBar(next.slot.from, next.slot.to, COLOR.quiet)
     y += next.slot ? LANE_H : 20
   })
@@ -458,7 +471,8 @@ const drawTimeline = ({ W, look: { words, clock }, facts }: Sheet, above: number
   // The present crosses the bars alone, never a title.
   if (isNowShown) body += `<path class="wc-present" d="${bars.map(top => `M${num(X(now))} ${num(top - 3)}v${BAR_H + 6}`).join('')}" stroke="#fff" stroke-width="1.500"/>`
   const small = { size: 10, fill: COLOR.quiet }
-  const last = foreseen > now ? `${clock(end)} ${words.estimate}` : isNowShown ? '' : clock(end)
+  const hasEnd = isNowShown ? foreseen > now && !slots.some(s => s?.lateTask !== undefined) : true
+  const last = hasEnd ? clock(end) : ''
   const lastX = W - PAD - widthOf(last, small)
   let firstEnd = lastX - 6
   if (isNowShown) {

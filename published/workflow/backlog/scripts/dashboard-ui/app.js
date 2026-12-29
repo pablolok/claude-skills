@@ -16,7 +16,7 @@ const WORDS = {
     docsOf: "Documents", links: "Links", cites: "Cites", waitsOn: "Waits on", commits: "Recent commits naming it",
     filterDocs: "Filter documents…", usedBy: "Entries linking it", notFound: "Not found", refreshed: "updated",
     groups: { register: "Register", work: "Work docs", architecture: "Architecture", archive: "Archive", other: "Other" },
-    states: { done: "done", active: "in progress", planned: "not started", dropped: "dropped" },
+    states: { done: "done", verify: "to verify", active: "in progress", planned: "not started", dropped: "dropped" },
     statuses: { "in-progress": "in progress", open: "open", blocked: "blocked" },
     priorities: { high: "high", medium: "medium", low: "low" },
     showAll: (n) => `Show all ${n}`, nothingPending: "Nothing waiting.", nothing: "Nothing here.",
@@ -35,7 +35,7 @@ const WORDS = {
     docsOf: "Documenti", links: "Collegamenti", cites: "Cita", waitsOn: "Aspetta", commits: "Commit recenti che la nominano",
     filterDocs: "Filtra documenti…", usedBy: "Voci che lo collegano", notFound: "Non trovato", refreshed: "aggiornato",
     groups: { register: "Registro", work: "Documenti di lavoro", architecture: "Architettura", archive: "Archivio", other: "Altri" },
-    states: { done: "fatta", active: "in corso", planned: "da iniziare", dropped: "scartata" },
+    states: { done: "fatta", verify: "da verificare", active: "in corso", planned: "da iniziare", dropped: "scartata" },
     statuses: { "in-progress": "in corso", open: "aperta", blocked: "bloccata" },
     priorities: { high: "alta", medium: "media", low: "bassa" },
     showAll: (n) => `Mostra tutte (${n})`, nothingPending: "Niente in attesa.", nothing: "Niente qui.",
@@ -72,9 +72,9 @@ const POLL_MS = 5000;
 /** How many items each overview list shows before "show all". */
 const OVERVIEW_LIMIT = { inProgress: 10, next: 8, recent: 10, closed: 8 };
 /** Phase states in drawing order (the board's own order). */
-const PHASE_STATES = ["done", "active", "planned", "dropped"];
-/** Fields every entry has and that are shown elsewhere: not offered as a grouping. */
-const NOT_GROUPS = new Set(["Summary", "Status", "Doc", "Added", "Issue"]);
+const PHASE_STATES = ["done", "verify", "active", "planned", "dropped"];
+/** Entry fields shown as details, excluded from grouping. */
+const NOT_GROUPS = new Set(["Summary", "Status", "Doc", "Added", "Issue", "Spent"]);
 
 // ─── small helpers ─────────────────────────────────────────────────────────────────────────────────────────────
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -226,17 +226,20 @@ const statusNote = (text) => {
   return m ? m[1] : "";
 };
 
-function bar(counts, total = PHASE_STATES.reduce((n, s) => n + (counts[s] ?? 0), 0)) {
+function bar(counts, total = phaseTotal(counts)) {
   if (!total) return "";
   return `<div class="bar" role="img" aria-label="${esc(PHASE_STATES.map((s) => `${T.states[s]} ${counts[s] ?? 0}`).join(", "))}">${PHASE_STATES.map((s) => (counts[s] ? `<span class="${s}" style="width:${(100 * counts[s]) / total}%"></span>` : "")).join("")}</div>`;
 }
 const legend = (counts) => `<div class="legend small muted">${PHASE_STATES.filter((s) => counts[s]).map((s) => `<span class="${s}">${esc(T.states[s])} ${counts[s]}</span>`).join("")}</div>`;
 const phaseTotal = (c) => PHASE_STATES.reduce((n, s) => n + (c[s] ?? 0), 0);
+const countedPhases = (c) => phaseTotal(c) - (c.dropped ?? 0);
+const verificationSuffix = (c) => c.verify > 0 ? ` · ${c.verify} ${T.states.verify}` : "";
+const phaseProgress = (c) => T.phasesOf(c.done, countedPhases(c)) + verificationSuffix(c);
 /** A share as the page writes it: `42%`, or a dash when there is nothing to count (0 of 0 is no share, not 0%). */
 const share = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : T.none);
 
 function currentPhase(e) {
-  const p = e.phases.find((x) => x.state === "active");
+  const p = e.phases.find((x) => x.state === "active") ?? e.phases.find((x) => x.state === "verify");
   return p ? `<span class="small"><b>${esc(p.name)}</b> ${Markdown.inline(p.label)}</span>` : "";
 }
 
@@ -252,7 +255,7 @@ function entryCard(e) {
   return `<article class="card clickable" data-href="#/entry/${esc(e.id)}">
     <div class="head"><span class="id">${esc(e.id)}</span><span class="title">${Markdown.inline(e.title)}</span>${priorityChip(e.priority)}</div>
     ${statusNote(e.statusText) ? `<p class="note">${Markdown.inline(statusNote(e.statusText))}</p>` : ""}
-    <div class="foot">${total ? `${bar(e.phaseCounts)}<span class="small muted">${esc(T.phasesOf(e.phaseCounts.done, total - (e.phaseCounts.dropped ?? 0)))}</span>` : ""}${currentPhase(e)}</div>
+    <div class="foot">${total ? `${bar(e.phaseCounts)}<span class="small muted">${esc(phaseProgress(e.phaseCounts))}</span>` : ""}${currentPhase(e)}</div>
     <div class="foot">${lastLine(e)}</div>
   </article>`;
 }
@@ -266,13 +269,13 @@ const Views = {
     const t = b.totals;
     const all = t.open + t.closed;
     const ph = t.phases;
-    const phaseCount = phaseTotal(ph) - (ph.dropped ?? 0);
+    const phaseCount = countedPhases(ph);
     const kpis = `<div class="kpis">
       <div class="kpi wide"><div class="l">${esc(T.progress)}</div><div class="n">${esc(share(t.closed, all))}</div>
         <div class="small muted">${esc(all ? T.ofTotal(t.closed, all) : T.noEntries)}</div>
         ${bar({ done: t.closed, active: t.inProgress, planned: t.notStarted, dropped: t.blocked }, all)}</div>
       <div class="kpi wide"><div class="l">${esc(T.phases)}</div><div class="n">${esc(share(ph.done, phaseCount))}</div>
-        <div class="small muted">${esc(phaseTotal(ph) ? T.ofTotal(ph.done, phaseCount) : T.noPhases)}</div>${bar(ph)}</div>
+        <div class="small muted">${esc(phaseTotal(ph) ? T.ofTotal(ph.done, phaseCount) + verificationSuffix(ph) : T.noPhases)}</div>${bar(ph)}</div>
       <a class="kpi card" href="#/entries?status=in-progress"><div class="l">${esc(T.inProgress)}</div><div class="n">${t.inProgress}</div></a>
       <a class="kpi card" href="#/entries?status=open"><div class="l">${esc(T.notStarted)}</div><div class="n">${t.notStarted}</div></a>
       <a class="kpi card" href="#/entries?status=blocked"><div class="l">${esc(T.blocked)}</div><div class="n">${t.blocked}</div></a>
@@ -350,7 +353,7 @@ const Views = {
         <td class="id">${esc(e.id)}</td>
         <td><div><b>${Markdown.inline(e.title)}</b></div>${statusNote(e.statusText) ? `<div class="small muted">${Markdown.inline(statusNote(e.statusText).slice(0, 220))}</div>` : ""}</td>
         <td>${statusChip(e.status)} ${priorityChip(e.priority)}</td>
-        <td class="bar-cell">${bar(e.phaseCounts)}${phaseTotal(e.phaseCounts) ? `<div class="small muted">${esc(T.phasesOf(e.phaseCounts.done, phaseTotal(e.phaseCounts) - (e.phaseCounts.dropped ?? 0)))}</div>` : ""}</td>
+        <td class="bar-cell">${bar(e.phaseCounts)}${phaseTotal(e.phaseCounts) ? `<div class="small muted">${esc(phaseProgress(e.phaseCounts))}</div>` : ""}</td>
         <td class="small muted" title="${esc(e.last?.subject ?? "")}">${esc(ago(e.last?.date))}</td>
       </tr>`).join("")}</tbody></table></div>`).join("");
   },

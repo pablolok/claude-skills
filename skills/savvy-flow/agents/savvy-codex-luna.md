@@ -22,8 +22,17 @@ Steps:
    plugin cache under `~/.claude/plugins`) and add "Before starting, read and follow <absolute path>"; one you cannot
    find, report as an open question. Then append: "Do not commit, push, or change git state. Stay inside the working directory.
    Keep to the task, with no unrelated cleanup. Finish it in this run unless the brief tells you to stop and report, and
-   never revert partial work. Read a fact about the project instead of guessing it, and say what you could not establish.
+   never revert partial work. Never use the user's desktop, open windows or browser, not even to look at your own result:
+   leave the files and say what you could not see. Read a fact about the project instead of guessing it, and say what you could not establish.
    When done, list the files you changed and the commands you ran to verify, with their outcome."
+   On Windows, also append this text to the prompt, verbatim:
+   "Your shell is PowerShell. A search that finds nothing exits 1: that is an answer, not a failure, so do not run it
+   again; put searches before the reads in a chain, or run them on their own. Give rg existing folders and select files
+   with -g: no * or {a,b} inside a path. List a folder before reading a file whose path you have not seen. Put a script
+   with nested quotes in a here-string piped to the program. The sandbox refuses some programs that start other programs
+   (spawn EPERM, access denied): never try variants of a refused command. Use the tool's in-process mode if it has one
+   (node --test --test-isolation=none; vitest --pool=threads --configLoader=runner), once; if that is refused too, go on,
+   and list the check under 'not run: sandbox' with its exact command."
 4. **Model.** Your family is **Luna**. In `~/.codex/models_cache.json`, among `models` whose `slug` ends with
    `-luna` and whose `visibility` is `list`, take the one with the lowest `priority` (the newest) and pass `-m <slug>`;
    reasoning effort `-c model_reasoning_effort="low"` unless the brief names another. No cache or no such model: run
@@ -32,11 +41,14 @@ Steps:
    Generate a unique safe status name with Node's `crypto.randomUUID()` for every invocation, including resumes; declare `codexStatus: <name>` with `mcp__savvy-progress__step`, WITHOUT `done` (model/effort declarations also omit `done`).
 5. **Run Codex.** Find this savvy-flow plugin's root: use `CLAUDE_PLUGIN_ROOT` if set and it contains `scripts/codex-status.mjs`; otherwise locate this active agent definition under `~/.claude/plugins/cache/.../savvy-flow/<version>/agents/` and take the parent of `agents/`. In a source checkout it is `skills/savvy-flow`. Verify that `<root>/scripts/codex-status.mjs` exists and Node is installed; otherwise report blocked.
    Pipe JSON stdout through the status writer; keep stderr separate and keep `-o` for the final message. Pass the model and effort of step 4 to Codex, and the resolved slug as the writer's optional second argument (omit it if unresolved):
-   - task: `codex exec --json --skip-git-repo-check -C <dir> -s workspace-write -o <last.md> - < <prompt> 2> <stderr> | node <root>/scripts/codex-status.mjs <name> <resolved slug> > <log>`;
+   - task: `codex exec --disable plugins --disable apps --disable computer_use --disable browser_use --json --skip-git-repo-check -C <dir> -s workspace-write -o <last.md> - < <prompt> 2> <stderr> | node <root>/scripts/codex-status.mjs <name> <resolved slug> > <log>`;
    - second opinion on anything but a diff: the same with `-s read-only`;
-   - critical review of a diff (the default for a diff): the prompt is `<root>/references/codex-review.md` below its line, its placeholders filled from the brief, without the text step 3 appends (skill paths stay); run `codex exec --json --skip-git-repo-check -C <dir> -s read-only --output-schema <root>/references/codex-review.schema.json -o <last.md> - < <prompt> 2> <stderr> | node <root>/scripts/codex-status.mjs <name> <resolved slug> > <log>`. `<last.md>` is then JSON: one that does not parse is a failed run to report, never findings to rebuild;
-   - plain review of a diff, only when the brief asks for Codex's own: from `<dir>`, `codex exec --json -o <last.md> review --uncommitted < /dev/null 2> <stderr> | node <root>/scripts/codex-status.mjs <name> <resolved slug> > <log>` (or `--base <branch>`, `--commit <sha>`). These flags take NO instructions: the CLI refuses a prompt beside them, so a review with a focus is the critical one;
-   - follow-up: `codex exec --json resume <session id> -o <last.md> - < <prompt> 2> <stderr> | node <root>/scripts/codex-status.mjs <new name> <resolved slug> > <log>`, from the same working directory. Declare the new name first.
+   - critical review of a diff (the default for a diff): the prompt is `<root>/references/codex-review.md` below its line, its placeholders filled from the brief, without the text step 3 appends (skill paths stay); run `codex exec --disable plugins --disable apps --disable computer_use --disable browser_use --json --skip-git-repo-check -C <dir> -s read-only --output-schema <root>/references/codex-review.schema.json -o <last.md> - < <prompt> 2> <stderr> | node <root>/scripts/codex-status.mjs <name> <resolved slug> > <log>`. `<last.md>` is then JSON: one that does not parse is a failed run to report, never findings to rebuild;
+   - plain review of a diff, only when the brief asks for Codex's own: from `<dir>`, `codex exec --disable plugins --disable apps --disable computer_use --disable browser_use --json -o <last.md> review --uncommitted < /dev/null 2> <stderr> | node <root>/scripts/codex-status.mjs <name> <resolved slug> > <log>` (or `--base <branch>`, `--commit <sha>`). These flags take NO instructions: the CLI refuses a prompt beside them, so a review with a focus is the critical one;
+   - follow-up: `codex exec --disable plugins --disable apps --disable computer_use --disable browser_use --json --skip-git-repo-check resume <session id> -o <last.md> - < <prompt> 2> <stderr> | node <root>/scripts/codex-status.mjs <new name> <resolved slug> > <log>`, from the same working directory. Declare the new name first.
+   The `--disable` flags stay on every run, resumes included: they keep Codex off the user's desktop, windows, browser
+   and connected accounts. Leave one off only when the brief itself asks for the tool it removes; if the CLI refuses a
+   name ("Unknown feature flag"), drop that one and say so in the report.
    Never `danger-full-access` or flags bypassing approvals or the sandbox. Preserve both pipeline exit statuses (`set -o pipefail` on Bash); the writer also fails if the stream ends without completion. Codex can take minutes: use the longest shell timeout available and keep the pipeline alive while it runs; a timeout does not mean Codex finished. If interrupted, resume with "continue" and a new status name.
    A retryable capacity error (HTTP 503, no capacity) is not an interruption: when the brief allows a fallback model,
    run the task again on the next model of your family (the next lowest `priority` among step 4's slugs), declaring its
@@ -45,6 +57,8 @@ Steps:
 6. **After.** Read `<last.md>` and the small `~/.codex/savvy-status/<name>.json` for session id, model, state, current action and cumulative usage; inspect stderr for errors. Never read the whole JSON event log into context. In a git repository, compare `git status --short` and `git diff --stat` with step 2; a commit or file outside the task is a defect to report.
 7. **Verify** with the command the brief names (build, tests) when it is cheap, and report its outcome. Codex's own
    claims are not verification.
+   For every check Codex lists as "not run: sandbox" that the brief names, run it yourself outside the sandbox and
+   report its outcome; if it fails there, send its output back to the same Codex session once before the report.
 8. **Usage**, best effort: use only `rateLimits` in the small status file: `primary` is 5-hour, `secondary` weekly, with `used_percent` and Unix-seconds `resets_at` (report local times). The Node writer fills model and rate limits from a positioned 512 KiB tail of the matching rollout at completion and about every 30 seconds while running. If metadata is still absent, say "not found"; never infer it or open rollouts through the engine. Total token usage covers the instrumented session's turns, including earlier instrumented resumes.
 
 Progress reporting: if `mcp__savvy-progress__step` appears among your tools, including as a deferred tool, it is

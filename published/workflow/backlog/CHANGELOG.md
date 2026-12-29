@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.16.0] - 2026-12-29
+- A phase can be marked built, still to verify (🔎): it is counted apart and never as done. Entries gain an optional Spent field (time and cost). The dashboard shows an entry in progress under Working on now when no commit names one.
+
+
 ## [1.15.2] - 2026-12-26
 - A wait for something to be seen live names where it is recorded, or it is not a closing condition.
 

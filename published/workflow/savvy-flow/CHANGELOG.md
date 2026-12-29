@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.7.0] - 2026-12-29
+- Works from the project's backlog when the backlog skill is installed and the project has a register: a flow starts from an entry, follows its phase, names it in commits, and leaves its state, time and cost up to date. Codex relays keep Codex off the user's desktop, browser and connected accounts, give it rules for Windows shells, run the checks its sandbox refuses, and resume outside a git repository. A search that finds nothing no longer counts as a failed command.
+
+
 ## [2.6.0] - 2026-12-29
 - Tasks can carry a check the worker must pass before reporting; the Codex CLI version is checked at the start; the Codex status reports its last actions
 

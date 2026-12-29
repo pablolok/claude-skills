@@ -12,6 +12,7 @@ The skill names these steps; this is each in full. An entry closes only when its
    ```
    Whatever the form, the line opens with `- **BKLG-NNN**` (or the card moves whole, with its heading): that is
    what the gates read as closed.
+   Carry `Spent` onto the history line when the entry has it, using the project's field name.
    ⛔ Only when its pending lines are gone: an entry closes when the work is done **and verified**.
 7. **Archive the doc — check the filesystem, not just the entry**: `git mv <type>/<name> archive/<name>` (inside
    the backlog folder) and point the history line there — even if the entry's Doc is `—`: look in every type

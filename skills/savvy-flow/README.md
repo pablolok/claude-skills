@@ -24,6 +24,7 @@ plugin (its `agents/` folder): a managed copy under `.claude/skills/savvy-flow/`
 | `SKILL.md` | The orchestrator's playbook: the model rule (every worker a savvy type, so none inherits the orchestrator's model), plan (tasks grouped by topic), quality skills (required in every code brief when the session has any), design (never delegated), tiering, delegation (one persistent worker per topic, rotated by context size), adversarial review, close; a host's own task list, turn summary and sessions run alongside it. |
 | `scripts/codex-status.mjs` | Bounded atomic status snapshots from JSON stdout and positioned rollout tails; no dependencies. |
 | `references/codex-review.md`, `codex-review.schema.json` | The prompt and the answer's JSON schema of the critical review a Codex relay runs on a diff: a verdict, and findings with file, lines, scenario, evidence, confidence and fix. |
+| `references/backlog.md` | Working from the project's backlog: finding the entry, planning from its phase, the panel's `entry`, what is written back and when. Read once per flow, only where the project has a register and the session the `backlog` skill. |
 | `references/themes.md` | The chat themes, one section per month: each theme's window, its mascot per tier, the orchestrator's mark, the review marks and the closing line. The orchestrator reads the current month's section, or one theme's row. |
 | `agents/savvy-fable.md` | Fable / high: plans only, on the user's yes for each launch. |
 | `agents/savvy-heavy.md` | Opus / xhigh: unfamiliar code, unclear root cause. |
@@ -48,6 +49,16 @@ code (each at its moment), sends code to tiers that can load them (Careful and a
 each `SKILL.md` by path; Light and Medium keep only work that writes no code and purely mechanical edits), checks the
 report names the skills loaded, and applies the diff review and the gates to its own commits. With none installed,
 nothing changes.
+
+## Working from the backlog
+
+Where the session has the `backlog` skill and the project keeps a register (`docs/implementations/BACKLOG.md`, or the
+`docsDir` of `.claude/backlog.json`), a flow starts from an entry: the one you name (`/savvy-flow:savvy-flow BKLG-012`), the open
+one your request is about, or "the next one". The phase under way becomes the workers' tasks, and the briefs point at the
+entry's doc instead of repeating it. When the phase's last task is accepted, the orchestrator updates the entry in one
+edit: the phase's row, the Status and, with a savvy-progress that knows the entry, the time and cost in `Spent`. A
+phase built but not yet checked is never marked done, an entry with a manual step is closed only on your yes, and
+workers never touch the register. Its format stays the backlog skill's. Without the skill or the register, nothing changes.
 
 ## A strong orchestrator, cheap workers
 
@@ -82,6 +93,8 @@ task in a tree nobody else writes; never `danger-full-access`), resumes the same
 the git diff and the tests itself, and reports Codex usage from its small status snapshot. Use it for a second opinion
 from another model family, or to run work on OpenAI models. A Codex task is marked in the plan before it goes out: the
 code goes to a second vendor. Without the CLI the tier simply does not exist.
+A relay runs Codex with its plugins, connected apps, computer use and browser use off, so a task never reaches the
+user's desktop, open windows or accounts; the MCP servers of Codex's own configuration stay.
 A relay never does the task itself, however small: no Codex run, no result. On a capacity error (HTTP 503) it moves to
 the next model of its family only when the brief allows a fallback; otherwise it returns the error at once.
 Codex reads `AGENTS.md` and the project's `.agents/skills` on its own, but not Claude Code's skills or `CLAUDE.md`: the

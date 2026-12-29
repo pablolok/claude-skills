@@ -61,6 +61,14 @@ test("· an entry not started is listed with its status, not as in progress", ()
   assert.equal(result.inProgress, 0);
 });
 
+test("a phase table whose only marked rows are to verify passes the gate", () => {
+  const result = judge(register(card("BKLG-001", "in-progress", `[spec](${docOf("BKLG-001")})`)), {
+    [docPath("BKLG-001")]: `${STEPS}\n| phase | state |\n|---|---|\n| **P1** parse | 🔎 — review output |`,
+  });
+  assert.deepEqual(result.missing, []);
+  assert.equal(result.withTable, 1);
+});
+
 test("· a numbered list inside fenced code is an example, not steps", () => {
   const fenced = "# Plan\n\n```\n1. a\n2. b\n3. c\n```\n";
   assert.equal(longestNumberedList(fenced), 0);

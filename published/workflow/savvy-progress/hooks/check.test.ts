@@ -9,6 +9,15 @@ test('a check alone, at the end of a chain, or redirected is recognized', () => 
   }
 })
 
+test('a check under a time limit is recognized, with the options of the limit', () => {
+  for (const command of ['timeout 60 npm test', 'cd app && timeout 2m npm test 2>&1', 'timeout -k 5 60s npm test', 'timeout --foreground 60 npm test']) {
+    expect(isCheckRun(command, check)).toBe(true)
+  }
+  for (const command of ['timeout npm test', 'timeout 60 npm test --watch', 'timeout 60 npm test | tail', 'timeout 60 echo npm test', 'timeout --preserve-status 60 npm test']) {
+    expect(isCheckRun(command, check)).toBe(false)
+  }
+})
+
 test('a redirection-like string inside a quoted check is part of the command', () => {
   expect(isCheckRun("echo 'hello > file'", "echo 'hello > file'")).toBe(true)
 })

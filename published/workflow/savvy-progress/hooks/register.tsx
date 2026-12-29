@@ -1,7 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, CommandRunInput, EngineInterface, Register, SessionMessage, SessionRateLimit } from 'claude-code'
 
-import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, Flow, Lead, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RunSample, TierEstimates, Trail, UsageReadings, WindowHistory } from '../types'
+import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, EntryLog, EntryWork, Flow, Lead, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RunSample, TierEstimates, Trail, UsageReadings, WindowHistory } from '../types'
+import { CONFIG_FILE, entryIn, isEntryId, registerFile } from './backlog'
 import { boardOf, circuit, isDrawable } from './circuit'
 import { CARD_WORDS, workerCard } from './card'
 import { isChange, isCheckRun } from './check'
@@ -12,9 +13,11 @@ import { readsAsRecipe, saysWhyNotTools } from './fit'
 import { gantt, GANTT_WORDS } from './gantt'
 import { ENTRANCE_MS } from './sketch'
 import type { Actors, Layers } from './sketch'
+import { entriesOf, followed, isSameEntry, spentFrom } from './spent'
+import type { EntryReading } from './spent'
 import { CLAY, INK, codexBadge, codexBody, crabBody, pixels, stamp, withBody } from './sprite'
 import type { Fill } from './sprite'
-import { FONT, fitText, textWidth, xml } from './text'
+import { FONT, fitText, fmtCost, textWidth, xml } from './text'
 import { DRESSES, THEMES, THEME_CSS, THEME_LABEL, THEME_LABEL_IT, costumeIn, themeOf, themeOn } from './themes'
 import type { Dress, Theme } from './themes'
 import { blank as blankSvg, GANTT_LABEL, gridOf } from './zones'
@@ -29,6 +32,7 @@ const runs = atom({ plugin: 'savvy-progress', key: 'runs' } as const, {})
 const recordedRuns = atom({ plugin: 'savvy-progress', key: 'recorded' } as const, { tasks: {}, codexUsd: {} })
 const past = atom({ plugin: 'savvy-progress', key: 'past' } as const, [])
 const lastPlan = atom({ plugin: 'savvy-progress', key: 'plan' } as const, [])
+const entryLog = atom({ plugin: 'savvy-progress', key: 'entry' } as const, null)
 const leadModel = atom({ plugin: 'savvy-progress', key: 'lead' } as const, null)
 const pickedView = atom({ plugin: 'savvy-progress', key: 'view' } as const, 'list')
 const opened = atom({ plugin: 'savvy-progress', key: 'opened' } as const, null)
@@ -70,6 +74,7 @@ type ProgressInput = {
   finished?: boolean
   tasks?: { title?: string; tier?: string; after?: number[]; effort?: string; model?: string; agent?: string; check?: string }[]
   clearFinished?: boolean
+  entry?: unknown
 }
 
 // ---------------------------------------------------------------------------
@@ -178,6 +183,7 @@ const STRINGS = {
     budgetHint: '[claude|codex] [within|full|pace|once]',
     themeNote: (theme: string, id: string) => `savvy-progress: the theme is now ${theme} (\`${id}\`); savvy-flow's chat follows it from the next message.`,
     ignoredFlow: 'ignored: only the main session reports the flow',
+    ignoredEntry: 'entry ignored: its id must be like BKLG-012',
     ignoredSteps: 'ignored: only subagents report steps',
     noRow: (agentId: string) => `ignored: no panel row for agent ${agentId}`,
     closeCount: (done: number, total: number) =>
@@ -307,6 +313,7 @@ const STRINGS = {
     budgetHint: '[claude|codex] [entro|pieno|una-volta]',
     themeNote: (theme: string, id: string) => `savvy-progress: il tema ora è ${theme} (\`${id}\`); la chat di savvy-flow lo segue dal prossimo messaggio.`,
     ignoredFlow: 'ignorato: solo la sessione principale riporta il flusso',
+    ignoredEntry: 'entry ignorata: il suo id deve essere come BKLG-012',
     ignoredSteps: 'ignorato: solo i sottoagenti riportano i passi',
     noRow: (agentId: string) => `ignorato: nessuna riga del pannello per l'agente ${agentId}`,
     closeCount: (done: number, total: number) =>
@@ -1457,8 +1464,6 @@ export const fmtTokens = (n: number): string => {
   return Math.round(n / 1e3) < 1e3 ? `${Math.round(n / 1e3)}k` : `${(n / 1e6).toFixed(1)}M`
 }
 
-const fmtCost = (usd: number): string => `$${usd < 10 ? usd.toFixed(2) : usd.toFixed(1)}`
-
 const fmtTime = (ms: number): string => {
   const s = Math.max(0, Math.round(ms / 1000))
   const h = Math.floor(s / 3600)
@@ -2410,6 +2415,65 @@ async function budgetLines($: EngineInterface): Promise<string> {
     ...(Object.keys(estimates).length ? [`estimates: ${JSON.stringify(estimates)}`] : [])].join('\n')
 }
 
+// ---------------------------------------------------------------------------
+// The backlog entry a flow works on: measured from when a flow first names it until the flow finishes, whatever
+// titles the plan takes meanwhile (`spent.ts`). Nothing here runs, reads or writes until a call names one.
+
+type NamedEntry = { id: string; phase?: string; project?: string }
+
+const rootPath = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '')
+
+const namedEntry = (value: unknown): NamedEntry | undefined => {
+  if (typeof value !== 'object' || value === null) return undefined
+  const textOf = (key: string): string => {
+    const text: unknown = Reflect.get(value, key)
+    return typeof text === 'string' ? text.trim() : ''
+  }
+  const id = textOf('id'), phase = textOf('phase'), project = rootPath(textOf('project'))
+  return isEntryId(id) ? { id, ...(phase ? { phase } : {}), ...(project ? { project } : {}) } : undefined
+}
+
+async function entryReading($: EngineInterface, rows: AgentRun[]): Promise<EntryReading> {
+  const usage = await read($, usageReadings)
+  // As the runs already recorded left each session, and as its status says now: the more of the two.
+  const codexUsd = { ...(await read($, recordedRuns)).codexUsd }
+  for (const row of rows) {
+    const session = row.codexStatus && usage.statuses[row.codexStatus]?.sessionId
+    if (session) codexUsd[session] = Math.max(codexUsd[session] ?? 0, codexAccount(row, usage).cost ?? 0)
+  }
+  return { at: await $.clock.now(), claudeUsd: usage.spentUsd?.claude ?? 0, codexUsd, runs: rows }
+}
+
+// What the entry had spent, as its register says now.
+async function registeredSpent($: EngineInterface, id: string, project: string): Promise<EntryWork['before']> {
+  let register: string | undefined
+  let file: ReturnType<typeof registerFile>
+  try {
+    const config = `${project}/${CONFIG_FILE}`
+    file = registerFile(await $.fs.exists(config) ? await $.fs.read(config) : undefined)
+    if (file) register = await $.fs.read(`${project}/${file.path}`)
+  } catch { /* Told in the line, as a register that is not there. */ }
+  if (!file || register === undefined) return { unread: 'register not read' }
+  const entry = entryIn(register, id, file)
+  return entry ? spentFrom(entry.spent) ?? { unread: 'its Spent not understood' } : { unread: 'not in the register' }
+}
+
+// The entry after a `progress` call, and the lines the call's answer gains. `reading` is taken before a new flow clears
+// the rows.
+async function followEntry($: EngineInterface, input: ProgressInput, isNew: boolean, log: EntryLog | null, reading: EntryReading): Promise<string[]> {
+  const named = namedEntry(input.entry)
+  const notice = input.entry !== undefined && !named ? [tr().ignoredEntry] : []
+  const isFinished = input.finished === true
+  if (!named && !isNew && !isFinished) return notice
+  // The project is named once: an entry named again without it is the one already known.
+  const project = named && (named.project ?? entriesOf(log).find(work => work.id === named.id)?.project ?? rootPath(await $.session.root()))
+  const entry = named && project !== undefined ? { ...named, project } : undefined
+  const before = entry && !entriesOf(log).some(work => isSameEntry(work, entry)) ? await registeredSpent($, entry.id, entry.project) : undefined
+  const { log: next, lines } = followed(log, { entry, before, isNew, isFinished }, reading)
+  await update($, entryLog, () => next)
+  return [...lines, ...notice]
+}
+
 async function readBudgetResult($: EngineInterface): Promise<{ result: string }> {
   return { result: await budgetLines($) }
 }
@@ -2596,6 +2660,16 @@ export const register: Register = (on, options) => {
           done: { type: 'integer', minimum: 0, description: 'Number of tasks accepted after review.' },
           phase: { type: 'string', enum: [...PHASES] },
           finished: { type: 'boolean', description: 'True once the flow is closed.' },
+          entry: {
+            type: 'object',
+            description: 'The backlog entry worked on; the answer gives its `Spent` (a spent: line) when the phase changes, when it is left and at the end.',
+            properties: {
+              id: { type: 'string', description: 'Always given, like BKLG-012.' },
+              phase: { type: 'string', description: 'Its phase, as in its table: P2.' },
+              project: { type: 'string', description: "Absolute root of its project; the session's when left out." },
+            },
+            // Not `required`: a call without the id still has its counts to report, and its answer says what is missing.
+          },
           clearFinished: {
             type: 'boolean',
             description: "True to clear the finished runs from the panel's Finished list (the user asked, or the list grew long); the totals, the running runs and the planned tasks stay as they are.",
@@ -2790,7 +2864,10 @@ export const register: Register = (on, options) => {
     const prev = await read($, flow)
     const isAnotherFlow = isNewFlow(prev, input) && input.title !== undefined
     const sent = cleanTasks(input.tasks) ?? []
-    const started = new Set([...await read($, agents), ...await read($, past)].map(a => norm(a.description)))
+    const rows = [...await read($, agents), ...await read($, past)]
+    const started = new Set(rows.map(a => norm(a.description)))
+    const log = await read($, entryLog)
+    const reading = log || input.entry !== undefined ? await entryReading($, rows) : undefined
     if (isAnotherFlow) {
       await recordFinished($, recorder)
       // A new flow starts with a clean list; agents still running stay.
@@ -2808,8 +2885,9 @@ export const register: Register = (on, options) => {
     await syncRunning($)
     const next = await read($, flow)
     if (next && input.tasks?.length) await autoOpen($, next.title)
+    const spent = reading ? await followEntry($, input, isNewFlow(prev, input), log, reading) : []
     const card = input.tasks ? routingCard(next) : undefined
-    return { result: [`ok: ${label(next ?? blank(), runningOf(await read($, agents)))}`, await budgetLines($), ...(card ? [card] : [])].join('\n') }
+    return { result: [`ok: ${label(next ?? blank(), runningOf(await read($, agents)))}`, await budgetLines($), ...spent, ...(card ? [card] : [])].join('\n') }
   })
 
   // A worker's own progress: the call runs in the worker's loop, so agentId names it.

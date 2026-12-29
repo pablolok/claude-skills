@@ -68,6 +68,25 @@ export type Flow = {
   tasks: PlannedTask[]
 }
 
+/** Time with at least one worker running, and estimated dollars. */
+export type Spent = { ms: number; usd: number }
+/** Where the counters stood; `codexUsd` is by Codex session. */
+export type EntryPoint = { at: number; claudeUsd: number; codexUsd: Record<string, number> }
+/** The work on a backlog entry since a flow first named it. */
+export type EntryWork = {
+  id: string
+  /** The root of the project whose register holds it. */
+  project: string
+  phase?: string
+  /** What the register said then, or why it is not known. */
+  before: Spent | { unread: string }
+  /** What the work had cost by `since`; what came after is read from the rows and the counters. */
+  added: Spent
+  since: EntryPoint
+}
+/** The entry worked on, and those left for another before the flow finished: named again, one goes on from where it was. */
+export type EntryLog = { current?: EntryWork; left: EntryWork[] }
+
 export type AgentStatus = 'running' | 'done' | 'failed'
 
 export type AgentRun = {
@@ -291,6 +310,8 @@ declare module 'claude-code' {
        * finished flow, until a new one.
        */
       plan: PlannedTask[]
+      /** The backlog entry the flow works on; null until one is named, and once the flow is finished. */
+      entry: EntryLog | null
       /** The main session's model and effort; null until one of its model steps is seen. */
       lead: Lead | null
       /** The `view` option's value as last picked. */

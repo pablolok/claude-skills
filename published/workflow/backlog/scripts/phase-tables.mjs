@@ -19,7 +19,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { canonicalField } from "./backlog-github-sync.mjs";
-import { docLinks, ownDocs, phasesIn, withoutFences } from "./dashboard-board.mjs";
+import { docLinks, ownDocs, PHASE_MARKS, phasesIn, withoutFences } from "./dashboard-board.mjs";
 import { DEFAULTS, project } from "./project.mjs";
 import { openEntries } from "./register.mjs";
 import { isEntryPoint } from "./entry-point.mjs";
@@ -114,7 +114,7 @@ function main() {
   for (const m of failing) console.log(line(m));
   console.log(
     "\n   Add a phase table in the form the dashboard reads, one row per step: `| **P1** <step> | ✅ — <evidence> |`" +
-      "\n   (state marks ✅ ⏳ ⛔ 📋; see references/phase-tables.md), then check `dashboard.mjs --json` lists its phases.",
+      `\n   (state marks ${Object.values(PHASE_MARKS).flat().join(" ")}; see references/phase-tables.md), then check \`dashboard.mjs --json\` lists its phases.`,
   );
   return 1;
 }

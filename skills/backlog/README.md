@@ -60,7 +60,7 @@ Everything has a default. A project that differs writes **.claude/backlog.json**
 | `pastPaths` | `BACKLOG-HISTORY.md`, any `archive/` | extra docs that describe the past (not checked for citations or pointers) |
 | `pathExceptions` | none | backticked paths that are legitimately not files of the repo, each with its reason |
 | `architectureExclusions` | none (the folder's `README.md` is always left out) | architecture docs that have no defects of their own, each with its reason |
-| `fieldNames` | the English names | the project's name for an entry field the scripts read: `Status`, `Priority`, `Added`, `Manual`, `Architecture`, `Doc`, `Summary`, `Issue`; and for the history line's close fields, `Done` and `Obsolete` (no gate parses them: the skill writes the close line under the project's name, e.g. `"Done": "Chiusa"`) |
+| `fieldNames` | the English names | the project's name for an entry field the scripts read: `Status`, `Priority`, `Added`, `Manual`, `Architecture`, `Doc`, `Summary`, `Spent`, `Issue`; and for the history line's close fields, `Done` and `Obsolete` (no gate parses them: the skill writes the close line under the project's name, e.g. `"Done": "Chiusa"`) |
 | `words` | English | the words the gates look for in the documents (below) |
 | `citation` | `"wiki"` | how a document cites an entry (below) |
 | `github` | English labels and comment | what the GitHub mirror writes, and the register's Status/Priority words (below) |
@@ -210,7 +210,7 @@ to Italian and back, and this browser keeps the pick. Its views:
 - **Overview** — entries closed over all, phases done over all phases (dropped ones left out), in progress, not
   started, blocked, pending checks; the entries in progress (their Status note, phase bar, current phase, last
   commit), what comes next, the pending ledgers, recent commits, recent closes.
-- **Entries** — every open entry, searchable, filtered by status and priority, grouped by any field the register has.
+- **Entries** — every open entry, searchable, filtered by status and priority, with grouping by fields such as priority or architecture.
 - **An entry** — its card rendered, its phases, its docs, what it waits on / unblocks / cites / is cited by, the
   commits naming it.
 - **Documents** — every markdown file git keeps, grouped (register, work docs, architecture, archive, the rest);
@@ -222,7 +222,8 @@ What it reads, and how:
 | shown | read from |
 |---|---|
 | status, priority | the entry's fields, in the project's words (`github.statusWords`, `github.priorityWords`) |
-| phases | phase-table rows (`**P1** …` with a state cell opening with ✅ ⏳ 🔨 ⛔ 📋) in the card and in its own docs (not `archive/`) |
+| phases | phase-table rows in the card and its own docs (excluding `archive/`), with a bold phase name and a state opening with ✅ 🔎 ⏳/🔨 📋 ⛔. 🔎 counts toward the total and is shown separately from phases done. The current phase is the active one or, when none is active, the first one to verify. |
+| `Spent` | optional worker time and estimated cost recorded by a flow that measures it (`5 h 40 min · $148` or `45 min · $3.20`). Displayed on the register entry card. |
 | waits on / unblocks | the ids a `blocked` Status cites |
 | last touched | the newest commit whose **subject** names the id (an id only in the body is a mention) |
 | next | not started, not blocked: what blocked entries wait on first, then priority, then the oldest `Added` — a hint; being cited is shown, not ranked (a tracker is cited by all it gathers) |

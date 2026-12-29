@@ -80,9 +80,12 @@ the mod needs.
   its steps, tokens, cost and context, the tasks it needs and the ones that need it, its times, the files and commands
   it worked on, its messages. The orchestrator on the circuit, or the Gantt button of the list, opens the plan over
   time: what is delivered, what is under way, an estimate of the rest, and the chain of tasks that decides when the
-  plan ends. A press on a Gantt row opens its worker's card, and Back returns to where the press was. The estimates come
-  from how long tasks of the same tier took before; with none to go by, the Gantt shows the order alone and says so. A
-  new flow closes what is open, and so does clearing the worker's finished runs. None of this uses model tokens.
+  plan ends. A press on a Gantt row opens its worker's card, and Back returns to where the press was. The Gantt row and
+  card lane show the same end for a task. On the worker's current lane the card also shows how much time is left.
+  Estimates use past durations and, once two steps are closed, the worker's pace. With no past durations the Gantt
+  shows the order alone. A running task past its usual duration without enough steps to measure its pace is marked
+  “longer than usual.” Tasks waiting on it name its number, and the Gantt header leaves out the plan end until that
+  clears. A new flow closes what is open, and so does clearing the worker's finished runs. None of this uses model tokens.
 - **Live tool call**: a running worker's row shows the tool call it has been in for 30 seconds or more, with its
   description (or a file's own name, a pattern, a command's program) and its time, in place of its step note
   (`2/6 · Bash: Run the full test suite · 3:05`); the note comes back when the call returns. A worker parked on its
@@ -252,6 +255,24 @@ the mod needs.
   reading (`null` when unknown), and `stale`, true when it is older than half an hour: a stale window has no
   projection, so its verdict is `ok`, unless it is already at 100 %. A window whose reset has passed is a new one: zero used, `resetsAt: null`, no
   projection.
+  A flow that works on an entry of a project's backlog (the `backlog` skill's `BACKLOG.md`) names it with
+  `entry: { id, phase, project }`: `id` like `BKLG-012`, `phase` as the entry's table calls it, `project` the absolute
+  root of the project worked on, the session's when left out. It is sent once, and again when the phase changes. The
+  answer then has one more line, ready for the entry's `Spent` field, when the phase changes, when the flow leaves the
+  entry (for another one, or for a new title that names none) and at `finished: true`:
+  `spent: BKLG-012 "5 h 40 min · $148"`.
+  It is what the entry had already spent, read once from its register when the flow names it, plus everything since: a
+  line given twice, or never copied, does not make the next one wrong. The time is the time with at least one
+  worker running, overlapping ones counted once. The cost is the estimate of Claude and Codex together, and it counts
+  the orchestrator too, while the panel's header counts the workers alone; an advisor model's calls are in neither.
+  Both start when the flow names the entry, not before, and go on through a re-plan under a new title that names the
+  entry again, until the flow is finished.
+  Where the register cannot be read, the entry is not in it, or its `Spent` is no time and cost, the line has only what
+  the work added, and says why:
+  `spent: BKLG-012 "+1 h 10 min · +$12.4" (not in the register, total since the entry was named: add it to the entry's own)`.
+  That is a total as well: the next one takes the place of the one before. The
+  folder and the field's name come from the project's `.claude/backlog.json`. An `entry` whose `id` has another form is
+  ignored, and the answer says so. With no `entry`, nothing is read and the answer has none of this.
 - `mcp__savvy-progress__budget`: returns the string `budget: <compact JSON>` with the same summary, without changing
   the bar or state. Once a savvy Claude tier has a finished run, both tools add a last line,
   `estimates: <compact JSON>`: per tier its `runs`, mean `usd`, and that cost as a percent of `fiveHour` and `week`

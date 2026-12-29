@@ -54,9 +54,27 @@ test('with two steps closed the pace of the steps tells what is left', () => {
   expect(minutes([task('A')], [run('A', { count: '2/5' })]).slots).toEqual([[-4, 6, true]])
 })
 
-test('never less than a tenth of the median is left, late or with every step closed', () => {
+test('dashed bars keep at least a tenth of the median, late or with every step closed', () => {
   expect(minutes([task('A')], [run('A', { startedAt: AT - 50 * MIN })]).slots).toEqual([[-50, 1.1, true]])
   expect(minutes([task('A')], [run('A', { count: '5/5' })]).slots).toEqual([[-4, 1.1, true]])
+})
+
+test('overdue work without a usable pace names the blocker through successive waits and withholds the plan end', () => {
+  const plan = [task('On time'), task('Waiting for both', [1, 3]), task('Overdue'), task('Waiting for the wait', [2])]
+  const runs = [run('On time'), run('Overdue', { startedAt: AT - 12 * MIN, count: '1/8' })]
+  const { slots, end, chain } = forecast(plan, runs, TIMES, AT)
+
+  expect(slots.map(s => s?.lateTask)).toEqual([undefined, 3, 3, 3])
+  // The on-time sibling ends later than the overdue task's dashed bar, so it still sets the start.
+  expect(slots[1]?.from).toBe(AT + 7 * MIN)
+  // The end has no time, and what decides it is known all the same.
+  expect([end, chain]).toEqual([null, [1, 2, 4]])
+})
+
+test('the usual duration is still on time and a usable pace can forecast beyond it', () => {
+  const plan = [task('A')]
+  expect(forecast(plan, [run('A', { startedAt: AT - 11 * MIN })], TIMES, AT).end).toBe(AT + 1.1 * MIN)
+  expect(forecast(plan, [run('A', { startedAt: AT - 20 * MIN, count: '2/5' })], TIMES, AT).end).toBe(AT + 30 * MIN)
 })
 
 test('a worker parked on background work is still at it', () => {

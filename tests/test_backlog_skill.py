@@ -163,6 +163,15 @@ class TestNodeSuite(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("claude"), "the Claude Code CLI runs a mod's checks and tests")
+class TestSharedRegisterCases(unittest.TestCase):
+    """The panel of savvy-progress reads the register too; both readers are held to one set of cases, a copy in each."""
+
+    def test_the_two_copies_are_the_same(self) -> None:
+        panel = REPO / "skills" / "savvy-progress" / "hooks" / "register-cases.fixture.ts"
+        own = SOURCE / "scripts" / "register-cases.fixture.mjs"
+        self.assertEqual(panel.read_text(encoding="utf-8"), own.read_text(encoding="utf-8"))
+
+
 class TestMod(unittest.TestCase):
     """The published plugin is a mod: Claude Code reads its hooks module, and the mod's own tests pass."""
 

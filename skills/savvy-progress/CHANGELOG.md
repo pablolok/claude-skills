@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.36.0] - 2026-12-29
+- progress takes the backlog entry a flow works on and answers with the time and cost to write in it. Every open task shows its estimated end, the same in the Gantt and on the worker's card; a late one says longer than usual and those waiting on it name its number. A check run under timeout is recognised as the check.
+
+
 ## [1.35.0] - 2026-12-29
 - Worker card and Gantt opened with a press, smooth movement with new workers hatching from an egg, a task's check before the worker's report
 

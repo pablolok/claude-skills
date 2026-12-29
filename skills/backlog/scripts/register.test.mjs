@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { closedIds, closedLines, entryBlock, entryFields, entryIdOfLine, openEntries, openIds } from "./register.mjs";
 import { parseConfig } from "./project.mjs";
+import { REGISTER_CASES } from "./register-cases.fixture.mjs";
 
 const LEVEL2 = `# Backlog
 
@@ -146,6 +147,12 @@ test("open entries: only under ## Open, with titles and wrapped values", () => {
   assert.deepEqual(openEntries("# no open section\n## BKLG-001 — x\n"), []);
 });
 
+test("open entries read a renamed Spent field and leave it absent on unmeasured entries", () => {
+  const config = parseConfig(JSON.stringify({ fieldNames: { Spent: "Consuntivo" } }));
+  const register = "## Open\n\n## BKLG-001 — Measured\n- **Consuntivo**: 5 h 40 min · $148\n\n## BKLG-002 — Unmeasured\n";
+  assert.deepEqual(openEntries(register, config).map((e) => e.fields), [{ Spent: "5 h 40 min · $148" }, {}]);
+});
+
 test("a value of several paragraphs is read whole: a blank line does not end it, an unindented line does", () => {
   const block = [
     "## BKLG-007 — Seven",
@@ -178,3 +185,13 @@ test("open entries: the section is the project's `words.open`", () => {
   // Control: under the default word the same register has no open section.
   assert.deepEqual(openEntries(text), []);
 });
+
+// The same cases hold the reader of savvy-progress's panel, a plugin that cannot load this one's files.
+for (const { name, config, register, id, entry } of REGISTER_CASES) {
+  test(`a case shared with the panel's reader: ${name}`, () => {
+    const block = entryBlock(register, id);
+    if (!entry) return assert.equal(block, "");
+    const { Spent: spent } = entryFields(block, parseConfig(JSON.stringify(config ?? {})));
+    assert.equal(spent, entry.spent);
+  });
+}

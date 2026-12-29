@@ -96,7 +96,7 @@ messages that were sent.
 
 | Phase | State | What it delivers |
 |---|---|---|
-| **P1** Check | ⏳ — shipped in savvy-progress 1.35.0 and savvy-flow 2.6.0; proven in a command-line session, to see in the desktop app | section 2, and the defect of section 1 |
+| **P1** Check | 🔎 — shipped in savvy-progress 1.35.0 and savvy-flow 2.6.0; proven in a command-line session, to see in the desktop app | section 2, and the defect of section 1 |
 | **P2** Tester | 📋 | section 3 |
 | **P3** Letters | 📋 | section 4 |
 | **P4** Trial | 📋 | one real job done with the tester, measured against the previous one |

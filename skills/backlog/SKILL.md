@@ -49,6 +49,7 @@ only requirement.
 - **Architecture**: <doc.md>[#D<n>] — <what changes> | —
 - **Doc**: <link to the detail doc> | —
 - **Summary**: 1–2 lines — what's wrong/wanted + the gist of the fix.
+- **Spent**: 5 h 40 min · $148 (optional)
 ```
 
 Plus the project's fields from the preamble. The field names are the project's (`fieldNames`, or what its entries
@@ -67,6 +68,8 @@ that start with `- **Field**:`; a value appended after a `·` is not seen).
   documents this work changes, then in prose what changes; `—` is a statement ("changes none"), not a blank. Never
   back-filled. Read `references/architecture.md` before writing it, before an entry that changes the system's shape,
   and before opening or closing an entry that carries a structural defect (`D<n>`).
+- **Spent** is the worker time and estimated cost so far, written only by a flow that measures it (`45 min · $3.20`
+  under an hour). Never estimate it by hand or backfill it.
 
 ### `Status` carries the INTERNAL state, not just the word
 
@@ -87,9 +90,10 @@ can be picked up now.
 ### Multi-phase work carries a PHASE TABLE (in the Summary or the doc)
 
 More than two named steps → one row per step, `| **P1** <step> | ✅ — <evidence> |`: the first cell opens with the
-step's name in bold and the state cell opens with its mark (`✅` done · `⏳` in progress · `⛔` dropped, with the reason
-· `📋` not started) — in any other form the dashboard does not count the row. A dropped step stays; a step partly
-done is `⏳`. No table on a single-step entry. **Read `references/phase-tables.md` before writing or editing one.**
+step's name in bold and the state cell opens with its mark for the dashboard to count it (`✅` done · `🔎` built,
+still to verify · `⏳` or `🔨` in progress · `📋` not started · `⛔` dropped, with the reason). `🔎` does not count
+as done. The pending ledger says what to check. A dropped step stays and a partly done step is `⏳`. No table on a
+single-step entry. **Read `references/phase-tables.md` before writing or editing one.**
 The `phase-tables` gate fails an entry in progress whose card or doc lists three or more numbered steps with no table.
 
 ## Pending ledger — never lose an unverified (or undeployed) change
@@ -179,7 +183,9 @@ the highest-priority item, anything in a pending ledger. Full entries only when 
 2. Status → `in-progress — <first step>`; in the same change, turn a doc's list of three or more steps into the
    phase table and run `phase-tables` — a table left for the close is a register that hides the progress; mirror.
 3. Implement with the project's own workflow (its CLAUDE.md, its planning and code-review skills). Keep Status and
-   the phase table moving as steps land.
+   the phase table moving as steps land. When the user asks for an orchestrated delivery flow (`savvy-flow`, where
+   installed), use the phase under way as its plan and have the flow update the row, Status and `Spent` once, when
+   the phase ends.
 4. **Verify** the way the preamble / CLAUDE.md says (build, tests, probes, a look at the result). What cannot run
    now goes in the pending ledger in the same change.
 5. Commit; a user-visible change also goes to the project's changelog if it keeps one.

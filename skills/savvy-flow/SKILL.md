@@ -12,7 +12,7 @@ Task from the user: $ARGUMENTS
 
 ## 0. Preconditions
 
-- **You are the session's model.** The orchestrator runs on the model and effort the user selected for the session. Never switch the session's model or effort, and never propose another. You orchestrate: you do not take the workers' tasks yourself.
+- **You are the session's model.** The orchestrator runs on the model and effort the user selected for the session. Never switch the session's model or effort, and never propose another.
 - Worker agents must exist: `savvy-fable`, `savvy-heavy`, `savvy-careful`, `savvy-medium`, `savvy-light`, the Codex relays `savvy-codex-luna`, `savvy-codex-terra`, `savvy-codex-sol`, `savvy-codex-astra` (in `~/.claude/agents/`, or shipped with the savvy-flow plugin: then listed as `savvy-flow:savvy-careful` and so on). If the Agent tool does not list them, stop and tell the user.
 - **Codex** (OpenAI models through the Codex CLI): one shell call at the start, `codex login status; codex --version; npm view @openai/codex version`. An installed version behind the published one is told to the user in one line; `codex update` runs on their yes, never while a Codex job runs on the machine (no npm, no check). Signed in, the Codex tier (section 3) is available for the rest of the flow; missing or signed out, it does not exist and nothing else changes. A project instruction that keeps code away from other vendors removes it too.
 - **Ask once, at the start, in one batch** (with any question the plan needs, section 1 step 4): how a 5-hour cap is
@@ -49,9 +49,7 @@ Task from the user: $ARGUMENTS
   every step, not only before costly launches, and keep each family's projected use at its reset at or under 100 %.
   When a projection rises past it, first move the ready tasks to an allowed family with headroom (section 4), then cut
   a tier (Heavy → Careful → Medium, Sol → Terra), shrink briefs and run fewer workers in parallel; pausing is the last
-  option, and a 5-hour cap follows the user's answer to the start question (section 4). Report the projection whenever
-  it changes the plan. Under the `pace` policy you do all of this yourself and ask about the budget only at the start
-  (section 0).
+  option (section 4). Report the projection whenever it changes the plan.
 - **A model or an effort the user sets wins over the tier's.** A general instruction (every agent on one model, every
   review at one effort) covers every task it describes, a specific one the tasks it names, and it holds until they
   change it: never ask again task by task. Setting Fable this way is the yes its rule asks for. Pass it as `model` /
@@ -73,6 +71,7 @@ If the tool `mcp__savvy-progress__progress` is available, keep it current; skip 
 - in that same call, drop the accepted task from `tasks` and pass `total` and `done` again (`tasks` alone resets `total` to its length): an accepted task left in the list reads as "Planned", work not started. `tasks` holds only the open tasks, numbered again from 1, with `after` renumbered to match;
 - if re-planning changes the tasks: the new `title`, `tasks` and `total`, which replace the bar's plan; work not in the plan means re-planning first: the plan gate refuses a launch whose `description` is not a task title;
 - a call that sets `tasks` answers with a routing card, given again after a compaction: re-tier each open task against it before its launch;
+- when the work comes from a backlog entry: `entry`, only if the tool's schema offers it (`references/backlog.md`);
 - when the user asks to clear the panel's finished list: `clearFinished: true` (the totals stay);
 - once at close: `finished: true`.
 
@@ -134,6 +133,7 @@ none installed, this section does nothing** and the flow runs as the other secti
 ## 1. Understand and plan (orchestrator only)
 
 1. Read whatever is needed to understand the request in context: relevant files, CLAUDE.md, recent git history. Use an Explore subagent only for wide searches, with `model` set to `haiku` or `sonnet` in the call (left unset, it runs as you).
+   - **From the backlog**: when the session lists a `backlog` skill and the project worked on has a register (`docs/implementations/BACKLOG.md`, or the `docsDir` of `.claude/backlog.json`), read `references/backlog.md` once, now: it finds the work's entry, if any, and plans from it. Otherwise nothing is read, asked or said.
    - If the working directory has no project (empty, or no source/manifests/CLAUDE.md), this is a **new project**: follow section 1a first, then continue here from step 3 using PLAN.md as the task list.
 2. Decide whether the task **touches design** (any visible UI, layout, visual hierarchy, copy that users see, interaction flow, colors/typography/spacing). If yes → go to section 2 before any implementation.
 3. Break the work into **tasks** with:
@@ -209,7 +209,7 @@ tool (an MCP server, an app the session drives) follows section "Connected tools
 skills, a task that writes code leaves Light and Medium unless it is purely mechanical (section "Quality skills").
 
 Heuristics:
-- Uncertain between two tiers → take the higher one. Exception: Fable and Codex Astra are for plans only and never picked alone (section "Models"): ask, and Heavy (or Sol) takes anything else.
+- Uncertain between two tiers → take the higher one. Exception: never up to Fable or Codex Astra (section "Models").
 - Heavy vs Careful is about the kind of difficulty, not the amount: insight needed → Heavy; thoroughness needed → Careful. A task that needs both is two tasks: Heavy investigates and produces a precise brief, Careful implements it.
 - The same split holds for the top tier (Fable, Codex Astra), on the user's yes: its task is the plan alone (the
   method, the decision), and its brief asks it to return the briefs for the rest (the parameters, the checks and their
@@ -230,8 +230,7 @@ Code and context go to a second vendor, OpenAI, under the user's own Codex sign-
 self-contained task the user wants done on OpenAI models, or to move work off the Claude limits when the user asks.
 Long repetitive execution (many rounds toward known targets) gains the most from that move. Move code there only while
 Codex is **allowed** for this work: the user asked for it, set it as their standing default (balancing the
-families), or said yes in this flow; never on your own. Signed in but not yet allowed, it is asked once at the start
-(section 0), never later while work waits.
+families), or said yes in this flow; never on your own.
 - **Pick the intensity like a Claude tier**, the cheapest that gets it right: Luna for mechanical work, Terra for
   standard work, Sol for delicate or unfamiliar work and for second opinions, Astra for plans only, each launch on the user's yes. The
   relay picks the newest model of its family from Codex's own model list and sets the effort; a brief names a model
@@ -376,9 +375,7 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
   inputs, run a cheap preflight (one command, or a Light or Medium worker): the input files against the recipe's own
   rules, the target records against the known constraints of the tool or app (required fields, states,
   permissions). The brief carries the preflight's result; its questions go to the user first, all together.
-- A task that drives a connected tool (an MCP server, an app) is routed and briefed by section "Connected tools":
-  mechanical work from a recipe to Tools (or Codex Luna/Terra when Codex has the tool), investigation to Careful or
-  Heavy, never Light or Medium, whose lean tools have none.
+- A task that drives a connected tool (an MCP server, an app) is routed and briefed by section "Connected tools".
 - **A piece that reuses another piece's scripts works on copies.** The brief tells the worker to copy them into its
   own work folder, repoint every output there, and make its runner refuse to run when a module loads from outside
   that folder: a script run from where it lives writes to its own output paths, over the other piece's results.
@@ -518,6 +515,8 @@ ends that worker — it can no longer be resumed — so give its topic's next ta
 When the session has quality skills, your own commits went through the diff review and the final tree goes through
 the verification gates before the report (section "Quality skills"); the report says which skills the workers and
 you applied.
+
+When the work came from a backlog entry, `finished: true` comes first, then the register's last edit, then the report (`references/backlog.md`).
 
 Report to the user in the session's usual style: what changed and where, what was verified, what was left out and why, follow-ups noticed but not touched. Mention which tiers ran, one line, no per-task narration, and the Codex usage last reported when that tier ran.
 

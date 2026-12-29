@@ -205,11 +205,12 @@ not measured yet: phase 2 closes only with that number.
 
 | Phase | State | What it delivers |
 |---|---|---|
-| **P1** History | ⏳ — shipped in 1.32.0 ([plan.md](plan.md)); to see in the real panel | the list is right after a reuse: finished tasks stay finished and the total keeps their cost (D1, D2) |
-| **P2** Circuit | ⏳ — shipped in 1.33.0 ([plan.md](plan.md)); its look and its CPU to see in the real panel | the switch and the still drawing: chips, wires, models, states, message lines. First phase that gives the owner what was asked |
-| **P3** Movement | ⏳ — shipped in 1.34.0 ([plan.md](plan.md)); to see in the real panel | letters travel, reused workers walk, new ones come out of the orchestrator |
-| **P3b** Smooth movement and the egg | ⏳ — shipped in 1.35.0 ([plan.md](plan.md)); to see in the real panel | movements no longer jump at each redraw; a new worker arrives in an egg that hatches at its chip |
-| **P6** Worker card and Gantt | ⏳ — shipped in 1.35.0 ([plan.md](plan.md)); presses and look to see in the real panel | press a worker: what it is doing, its past and its future, the files it worked on; press the orchestrator: the whole plan over time |
+| **P1** History | 🔎 — shipped in 1.32.0 ([plan.md](plan.md)); to see in the real panel | the list is right after a reuse: finished tasks stay finished and the total keeps their cost (D1, D2) |
+| **P2** Circuit | 🔎 — shipped in 1.33.0 ([plan.md](plan.md)); its look and its CPU to see in the real panel | the switch and the still drawing: chips, wires, models, states, message lines. First phase that gives the owner what was asked |
+| **P3** Movement | 🔎 — shipped in 1.34.0 ([plan.md](plan.md)); to see in the real panel | letters travel, reused workers walk, new ones come out of the orchestrator |
+| **P3b** Smooth movement and the egg | 🔎 — shipped in 1.35.0 ([plan.md](plan.md)); to see in the real panel | movements no longer jump at each redraw; a new worker arrives in an egg that hatches at its chip |
+| **P6** Worker card and Gantt | 🔎 — shipped in 1.35.0 ([plan.md](plan.md)); presses and look to see in the real panel | press a worker: what it is doing, its past and its future, the files it worked on; press the orchestrator: the whole plan over time |
+| **P6b** When each task ends | 🔎 — goes out with P1 of [[BKLG-004]]; to see in the real panel | the estimated end of every task under way or waiting, in the Gantt's rows and on the worker card's timeline; a task past its usual time says so instead of giving a time that keeps moving, and the tasks after it say "after 3". One time per task in every drawing: before, the card and the Gantt rounded the present differently (12 minutes apart in a trial), and the card's only written time was the end of the task after the worker's, which read as the worker's own |
 | **P4** PC strip | 📋 | CPU and memory under the orchestrator, with the last 30 seconds. First step: prove that `$.process` answers in a desktop session (its types say "CLI only", and this plugin has never used it); if it does not, the phase is dropped |
 | **P5** Roles | 📋 | the optional label, and one line in the savvy-flow skill telling the orchestrator it may set it |
 

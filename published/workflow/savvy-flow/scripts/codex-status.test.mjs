@@ -397,6 +397,31 @@ test('a command still running has no end, beside one that failed', () => {
     { seq: 2, kind: 'cmd', what: 'git status', from: 150, to: 200, failed: true }])
 })
 
+for (const [name, text, fields, failed] of [
+  ['rg no match', 'rg needle .', { exit_code: 1, status: 'failed' }, false],
+  ['search at end of chain', 'Get-Content a; rg needle .', { exit_code: 1 }, false],
+  ['search piped to selection', 'rg needle . | Select-Object -First 1', { exit_code: 1 }, false],
+  ['search path error', 'rg needle missing', { exit_code: 1, aggregated_output: 'rg: missing: error' }, true],
+  ['test mentioning rg', 'node test-rg.mjs', { exit_code: 1 }, true],
+  ['search exit 2', 'rg needle .', { exit_code: 2 }, true],
+  ['declined search', 'rg needle .', { exit_code: 1, status: 'declined' }, true],
+  ['quoted separators', `rg 'a;b|c' .`, { exit_code: 1 }, false],
+  ['search with its errors redirected', 'rg needle . 2>&1', { exit_code: 1 }, false],
+  ['search closed by a separator', 'rg needle .;', { exit_code: 1 }, false],
+  ['git global options', 'git -C repo -c color.ui=false grep needle', { exit_code: 1 }, false],
+  ['non-search pipeline', 'rg needle . | node script.mjs', { exit_code: 1 }, true],
+  ['missing exit code', 'rg needle .', { status: 'failed' }, true],
+  ['grep error line', 'grep needle .', { exit_code: 1, aggregated_output: 'line\ngrep: error' }, true],
+  ['search followed by another command', 'rg needle .; node test.mjs', { exit_code: 1 }, true],
+]) {
+  test(`command failure: ${name}`, () => {
+    const action = after([[command('item.completed', text, fields), 100]]).actions[0]
+    assert.equal(action.failed === true, failed)
+    assert.equal(action.what, text)
+    assert.equal('aggregated_output' in action, false)
+  })
+}
+
 test('a patch reports at most ten of its paths', () => {
   const changes = Array.from({ length: 12 }, (_, i) => ({ path: `/repo/src/f${i}.ts`, kind: 'update' }))
   const status = after([[{ type: 'item.completed', item: { type: 'file_change', status: 'completed', changes } }, 100]])

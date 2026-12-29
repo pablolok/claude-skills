@@ -20,6 +20,7 @@ SKILL = "savvy-flow"
 SOURCE = REPO / "skills" / SKILL
 PUBLISHED = REPO / "published" / "workflow" / SKILL
 MARKETPLACE = REPO / ".claude-plugin" / "marketplace.json"
+CODEX_LIMITS = "--disable plugins --disable apps --disable computer_use --disable browser_use"
 CODEX_RELAYS = ("savvy-codex-astra", "savvy-codex-luna", "savvy-codex-sol", "savvy-codex-terra")
 WORKERS = ("savvy-careful", *CODEX_RELAYS, "savvy-fable", "savvy-heavy", "savvy-light",
            "savvy-medium", "savvy-tools")
@@ -40,6 +41,10 @@ PANEL_MANIFEST = REPO / "skills" / "savvy-progress" / ".claude-plugin" / "plugin
 PANEL_NON_THEMES = {"auto", "classic"}
 #: The chat themes, out of the skill's core: one section per month, read a section or a row at a time.
 THEMES = pathlib.Path("references") / "themes.md"
+#: How a flow works from the project's backlog, out of the core: most flows have no register and never read it.
+BACKLOG = pathlib.Path("references") / "backlog.md"
+#: The SKILL.md of 2.6.0, in bytes: it is paid at every step, so a new subject goes in a reference, not in the core.
+MAX_SKILL_BYTES = 57_210
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
           "December")
 #: A feast that moves with Easter names no month in its window: the months the panel's calendar can put it in
@@ -193,8 +198,19 @@ class TestWorkers(unittest.TestCase):
         self.assertIn("`codex login status`", body)
         self.assertIn("Never `danger-full-access`", body)
         self.assertIn("`-s read-only`", body)
-        self.assertIn("`codex exec --json resume <session id> -o <last.md> - < <prompt> 2> <stderr> | node <root>/scripts/codex-status.mjs <new name> <resolved slug> > <log>`", body)
+        self.assertIn(f"`codex exec {CODEX_LIMITS} --json --skip-git-repo-check resume <session id> -o <last.md> - < <prompt> 2> <stderr> | node <root>/scripts/codex-status.mjs <new name> <resolved slug> > <log>`", body)
         self.assertIn("`codexStatus: <name>`", body, "the relay declares its status file to the agents panel")
+
+    def test_codex_never_reaches_the_users_desktop_or_accounts(self) -> None:
+        # A Codex worker that wanted to look at a drawing went for the user's open browser window.
+        for name in CODEX_RELAYS:
+            with self.subTest(relay=name):
+                body = _flat(_read(PUBLISHED / "agents" / f"{name}.md"))
+                runs = re.findall(r"`codex exec (?=--)[^`]*<[^`]*`", body)
+                self.assertEqual(len(runs), 4, "a task, a critical review, a plain review and a resume")
+                for run in runs:
+                    self.assertTrue(run.startswith(f"`codex exec {CODEX_LIMITS} "), run)
+                self.assertIn("Never use the user's desktop, open windows or browser", body)
 
     def test_a_relay_never_gives_codex_s_own_review_a_prompt(self) -> None:
         # The CLI refuses `review --uncommitted`, `--base` or `--commit` beside a prompt: such a review never started.
@@ -529,6 +545,43 @@ class TestPlanningAndBudget(unittest.TestCase):
         self.assertIn('`fiveHour` window then carries `cap: "resume" | "hold" | null`', self.text)
         self.assertIn("Hold only when the user chose `hold`.", self.text)
         self.assertNotIn("hold the costly work until the short window resets", self.text)
+
+
+class TestBacklog(unittest.TestCase):
+    """Where the project has a backlog, a flow starts from an entry and leaves it up to date; elsewhere nothing changes."""
+
+    def setUp(self) -> None:
+        self.text = _flat(_read(PUBLISHED / "SKILL.md"))
+        self.rules = _flat(_read(PUBLISHED / BACKLOG))
+
+    def test_the_reference_is_read_only_with_the_skill_and_a_register(self) -> None:
+        self.assertIn("when the session lists a `backlog` skill and the project worked on has a register "
+                      "(`docs/implementations/BACKLOG.md`, or the `docsDir` of `.claude/backlog.json`), read "
+                      "`references/backlog.md` once", self.text)
+        self.assertIn("Otherwise nothing is read, asked or said.", self.text)
+
+    def test_the_panel_gets_the_entry_only_when_its_tool_offers_the_field(self) -> None:
+        self.assertIn("`entry`, only if the tool's schema offers it", self.text)
+        self.assertIn("Only when the `progress` tool's schema offers `entry`", self.rules)
+        self.assertIn("`project` is the absolute root of the project worked on.", self.rules)
+
+    def test_what_was_spent_is_copied_from_the_panel_s_answer_never_worked_out(self) -> None:
+        self.assertIn("**Get the `spent:` line first.**", self.rules)
+        self.assertIn("`Spent`: the value of the `spent:` line as given.", self.rules)
+        self.assertIn("With no panel or no such line, `Spent` is not written", self.rules)
+
+    def test_a_phase_is_done_only_when_verified(self) -> None:
+        self.assertIn("the phase's row: done only when it is also verified.", self.rules)
+
+    def test_the_last_edit_follows_the_finished_call_and_comes_before_the_report(self) -> None:
+        self.assertIn("`finished: true` comes first, then the register's last edit, then the report", self.text)
+
+    def test_the_register_is_the_orchestrator_s_alone(self) -> None:
+        self.assertIn("**Workers never edit the register**", self.rules)
+        self.assertIn("It is not a yes to commit or to push.", self.rules)
+
+    def test_the_core_does_not_grow(self) -> None:
+        self.assertLessEqual(len(_read(PUBLISHED / "SKILL.md").encode("utf-8")), MAX_SKILL_BYTES)
 
 
 class TestThemes(unittest.TestCase):

@@ -69,11 +69,29 @@ test('the timeline has a lane per task of the worker, its estimate, and the task
   expect(lanes).toEqual(['Orders', 'Check', 'after this: End'])
   expect(texts).toContain('also waits for 2')
   // Check ends at +6, End ten minutes later.
-  expect(texts).toContain('08:16 estimate')
+  expect(texts).toContain('ends ~08:06 · in 6 min')
+  expect(texts).toContain('ends ~08:16')
+  expect(texts).not.toContain('08:16 estimate')
   expect(texts).toContain('07:45')
   const [rest, next] = dashedOf(source)
   expect(isNear(rest!.x + rest!.w, next!.x)).toBe(true)
   expect(isNear(next!.w, rest!.w * 10 / 6)).toBe(true)
+})
+
+for (const lang of ['en', 'it'] as const) for (const W of WIDTHS) test(`${lang} at ${W} px: each card lane has its own whole end or blocker`, () => {
+  const tasks = [task('Count all warehouse orders'), task('Export all warehouse orders', [1, 3]), task('Repair all warehouse orders'), task('Publish all warehouse orders', [3])]
+  const runs = [run('a', 'Count all warehouse orders'), run('b', 'Repair all warehouse orders', { startedAt: AT - 20 * MIN })]
+  const onTime = sourceOf({ tasks, runs, worker: 'a', trailOf: () => undefined }, W, LOOKS[lang])
+  const overdue = sourceOf({ tasks, runs, worker: 'b', trailOf: () => undefined }, W, LOOKS[lang])
+  const [end, late, after] = lang === 'it' ? ['fine ~08:06 · tra 6 min', 'più lungo del solito', 'dopo il 3'] : ['ends ~08:06 · in 6 min', 'longer than usual', 'after 3']
+
+  expect(textsOf(onTime)).toContain(end)
+  expect(textsOf(onTime)).toContain(after)
+  expect(textsOf(overdue).filter(t => t === late || t === after)).toEqual([late, after, after])
+  expect(textsOf(overdue).filter(t => t.includes('~'))).toEqual([])
+  expect(dashedOf(overdue)).toHaveLength(3)
+  expect([...troubles(onTime, W), ...troubles(overdue, W)]).toEqual([])
+  expect(Math.max(onTime.length, overdue.length)).toBeLessThanOrEqual(SOURCE_LIMIT)
 })
 
 test('every kind of the timeline is named, at any width', () => {

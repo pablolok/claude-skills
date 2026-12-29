@@ -48,7 +48,7 @@ export const CONFIG_FILE = ".claude/backlog.json";
  * the project's name for them.
  */
 export const FIELDS = Object.freeze([
-  "Status", "Priority", "Added", "Manual", "Architecture", "Doc", "Summary", "Issue", "Done", "Obsolete",
+  "Status", "Priority", "Added", "Manual", "Architecture", "Doc", "Summary", "Spent", "Issue", "Done", "Obsolete",
 ]);
 
 /** The words the gates look for in the documents, with their English defaults. */

@@ -23,9 +23,14 @@ Its "next" is a hint; the move is `review-backlog`'s. In a project with no regis
 would start (`/backlog add …` creates it; `docsDir` in **.claude/backlog.json** moves it) — a state, not an error; the
 browser page refuses to start there.
 
+The pane's “Working on now” card uses the first in-progress entry when no recent commit subject names an open entry.
+
 The overview's two shares are entries closed of all, and phases done of those not dropped — the closed entries'
 phases included, so closing an entry never lowers it. With nothing to count (no entry, no phase table) a share is a
 dash with the reason, never `0%`.
+Both dashboards draw done, to verify, in progress, not started and dropped in that order in their bars and keys.
+`🔎` adds to the phase total and shows a separate count when present. The first phase to verify is current when
+there is no active phase. `Spent`, when present, stays on the entry card and is excluded from browser grouping.
 
 **It shows only what the register writes in its own forms**: phase tables, pending ledgers, and the Status and
 Priority words — words in the register's language count only once mapped (`github.statusWords`,

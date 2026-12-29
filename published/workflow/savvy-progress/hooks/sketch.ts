@@ -1,6 +1,7 @@
 // The drawing kit the worker's card and the Gantt share: shapes and text as SVG, the colors, the time as they show
 // it, and the entrance that plays once. Everything that comes from outside is escaped here.
 import type { CircuitRun } from './circuit'
+import type { Slot } from './forecast'
 import { fitText, textWidth, xml } from './text'
 
 export const COLOR = {
@@ -10,11 +11,16 @@ export const COLOR = {
 } as const
 
 /** The words both drawings use. */
-export type TimeWords = { now: string; estimate: string; atWork: string; parked: string; cost: string; more: (count: number) => string }
+export type TimeWords = {
+  now: string; estimate: string; atWork: string; parked: string; cost: string; more: (count: number) => string
+  ends: (time: string) => string; overdue: string; after: (task: number) => string
+}
 
 export const TIME_WORDS: Readonly<Record<'en' | 'it', TimeWords>> = {
-  en: { now: 'now', estimate: 'estimate', atWork: 'at work', parked: 'in background', cost: 'Cost', more: n => `and ${n} more` },
-  it: { now: 'adesso', estimate: 'stima', atWork: 'al lavoro', parked: 'in background', cost: 'Costo', more: n => `e altri ${n}` },
+  en: { now: 'now', estimate: 'estimate', atWork: 'at work', parked: 'in background', cost: 'Cost', more: n => `and ${n} more`,
+    ends: time => `ends ~${time}`, overdue: 'longer than usual', after: n => `after ${n}` },
+  it: { now: 'adesso', estimate: 'stima', atWork: 'al lavoro', parked: 'in background', cost: 'Costo', more: n => `e altri ${n}`,
+    ends: time => `fine ~${time}`, overdue: 'più lungo del solito', after: n => `dopo il ${n}` },
 }
 
 /** The figures with the CSS that moves them, and the time of day in the reader's own form. */
@@ -111,6 +117,15 @@ export const shownAt = (at: number, events: readonly number[]): number => {
   const [first, last] = past.reduce(([a, b], e) => [Math.min(a, e), Math.max(b, e)], [Infinity, -Infinity])
   const step = at - first < HOUR_MS ? MINUTE_MS : 5 * MINUTE_MS
   return Math.max(Math.floor(at / step) * step, last)
+}
+
+/** The same forecast clock for the whole plan and for each worker's card. */
+export const forecastAt = (runs: readonly CircuitRun[], at: number): number => shownAt(at, eventsOf(runs))
+
+export const endingOf = (slot: Slot | null | undefined, task: number | undefined, { words, clock }: { words: TimeWords; clock: SketchLook['clock'] }): string => {
+  if (!slot?.isEstimate) return ''
+  if (slot.lateTask === undefined) return words.ends(clock(slot.to))
+  return slot.lateTask === task ? words.overdue : words.after(slot.lateTask)
 }
 
 export const lasted = (ms: number): string => {

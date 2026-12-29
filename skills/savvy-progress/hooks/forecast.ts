@@ -6,15 +6,15 @@ import type { CircuitRun, CircuitTask } from './circuit'
 /** How long past tasks took, in milliseconds, by tier: the `figure` of a task or a run. */
 export type Durations = Readonly<Record<string, readonly number[]>>
 
-/** `isEstimate`: the end has not come yet. The start is an estimate too, unless the task is at work. */
-export type Slot = { from: number; to: number; isEstimate: boolean }
+/** An estimated slot still has work left. `lateTask` names the overdue task when the times only place dashed bars. */
+export type Slot = { from: number; to: number; isEstimate: boolean; lateTask?: number }
 
 export type Forecast = {
   /** One per task; null when nothing tells how long it takes. */
   slots: (Slot | null)[]
   /** The 1-based tasks with no slack, in order: a delay of one delays the end. Empty once all is delivered. */
   chain: number[]
-  /** The end of the last task, null while some task has no time. */
+  /** The end of the last task, null while some task has no time or is held up by overdue work. */
   end: number | null
 }
 
@@ -29,11 +29,13 @@ const medianOf = (values: readonly number[]): number | null => {
   return low === undefined || high === undefined ? null : (low + high) / 2
 }
 
-const leftOf = (run: CircuitRun, usual: number, at: number): number => {
-  const spent = Math.max(0, at - run.startedAt)
+const runningSlot = (n: number, run: CircuitRun, usual: number, at: number): Slot => {
+  const now = Math.max(at, run.startedAt)
+  const spent = now - run.startedAt
   const steps = stepsOf(run)
-  const left = steps && steps.closed >= STEPS_FOR_PACE ? (spent / steps.closed) * (steps.total - steps.closed) : usual - spent
-  return Math.max(left, usual * LEAST_LEFT)
+  const pace = steps && steps.closed >= STEPS_FOR_PACE ? (spent / steps.closed) * (steps.total - steps.closed) : null
+  const left = Math.max(pace ?? usual - spent, usual * LEAST_LEFT)
+  return { from: run.startedAt, to: now + left, isEstimate: true, ...(pace === null && spent > usual ? { lateTask: n } : {}) }
 }
 
 export const forecast = (tasks: CircuitTask[], runs: CircuitRun[], durations: Durations, at: number): Forecast => {
@@ -57,15 +59,18 @@ export const forecast = (tasks: CircuitTask[], runs: CircuitRun[], durations: Du
     if (run?.state === 'done') return { from: run.startedAt, to: Math.max(run.startedAt, run.endedAt ?? run.startedAt), isEstimate: false }
     const usual = usualOf(run?.figure ?? task.figure)
     if (usual === null) return null
-    if (run && isOpen(run)) return { from: run.startedAt, to: Math.max(at, run.startedAt) + leftOf(run, usual, at), isEstimate: true }
+    if (run && isOpen(run)) return runningSlot(n, run, usual, at)
     // Not started, or failed and to be done again: from now, or from the end of the last task it waits for.
     let from = at
+    let lateTask: number | undefined
     for (const link of links[n - 1] ?? []) {
       const before = slotOf(link)
       if (!before) return null
       from = Math.max(from, before.to)
+      // When several overdue tasks hold this one, name the lowest number so the label stays stable.
+      if (before.lateTask !== undefined) lateTask = Math.min(lateTask ?? before.lateTask, before.lateTask)
     }
-    return { from, to: from + usual, isEstimate: true }
+    return { from, to: from + usual, isEstimate: true, ...(lateTask === undefined ? {} : { lateTask }) }
   }
   const slots = tasks.map((_, i) => slotOf(i + 1))
   const times = slots.filter(s => s !== null)
@@ -82,5 +87,5 @@ export const forecast = (tasks: CircuitTask[], runs: CircuitRun[], durations: Du
     const start = slots[last - 1]?.from
     last = start === undefined || (run && isOpen(run)) ? undefined : endsAt([...(links[last - 1] ?? [])].sort((a, b) => a - b), start)
   }
-  return { slots, chain, end }
+  return { slots, chain, end: times.some(s => s.lateTask !== undefined) ? null : end }
 }

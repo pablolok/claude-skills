@@ -24,7 +24,7 @@ const REFRESH_MS = 60000
 /** How many rows a list draws before it says how many more there are. */
 const LIST_LIMIT = { overview: 5, docs: 60, activity: 40, links: 30 }
 /** Fills of the phase states and of the status tiles, on the surfaces that draw `Svg`. */
-const INK = { green: '#3fb950', amber: '#d29922', grey: '#6e7681', red: '#f85149', blue: '#58a6ff', dropped: '#f47067' }
+const INK = { green: '#3fb950', violet: '#7f65c5', amber: '#d29922', grey: '#6e7681', red: '#f85149', blue: '#58a6ff', dropped: '#f47067' }
 /** The SVG pattern a dropped phase is filled with: struck through, so it never reads as work still to do. */
 const HATCH_ID = 'dropped-hatch'
 /**
@@ -33,6 +33,7 @@ const HATCH_ID = 'dropped-hatch'
  */
 const PHASES = [
   { state: 'done', color: 'success', glyph: '█', mark: '●', fill: INK.green, opacity: 1 },
+  { state: 'verify', color: 'permission', glyph: '▓', mark: '◆', fill: INK.violet, opacity: 1 },
   { state: 'active', color: 'warning', glyph: '█', mark: '◐', fill: INK.amber, opacity: 1 },
   { state: 'planned', color: 'inactive', glyph: '░', mark: '○', fill: INK.grey, opacity: 0.45 },
   { state: 'dropped', color: 'error', glyph: '╳', mark: '✕', fill: `url(#${HATCH_ID})`, stroke: INK.dropped, opacity: 1 },
@@ -67,7 +68,7 @@ const WORDS = {
     noRegister: 'This project has no backlog yet.',
     startOne: (p) => `No register at ${p}. Ask for "/backlog add …" to start one; if the register lives elsewhere, set "docsDir" in .claude/backlog.json.`,
     groups: { register: 'Register', work: 'Work docs', architecture: 'Architecture', archive: 'Archive', other: 'Other' },
-    states: { done: 'done', active: 'in progress', planned: 'not started', dropped: 'dropped' },
+    states: { done: 'done', verify: 'to verify', active: 'in progress', planned: 'not started', dropped: 'dropped' },
     statuses: { 'in-progress': 'in progress', open: 'open', blocked: 'blocked' },
     priorities: { high: 'high', medium: 'medium', low: 'low' },
     command: 'Open the backlog dashboard: progress, work in progress, next, documents',
@@ -95,7 +96,7 @@ const WORDS = {
     noRegister: 'Questo progetto non ha ancora un backlog.',
     startOne: (p) => `Nessun registro in ${p}. Chiedi "/backlog add …" per iniziarne uno; se il registro sta altrove, imposta "docsDir" in .claude/backlog.json.`,
     groups: { register: 'Registro', work: 'Documenti di lavoro', architecture: 'Architettura', archive: 'Archivio', other: 'Altri' },
-    states: { done: 'fatta', active: 'in corso', planned: 'da iniziare', dropped: 'annullata' },
+    states: { done: 'fatta', verify: 'da verificare', active: 'in corso', planned: 'da iniziare', dropped: 'annullata' },
     statuses: { 'in-progress': 'in corso', open: 'aperta', blocked: 'bloccata' },
     priorities: { high: 'alta', medium: 'media', low: 'bassa' },
     command: 'Apri la dashboard del backlog: avanzamento, lavori in corso, prossimi, documenti',
@@ -151,6 +152,10 @@ const statusNote = (text) => {
   return m ? m[1] : ''
 }
 const phaseTotal = (c) => PHASES.reduce((n, p) => n + (c[p.state] ?? 0), 0)
+const countedPhases = (c) => phaseTotal(c) - (c.dropped ?? 0)
+const verificationSuffix = (c) => c.verify > 0 ? ` · ${c.verify} ${T.states.verify}` : ''
+const phaseProgress = (c) => T.phasesOf(c.done ?? 0, countedPhases(c)) + verificationSuffix(c)
+const currentPhase = (phases) => phases.find((p) => p.state === 'active') ?? phases.find((p) => p.state === 'verify')
 /** A share in whole percent, or null when there is nothing to count: 0 of 0 is no share, not 0%. */
 const percent = (a, b) => (b ? Math.round((100 * a) / b) : null)
 /** A share as the pane writes it: `42%`, or a dash when there is nothing to count. */
@@ -161,10 +166,10 @@ const shown = (pct) => (pct === null ? '—' : `${pct}%`)
  */
 function overviewShares(t) {
   const all = t.open + t.closed
-  const counted = phaseTotal(t.phases) - (t.phases.dropped ?? 0)
+  const counted = countedPhases(t.phases)
   return {
     closed: { pct: percent(t.closed, all), detail: all ? T.of(t.closed, all) : T.noEntries },
-    phases: { pct: percent(t.phases.done, counted), detail: phaseTotal(t.phases) ? T.of(t.phases.done, counted) : T.noPhases },
+    phases: { pct: percent(t.phases.done, counted), detail: phaseTotal(t.phases) ? T.of(t.phases.done, counted) + verificationSuffix(t.phases) : T.noPhases },
   }
 }
 
@@ -430,8 +435,8 @@ function entryStrip(e, facts) {
 }
 
 /**
- * The entry worked on last: the newest commit that names an entry of the register, whatever the entry's status says
- * (work is often committed under an entry still marked open).
+ * Pick the entry named by the newest matching commit, regardless of its status (work is often committed under an
+ * entry still marked open). Otherwise use the first entry in the board's in-progress order and its last commit, if any.
  */
 function currentWork() {
   const b = snapshot.board
@@ -439,7 +444,8 @@ function currentWork() {
     const entry = commit.ids.map((id) => b.entries.find((x) => x.id === id)).find(Boolean)
     if (entry) return { entry, commit }
   }
-  return null
+  const entry = entryOf(b.inProgress[0])
+  return entry ? { entry, commit: entry.last } : null
 }
 
 /** The current entry's phases as one rounded block each, under its count and the key of the states it uses. */
@@ -448,14 +454,14 @@ function phaseTrack(e) {
   const gap = 4
   const inner = SVG_WIDTH - 8
   const w = phases.length ? (inner - gap * (phases.length - 1)) / phases.length : inner
-  const done = e.phaseCounts.done ?? 0
-  const counted = phaseTotal(e.phaseCounts) - (e.phaseCounts.dropped ?? 0)
-  const blocks = phases.map((p, i) => phaseRect(p.state, 4 + i * (w + gap), 26, w, 10, 5)).join('')
+  // The longer count and five-item key need their own lines when there is work to verify.
+  const legendOffset = e.phaseCounts.verify > 0 ? 17 : 0
+  const blocks = phases.map((p, i) => phaseRect(p.state, 4 + i * (w + gap), 26 + legendOffset, w, 10, 5)).join('')
   const body =
-    `<text x="4" y="16" font-size="12" font-weight="600" class="t">${xml(T.phasesOf(done, counted))}</text>` +
-    phaseLegend(phases, 16) +
+    `<text x="4" y="16" font-size="12" font-weight="600" class="t">${xml(phaseProgress(e.phaseCounts))}</text>` +
+    phaseLegend(phases, 16 + legendOffset) +
     blocks
-  return svgDocument(42, body)
+  return svgDocument(42 + legendOffset, body)
 }
 
 /** Show a phase's detail under its entry's phases, or hide it when it is the one shown. */
@@ -502,23 +508,23 @@ function phaseDetail($, el, e, width) {
   return [card(el, rows)]
 }
 
-/** "Now": the entry worked on last, its phases pressable one by one, the live phase and the commit that touched it. */
+/** "Now": the current entry, its pressable phases, the live phase and its last commit when known. */
 function nowCard($, el, width, now) {
   const current = currentWork()
   if (!current) return []
   const { entry: e, commit } = current
   const title = el.Button({ key: 'now-' + e.id, label: clip(`${e.id}  ${plain(e.title)}`, width - 2), plain: true, onPress: () => go($, { name: 'entry', id: e.id }) })
-  const active = e.phases.find((p) => p.state === 'active')
+  const phase = currentPhase(e.phases)
   const rows = [title]
   if (e.phases.length) {
-    if (hasSvg(el)) rows.push(el.Svg({ source: phaseTrack(e), alt: `${e.id}: ${T.phasesOf(e.phaseCounts.done ?? 0, phaseTotal(e.phaseCounts) - (e.phaseCounts.dropped ?? 0))}` }))
+    if (hasSvg(el)) rows.push(el.Svg({ source: phaseTrack(e), alt: `${e.id}: ${phaseProgress(e.phaseCounts)}` }))
     rows.push(
       hasSvg(el) ? phaseLabels($, el, e) : el.Box({ flexDirection: 'row', columnGap: 2, flexWrap: 'wrap', children: e.phases.map((p) => phaseButton($, el, e, p, p.name)) }),
       ...phaseDetail($, el, e, width),
     )
   }
-  if (active) rows.push(el.Text({ color: 'warning', bold: true, children: [clip(`${active.name} · ${plain(active.label)}`, width - 2)] }))
-  rows.push(dim(el, clip(`${ago(commit.date, now)} · ${commit.subject}`, width - 2)))
+  if (phase) rows.push(el.Text({ color: phaseStyle(phase.state).color, bold: true, children: [clip(`${phase.name} · ${plain(phase.label)}`, width - 2)] }))
+  rows.push(dim(el, commit ? clip(`${ago(commit.date, now)} · ${commit.subject}`, width - 2) : T.noCommit))
   return [heading(el, T.now), hasSvg(el) ? card(el, rows) : el.Box({ flexDirection: 'column', children: rows }), blank(el)]
 }
 
@@ -533,8 +539,10 @@ function titleBar(name, registerPath, when) {
 
 /** An entry's phase bar with its count, on the entry's own page. */
 function phaseSummary(counts, label) {
-  const body = segmentedBar(2, 9, 300, 8, counts, 'phases') + `<text x="318" y="17" font-size="12" class="m">${xml(label)}</text>`
-  return svgDocument(26, body)
+  const stacked = counts.verify > 0
+  const body = segmentedBar(2, stacked ? 26 : 9, 300, 8, counts, 'phases') +
+    `<text x="${stacked ? 2 : 318}" y="17" font-size="12" class="m">${xml(label)}</text>`
+  return svgDocument(stacked ? 43 : 26, body)
 }
 
 /** A bordered card around an entry's rows, on the surfaces that draw a border as a box. */
@@ -547,9 +555,10 @@ function bar(el, counts, width) {
   const total = phaseTotal(counts)
   if (!total || width < 4) return el.Text({ children: [''] })
   let used = 0
-  const runs = PHASES.map((p, i) => {
+  const styles = counts.verify > 0 ? PHASES : PHASES.filter((p) => p.state !== 'verify')
+  const runs = styles.map((p, i) => {
     const n = counts[p.state] ?? 0
-    const cells = i === PHASES.length - 1 ? width - used : Math.round((n / total) * width)
+    const cells = i === styles.length - 1 ? width - used : Math.round((n / total) * width)
     used += cells
     return el.Text({ color: p.color, children: [p.glyph.repeat(Math.max(0, cells))] })
   })
@@ -570,22 +579,27 @@ function chips(el, e) {
 /** One entry as a pressable row, with its phases and last commit under it. */
 function entryRow($, el, e, width, now) {
   const total = phaseTotal(e.phaseCounts)
-  const active = e.phases.find((p) => p.state === 'active')
-  const facts = [
-    total ? T.phasesOf(e.phaseCounts.done, total - (e.phaseCounts.dropped ?? 0)) : '',
-    active ? `${active.name} ${plain(active.label)}` : '',
+  const phase = currentPhase(e.phases)
+  const progress = total ? phaseProgress(e.phaseCounts) : ''
+  const details = [
+    phase ? `${phase.name} ${plain(phase.label)}` : '',
     e.last ? ago(e.last.date, now) : T.noCommit,
-  ].filter(Boolean).join(' · ')
+  ]
+  const facts = [progress, ...details].filter(Boolean).join(' · ')
   const title = el.Button({ key: 'entry-' + e.id, label: clip(`${e.id}  ${plain(e.title)}`, width - 2), plain: true, onPress: () => go($, { name: 'entry', id: e.id }) })
   if (hasSvg(el)) return card(el, [title, el.Svg({ source: entryStrip(e, facts), alt: `${e.id}: ${facts}` })])
+  const factsWidth = width - 18
+  const separateProgress = e.phaseCounts.verify > 0 && progress.length > factsWidth
+  const rowFacts = separateProgress ? details.filter(Boolean).join(' · ') : facts
   return el.Box({
     flexDirection: 'column',
     children: [
       title,
+      ...(separateProgress ? [dim(el, progress)] : []),
       el.Box({
         flexDirection: 'row',
         columnGap: 1,
-        children: [el.Text({ children: ['   '] }), ...(total ? [bar(el, e.phaseCounts, 12)] : []), dim(el, clip(facts, width - 18))],
+        children: [el.Text({ children: ['   '] }), ...(total ? [bar(el, e.phaseCounts, 12)] : []), dim(el, clip(rowFacts, factsWidth))],
       }),
     ],
   })
@@ -607,7 +621,7 @@ function overview($, el, width, now) {
     : [
         el.Box({ flexDirection: 'row', columnGap: 2, children: [heading(el, `${T.closed} ${shown(share.closed.pct)}`), dim(el, share.closed.detail)] }),
         bar(el, { done: t.closed, active: t.inProgress, planned: t.notStarted, dropped: t.blocked }, barWidth),
-        el.Box({ flexDirection: 'row', columnGap: 2, children: [heading(el, `${T.phases} ${shown(share.phases.pct)}`), dim(el, share.phases.detail)] }),
+        el.Box({ flexDirection: 'row', flexWrap: t.phases.verify > 0 ? 'wrap' : undefined, columnGap: 2, children: [heading(el, `${T.phases} ${shown(share.phases.pct)}`), dim(el, share.phases.detail)] }),
         bar(el, t.phases, barWidth),
         dim(el, T.counts(t)),
       ]
@@ -753,10 +767,10 @@ function entryView($, el, width, now) {
     blank(el),
   ]
   if (total) {
-    const phasesOf = T.phasesOf(e.phaseCounts.done, total - (e.phaseCounts.dropped ?? 0))
+    const phasesOf = phaseProgress(e.phaseCounts)
     rows.push(hasSvg(el)
       ? el.Svg({ source: phaseSummary(e.phaseCounts, `${T.phases} · ${phasesOf}`), alt: `${T.phases}: ${phasesOf}` })
-      : el.Box({ flexDirection: 'row', columnGap: 2, children: [heading(el, T.phases), bar(el, e.phaseCounts, 24), dim(el, phasesOf)] }))
+      : el.Box({ flexDirection: 'row', flexWrap: e.phaseCounts.verify > 0 ? 'wrap' : undefined, columnGap: 2, children: [heading(el, T.phases), bar(el, e.phaseCounts, 24), dim(el, phasesOf)] }))
     for (const p of e.phases) {
       rows.push(phaseButton($, el, e, p, clip(`${p.name}  ${plain(p.label)}`, width - 4)))
       if (isOpenPhase(e, p)) rows.push(...phaseDetail($, el, e, width))

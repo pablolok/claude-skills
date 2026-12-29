@@ -5,14 +5,17 @@ More than two named steps → one row per step:
 | | state |
 |---|---|
 | **P1** parse the import file | ✅ — the old parser already read 6 of 11 columns, extended |
-| **P2** dedupe against existing rows | ⏳ half done; the fuzzy match is missing |
-| **P3** background job | ⛔ **dropped** — measured: the import takes 2 s, a job adds nothing |
+| **P2** preview the import | 🔎 — built, check invalid rows in the pending ledger |
+| **P3** dedupe against existing rows | ⏳ half done; the fuzzy match is missing |
 | **P4** error report for the user | 📋 not started |
+| **P5** background job | ⛔ **dropped** — measured: the import takes 2 s, a job adds nothing |
 
 - The state carries its **evidence** (`✅ — what was learned`), not just a tick.
 - A **dropped step STAYS, with the reason** — otherwise it is proposed again.
-- `✅` done · `⏳` in progress (name what blocks it) · `⛔` dropped · `📋` not started. A step partly done is `⏳` with
-  what is left, never `✅` with a count: `✅ 11 of 17` is read as done wherever the table is counted.
+- `✅` done · `🔎` built, still to verify · `⏳` or `🔨` in progress (name what blocks it) · `📋` not started · `⛔` dropped.
+  A partly done step is `⏳` with what is left, never `✅` with a count, because `✅ 11 of 17` is read as done wherever
+  the table is counted.
+- For a `🔎` phase, the pending ledger says what to check. Mark the phase `✅` in the same change that removes its line from the ledger.
 - **The dashboard counts a row only in this form**: the first cell opens with the name in bold (`**P1** …`) and the
   state cell opens with the mark. A plain name, or a state in words, makes the row invisible — the entry's bar stays
   empty however many steps are done. After editing a table, check it is read:

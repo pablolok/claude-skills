@@ -10,7 +10,7 @@ const SNAPSHOT = {
     totals: {
       open: 2, inProgress: 1, blocked: 0, notStarted: 1, closed: 1, pending: 1,
       byPriority: { high: 1, medium: 1, low: 0, none: 0 },
-      phases: { done: 1, active: 1, dropped: 1, planned: 1 },
+      phases: { done: 1, verify: 0, active: 1, planned: 1, dropped: 1 },
     },
     entries: [
       {
@@ -23,14 +23,14 @@ const SNAPSHOT = {
           { name: 'P3', label: 'report', state: 'planned', note: '' },
           { name: 'P4', label: 'background job', state: 'dropped', note: '**dropped** — the import takes 2 s, see [[BKLG-003]]' },
         ],
-        phaseCounts: { done: 1, active: 1, dropped: 1, planned: 1 },
+        phaseCounts: { done: 1, verify: 0, active: 1, planned: 1, dropped: 1 },
         waitsOn: [], cites: ['BKLG-003'], citedBy: [], unblocks: [],
         last: { date: '2026-10-08T10:00:00Z', sha: 'c2', subject: 'BKLG-002 P2: dedupe' },
         block: '## BKLG-002 — Import pipeline\n- **Status**: in-progress — P2 dedupe\n- **Summary**: see [[BKLG-003]]',
       },
       {
         id: 'BKLG-003', title: 'Retry flow', status: 'open', statusText: 'open', priority: 'medium', added: '2026-10-02',
-        summary: '', fields: {}, docs: [], phases: [], phaseCounts: { done: 0, active: 0, dropped: 0, planned: 0 },
+        summary: '', fields: {}, docs: [], phases: [], phaseCounts: { done: 0, verify: 0, active: 0, planned: 0, dropped: 0 },
         waitsOn: [], cites: [], citedBy: ['BKLG-002'], unblocks: [], last: null, block: '## BKLG-003 — Retry flow',
       },
     ],
@@ -243,6 +243,76 @@ test('a phase pressed shows its whole note under the phases, with pressable link
   expect(await ui.find({ key: 'phase-md-BKLG-002-P4' })).toBeUndefined()
 })
 
+function overviewStubs(on, board: Partial<typeof SNAPSHOT.board>) {
+  stubs(on, [], { exitCode: 0, stdout: JSON.stringify({ ...SNAPSHOT, board: { ...SNAPSHOT.board, ...board } }), stderr: '' })
+}
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`on ${surface}, a commit naming an entry wins over the first in progress`, async ($, on) => {
+    overviewStubs(on, {
+      activity: [
+        { sha: 'c3', date: '2026-10-09T10:00:00Z', subject: 'BKLG-003: reproduce retry', ids: ['BKLG-003'], mentions: [] },
+        ...SNAPSHOT.board.activity,
+      ],
+    })
+    await $.command.run({ command: 'backlog-dashboard', args: '' })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ key: 'entry-BKLG-002' })).toBeDefined()
+    expect(await ui.find({ key: 'now-BKLG-002' })).toBeUndefined()
+    expect(await ui.find({ key: 'now-BKLG-003' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /· BKLG-003: reproduce retry$/ })).toBeDefined()
+  })
+
+  test(`on ${surface}, Working on now uses the first entry in In progress when no subject names an entry`, async ($, on) => {
+    const [importEntry, retryEntry] = SNAPSHOT.board.entries
+    overviewStubs(on, {
+      activity: [{ sha: 'c4', date: '2026-10-09T10:00:00Z', subject: 'Update docs', ids: [], mentions: ['BKLG-003'] }],
+      entries: [{ ...retryEntry, status: 'in-progress', statusText: 'in-progress' }, { ...importEntry, last: null }],
+      inProgress: ['BKLG-002', 'BKLG-003'],
+      next: [],
+      totals: { ...SNAPSHOT.board.totals, inProgress: 2, notStarted: 0 },
+    })
+    await $.command.run({ command: 'backlog-dashboard', args: '' })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ key: 'now-BKLG-002' })).toBeDefined()
+    expect(await ui.find({ key: 'now-BKLG-003' })).toBeUndefined()
+    const card = (await ui.findAll({ type: 'Box' })).find((box) =>
+      box.children.some((child) => child?.props?.key === 'now-BKLG-002'))
+    expect(card.text).toContain('no commit names it yet')
+    expect(card.text).not.toContain('Update docs')
+    expect((await ui.find({ key: 'phase-BKLG-002-P2' })).props.label).toBe('◐ P2')
+    await ui.press({ key: 'phase-BKLG-002-P4' })
+    expect((await ui.find({ key: 'phase-md-BKLG-002-P4' })).props.text).toContain('the import takes 2 s')
+    await ui.press({ key: 'now-BKLG-002' })
+    expect(await ui.find({ key: 'back' })).toBeDefined()
+    expect(await ui.find({ key: 'edoc-docs/implementations/features/import/spec.md' })).toBeDefined()
+  })
+
+  test(`on ${surface}, the fallback card shows the entry's own last commit`, async ($, on) => {
+    overviewStubs(on, { activity: [] })
+    await $.command.run({ command: 'backlog-dashboard', args: '' })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ key: 'now-BKLG-002' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /· BKLG-002 P2: dedupe$/ })).toBeDefined()
+  })
+
+  test(`on ${surface}, there is no Working on now card without a matching commit or in-progress entry`, async ($, on) => {
+    const [importEntry, retryEntry] = SNAPSHOT.board.entries
+    overviewStubs(on, {
+      activity: [],
+      entries: [{ ...importEntry, status: 'open', statusText: 'open', last: null }, retryEntry],
+      inProgress: [],
+      totals: { ...SNAPSHOT.board.totals, inProgress: 0, notStarted: 2 },
+    })
+    await $.command.run({ command: 'backlog-dashboard', args: '' })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ key: 'next-BKLG-003' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'Working on now' })).toBeUndefined()
+    expect(await ui.find({ key: 'now-BKLG-002' })).toBeUndefined()
+    expect(await ui.find({ key: 'now-BKLG-003' })).toBeUndefined()
+  })
+}
+
 test('on the entry page every phase is pressable and opens its detail in place', async ($, on) => {
   stubs(on, [])
   await $.command.run({ command: 'backlog-dashboard', args: '' })
@@ -261,8 +331,8 @@ const NO_PHASES = {
   ...SNAPSHOT,
   board: {
     ...SNAPSHOT.board,
-    totals: { ...SNAPSHOT.board.totals, phases: { done: 0, active: 0, dropped: 0, planned: 0 } },
-    entries: SNAPSHOT.board.entries.map((e) => ({ ...e, phases: [], phaseCounts: { done: 0, active: 0, dropped: 0, planned: 0 } })),
+    totals: { ...SNAPSHOT.board.totals, phases: { done: 0, verify: 0, active: 0, planned: 0, dropped: 0 } },
+    entries: SNAPSHOT.board.entries.map((e) => ({ ...e, phases: [], phaseCounts: { done: 0, verify: 0, active: 0, planned: 0, dropped: 0 } })),
   },
 }
 /** A zero percent standing alone (not the end of 100%). */
@@ -300,12 +370,98 @@ test('a dropped phase is drawn apart from one not started: its own fill and its 
   const sources: string[] = (await ui.findAll({ type: 'Svg' })).map((d) => d.props.source)
   const track = sources.find((s) => s.includes('dropped-hatch') && s.includes('url(#dropped-hatch)'))
   expect(track).toBeDefined()
+  expect(track).toContain('>1/3 phases</text>')
+  expect(track).not.toContain('to verify')
   const fills = [...track.matchAll(/<rect x="[^"]+" y="26"[^>]*fill="([^"]+)"/g)].map((m) => m[1])
   expect(fills.length).toBe(4)
   expect(new Set(fills).size).toBe(4) // done, active, planned and dropped: four different fills
   const p3 = await ui.find({ key: 'phase-BKLG-002-P3' })
   const p4 = await ui.find({ key: 'phase-BKLG-002-P4' })
   expect(p3.props.label.slice(0, 1)).not.toBe(p4.props.label.slice(0, 1))
+})
+
+const VERIFY_PHASES = [
+  SNAPSHOT.board.entries[0].phases[0],
+  { name: 'P5', label: 'preview', state: 'verify', note: '' },
+  ...SNAPSHOT.board.entries[0].phases.slice(1),
+  { name: 'P6', label: 'export', state: 'verify', note: '' },
+]
+
+const VERIFY_COUNTS = { done: 1, verify: 2, active: 1, planned: 1, dropped: 1 }
+
+function verifyStubs(on, phases = VERIFY_PHASES, phaseCounts = VERIFY_COUNTS) {
+  const [first, second] = SNAPSHOT.board.entries
+  const board = {
+    ...SNAPSHOT.board,
+    totals: { ...SNAPSHOT.board.totals, phases: phaseCounts },
+    entries: [{ ...first, phases, phaseCounts }, second],
+  }
+  stubs(on, [], { exitCode: 0, stdout: JSON.stringify({ ...SNAPSHOT, board }), stderr: '' })
+}
+
+test('phases to verify have their own fill and list mark, and appear in the track key in drawing order', async ($, on) => {
+  verifyStubs(on)
+  await $.command.run({ command: 'backlog-dashboard', args: '' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const drawings = await ui.findAll({ type: 'Svg' })
+  const track = drawings.find((d) => d.props.alt === 'BKLG-002: 1/5 phases · 2 to verify')
+  expect(track).toBeDefined()
+  const fills = [...track.props.source.matchAll(/<rect x="[^"]+"[^>]*height="10" rx="5" fill="([^"]+)"/g)].map((m) => m[1])
+  expect(fills.length).toBe(6)
+  expect(new Set(fills).size).toBe(5)
+  expect(fills[1]).toBe(fills[5])
+  expect(track.props.source).toMatch(/>done<.*>to verify<.*>in progress<.*>not started<.*>dropped</)
+
+  const marks: string[] = []
+  for (const phase of ['P1', 'P2', 'P3', 'P4', 'P5']) {
+    const button = await ui.find({ key: `phase-BKLG-002-${phase}` })
+    marks.push(button.props.label.split(' ')[0])
+  }
+  expect(new Set(marks).size).toBe(5)
+})
+
+test('the phase track counts phases to verify in the total and names how many in English', async ($, on) => {
+  verifyStubs(on)
+  await $.command.run({ command: 'backlog-dashboard', args: '' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const drawings = await ui.findAll({ type: 'Svg' })
+  expect(drawings.some((d) => d.props.alt === 'BKLG-002: 1/5 phases · 2 to verify')).toBe(true)
+  expect(drawings.some((d) => d.props.source.includes('>1/5 phases · 2 to verify</text>'))).toBe(true)
+})
+
+test('the phase track names how many phases to verify in Italian', { options: { language: 'it' } }, async ($, on) => {
+  verifyStubs(on)
+  await $.command.run({ command: 'backlog-dashboard', args: '' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const drawings = await ui.findAll({ type: 'Svg' })
+  expect(drawings.some((d) => d.props.alt === 'BKLG-002: 1/5 fasi · 2 da verificare')).toBe(true)
+})
+
+test('a narrow pane row shows the full phase count when there are phases to verify', async ($, on) => {
+  verifyStubs(on)
+  await $.command.run({ command: 'backlog-dashboard', args: '' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 30 } })
+  await ui.press({ key: 'tab-progress' })
+  const row = (await ui.findAll({ type: 'Svg' })).find((d) => d.props.alt.startsWith('BKLG-002:'))
+  expect(row).toBeDefined()
+  expect(row.props.source).toContain('1/5 phases · 2 to verify')
+})
+
+test('the pane shows the first phase to verify as current when none is active', async ($, on) => {
+  const phases = VERIFY_PHASES.map((p) => p.name === 'P2' ? { ...p, state: 'planned' } : p)
+  verifyStubs(on, phases, { done: 1, verify: 2, active: 0, planned: 2, dropped: 1 })
+  await $.command.run({ command: 'backlog-dashboard', args: '' })
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: 'P5 · preview' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'P6 · export' })).toBeUndefined()
+})
+
+test('the pane keeps the active phase current when an earlier phase is to verify', async ($, on) => {
+  verifyStubs(on)
+  await $.command.run({ command: 'backlog-dashboard', args: '' })
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: 'P2 · dedupe' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'P5 · preview' })).toBeUndefined()
 })
 
 test('a script that fails shows its message, not an empty pane', async ($, on) => {

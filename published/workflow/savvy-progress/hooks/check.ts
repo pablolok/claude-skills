@@ -33,6 +33,10 @@ const withoutRedirects = (command: string): string => {
 
 // The check is the last thing the command runs, so its exit code is the command's: what a pipe, `||` or `&` joins to it is not
 // split here, and so never reads as the check.
+// `timeout` hands on the exit code of what it runs, or fails: a check under a time limit is still the check.
+// Not with `--preserve-status`, where a check that was cut short can end with 0.
+const withoutTimeLimit = (command: string): string => command.replace(/^timeout(?:\s+(?:-[ks]\s+\S+|(?!--preserve-status)-\S+))*\s+\d+(?:\.\d+)?[smhd]?\s+/, '')
+
 export const isCheckRun = (command: string, check: string): boolean => {
   const expected = normal(withoutRedirects(check))
   if (!expected) return false
@@ -41,7 +45,7 @@ export const isCheckRun = (command: string, check: string): boolean => {
   const starts = [0]
   const separators = /&&|;|\n/g
   for (const match of plain.matchAll(separators)) starts.push((match.index ?? 0) + match[0].length)
-  return starts.some(start => normal(end.slice(start)) === expected)
+  return starts.map(start => normal(end.slice(start))).some(run => run === expected || withoutTimeLimit(run) === expected)
 }
 
 export const isChange = (tool: string, input: unknown): boolean => {

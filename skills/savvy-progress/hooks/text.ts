@@ -1,4 +1,4 @@
-// Text in the panel's drawings: the font, its rough measure, and the escaping.
+// Text in the panel's drawings: the font, its rough measure, the escaping, and money.
 
 export const FONT = "-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',sans-serif"
 
@@ -24,3 +24,5 @@ export const fitText = (s: string, size: number, maxW: number, widthOf = (text: 
   }
   return out + '…'
 }
+
+export const fmtCost = (usd: number): string => `$${usd < 10 ? usd.toFixed(2) : usd.toFixed(1)}`

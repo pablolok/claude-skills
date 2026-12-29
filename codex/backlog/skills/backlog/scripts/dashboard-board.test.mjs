@@ -106,11 +106,30 @@ test("a name alone in its cell takes its label from the cells between it and the
   ]);
 });
 
+test("a leading 🔎 reads as a phase to verify, with its note", () => {
+  assert.deepEqual(phasesIn("| **P1** parse | 🔎 — check empty cells |"), [
+    { name: "P1", label: "parse", state: "verify", note: "check empty cells" },
+  ]);
+});
+
 test("an entry's phases come from its card and its own docs, each name once, never from an archived doc", () => {
   const e = entry("BKLG-002");
   assert.deepEqual(e.phases.map((p) => p.name), ["P1", "P2", "P3", "P4", "P5"]);
-  assert.deepEqual(e.phaseCounts, { done: 1, active: 2, dropped: 1, planned: 1 });
+  assert.deepEqual(e.phaseCounts, { done: 1, verify: 0, active: 2, planned: 1, dropped: 1 });
   assert.equal(e.phases.find((p) => p.name === "P1").note, "six of eleven columns already read", "the card's row wins");
+});
+
+test("phases to verify count separately from done on the entry and in the board totals", () => {
+  const withVerify = buildBoard({
+    backlog: REGISTER,
+    history: HISTORY,
+    config,
+    docTexts: new Map([["docs/implementations/features/import/spec.md", `${SPEC}\n| **P6** preview | 🔎 — review output |`]]),
+  });
+  const expected = { done: 1, verify: 1, active: 2, planned: 1, dropped: 1 };
+  assert.deepEqual(withVerify.entries.find((e) => e.id === "BKLG-002").phaseCounts, expected);
+  assert.deepEqual(withVerify.totals.phases, expected);
+  assert.deepEqual(Object.keys(withVerify.totals.phases), ["done", "verify", "active", "planned", "dropped"]);
 });
 
 test("the docs to read for phases are the open entries' own docs", () => {
@@ -128,7 +147,7 @@ test("the docs to read also include those the history's whole closes link, never
 });
 
 test("⭐ a closed entry's phases still count in the totals: its open rows as dropped, the open entries' counts unchanged", () => {
-  const report = "| | state |\n|---|---|\n| **P1** a | ✅ |\n| **P2** b | ✅ — shipped |\n| **P3** c | ⏳ half |\n| **P4** d | 📋 |\n| **P5** e | ⛔ dropped |";
+  const report = "| | state |\n|---|---|\n| **P1** a | ✅ |\n| **P2** b | ✅ — shipped |\n| **P3** c | ⏳ half |\n| **P4** d | 📋 |\n| **P5** e | ⛔ dropped |\n| **P6** f | 🔎 — review output |";
   const card = "### BKLG-005 — Card kept whole\n**Done**: 2026-09-20\n\n| | state |\n|---|---|\n| **C1** only in the card | ✅ |\n| **C2** never started | 📋 |\n";
   const withClosed = buildBoard({
     backlog: REGISTER,
@@ -140,11 +159,11 @@ test("⭐ a closed entry's phases still count in the totals: its open rows as dr
     ]),
   });
   // The open side alone is the shared board's: done 1, active 2, dropped 1, planned 1.
-  assert.deepEqual(withClosed.totals.phases, { done: 1 + 2 + 1, active: 2, dropped: 1 + 3 + 1, planned: 1 });
+  assert.deepEqual(withClosed.totals.phases, { done: 1 + 2 + 1, verify: 0, active: 2, planned: 1, dropped: 1 + 4 + 1 });
   assert.deepEqual(withClosed.entries.map((e) => e.phaseCounts), board.entries.map((e) => e.phaseCounts));
   // Control: the same history with no closed docs read counts only the card's rows.
   const unread = buildBoard({ backlog: REGISTER, history: `${HISTORY}\n${card}`, config, docTexts: new Map([["docs/implementations/features/import/spec.md", SPEC]]) });
-  assert.deepEqual(unread.totals.phases, { done: 1 + 1, active: 2, dropped: 1 + 1, planned: 1 });
+  assert.deepEqual(unread.totals.phases, { done: 1 + 1, verify: 0, active: 2, planned: 1, dropped: 1 + 1 });
 });
 
 test("· a phase line of the history adds no phases, and an id both open and closed is counted once, open", () => {
@@ -178,7 +197,7 @@ test("statuses and priorities are read canonically; totals add up", () => {
   assert.deepEqual(board.totals, {
     open: 4, inProgress: 1, blocked: 1, notStarted: 2, closed: 1, pending: 2,
     byPriority: { high: 2, medium: 1, low: 1, none: 0 },
-    phases: { done: 1, active: 2, dropped: 1, planned: 1 },
+    phases: { done: 1, verify: 0, active: 2, planned: 1, dropped: 1 },
   });
   assert.deepEqual(board.inProgress, ["BKLG-002"]);
   assert.deepEqual(board.blocked, ["BKLG-004"]);

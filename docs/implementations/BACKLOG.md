@@ -15,6 +15,11 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 - **Real panel**: [[BKLG-001]] P3b — nothing jumps while the panel redraws; a new worker arrives in its egg, which opens at the chip
 - **Real panel**: [[BKLG-001]] P6 — a press on a chip, on a list row and on a Gantt row opens the right card, one on the orchestrator the
   Gantt, and Back returns; the transparent buttons lie on their chips, down to the last row
+- **Real panel**: [[BKLG-001]] P6b — in a real flow a task has the same end on the worker's card and in the Gantt, a late one says
+  "longer than usual" and the ones after it "after N"
+- **Desktop session**: [[BKLG-004]] P1 — a flow started from an entry leaves its phase, `Spent` and commit subject right, with the
+  planning in `Spent`; the dashboard shows the phase under "Working on now"
+- **Codex run**: [[BKLG-004]] P1 — a relay's Codex has no computer use, browser or connected apps, and fewer of its commands fail
 - **Desktop session**: [[BKLG-002]] P1 — a worker whose check has not passed gets its report back, at most twice, then runs it
 - **Codex run**: [[BKLG-001]] P6 — the card of a relay shows what its Codex session did
 
@@ -22,16 +27,15 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 ## BKLG-004 — savvy-flow and savvy-progress: work from the project's backlog, when it has one
 
-- **Status**: open — wanted by the owner on 2026-12-28; waits for the worker card and Gantt of [[BKLG-001]]
+- **Status**: in-progress — design approved on 2026-12-29; P1, the link, is built and proven in a command-line session; P2, the panel, is next
 - **Priority**: medium
 - **Added**: 2026-12-28
-- **Manual**: no
+- **Manual**: yes (look at the panel during the trial of P3)
 - **Architecture**: —
-- **Doc**: —
-- **Summary**: in a project whose register the `backlog` skill keeps, a flow can name the entry it works on. The Gantt then becomes that
-  entry's plan: its closed phases, the current one opened into the workers' tasks, the next ones as estimates. At the close the entry gets
-  its state, time and cost. The panel reads the register's file itself,
-  read-only, so it costs no tokens; without a register nothing changes.
+- **Doc**: [spec.md](features/flow-from-backlog/spec.md)
+- **Summary**: where a project uses both the `backlog` skill and savvy-flow, a flow starts from an entry, follows its phases and leaves it
+  up to date, with time and cost. The panel shows the entry's phases, the one under way opened into the workers' tasks, and what comes
+  next; it reads the register itself, read-only, so it costs no tokens. Without a register nothing changes.
 
 ## BKLG-003 — savvy-progress: where the money went, and each tier's record
 
@@ -43,7 +47,8 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 - **Doc**: —
 - **Summary**: the cost of each task, with what was spent on further rounds, failed checks and stopped runs told apart; and per tier
   and model, over sessions, how many tasks were accepted at the first round, with time and cost. The orchestrator gets that record in the
-  short answer it already reads when it plans, so it picks the tier on facts.
+  short answer it already reads when it plans, so it picks the tier on facts. Seen on 2026-12-29: what an advisor model
+  costs is in none of the panel's numbers; in a small trial it was $2.52 of $3.40.
 
 ## BKLG-002 — savvy-flow: a check before a worker's report, and an optional tester
 

@@ -156,6 +156,48 @@ function reportedAction(item) {
   return { kind: 'edit', what: paths.slice(0, PATHS_MAX).map(path => [...path].slice(-PATH_MAX).join('')) }
 }
 
+// Split only shell operators outside quotes; ambiguous syntax is not classified as a search.
+function shellParts(command) {
+  const parts = []
+  let start = 0, quote = null
+  for (let i = 0; i < command.length; i++) {
+    const char = command[i]
+    if (char === '`' || (char === '\\' && quote !== "'")) { i++; continue }
+    if (quote) {
+      if (char === quote) {
+        if (quote === "'" && command[i + 1] === "'") i++
+        else quote = null
+      }
+    } else if (char === "'" || char === '"') quote = char
+    // The `&` of `2>&1` and of `&>` redirects: it ends nothing.
+    else if (char === '&' && (command[i - 1] === '>' || command[i + 1] === '>')) continue
+    else if (';|&\n'.includes(char)) {
+      parts.push(command.slice(start, i).trim(), char)
+      if ((char === '|' || char === '&') && command[i + 1] === char) parts[parts.length - 1] += command[++i]
+      start = i + 1
+    }
+  }
+  if (quote) return []
+  parts.push(command.slice(start).trim())
+  return parts
+}
+
+function isNoMatchSearch(item) {
+  if (item.type !== 'command_execution' || item.exit_code !== 1 || item.status === 'declined' ||
+      /^(?:rg:|grep:|fatal:)/im.test(item.aggregated_output ?? '')) return false
+  const parts = shellParts(unwrapCommand(item.command).replace(/[;\s]+$/, ''))
+  let start = 0
+  for (let i = 1; i < parts.length; i += 2) if (parts[i] !== '|') start = i + 1
+  const pipeline = parts.slice(start)
+  const search = /^(?:rg|grep|findstr|Select-String)(?:\s|$)/i
+  const gitSearch = /^git\s+(?:(?:-C|-c|--git-dir|--work-tree|--namespace|--config-env)\s+(?:"[^"]*"|'[^']*'|\S+)\s+|--[\w-]+(?:=\S+)?\s+)*grep(?:\s|$)/i
+  if (!pipeline.length || !(search.test(pipeline[0]) || gitSearch.test(pipeline[0]))) return false
+  for (let i = 1; i < pipeline.length; i += 2) {
+    if (pipeline[i] !== '|' || !/^(?:Select-Object|Sort-Object|head|sort)(?:\s|$)/i.test(pipeline[i + 1] ?? '')) return false
+  }
+  return true
+}
+
 function withAction(actions, event, at) {
   const reported = ['item.started', 'item.completed'].includes(event.type) ? reportedAction(event.item) : null
   if (!reported) return actions
@@ -164,7 +206,8 @@ function withAction(actions, event, at) {
   // An end whose start was never reported is an action of its own.
   const open = isStart ? undefined : actions.find(isSame)
   const { item } = event
-  const failed = ['failed', 'declined'].includes(item.status) || Number.isInteger(item.exit_code) && item.exit_code !== 0
+  const failed = !isNoMatchSearch(item) && (['failed', 'declined'].includes(item.status) ||
+    Number.isInteger(item.exit_code) && item.exit_code !== 0)
   const action = { ...(open ?? { seq: (actions.at(-1)?.seq ?? 0) + 1, ...reported, from: at }),
     ...(isStart ? {} : { to: at, ...(failed ? { failed } : {}) }) }
   return open ? actions.map(other => other === open ? action : other) : [...actions, action].slice(-ACTIONS_MAX)

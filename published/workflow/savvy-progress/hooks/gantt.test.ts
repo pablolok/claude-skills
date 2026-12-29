@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { AT, CIRCUIT_WORDS, dashedOf, done, face, isNear, labelsOf, longPlan, MIN, PLAIN, run, strangers, task, textsOf, troubles, WIDTHS } from './drawings.fixture'
+import { CARD_WORDS, workerCard } from './card'
+import { AT, CIRCUIT_WORDS, dashedOf, done, face, isNear, labelsOf, longPlan, MIN, PLAIN, run, strangers, task, textsOf, trail, troubles, WIDTHS } from './drawings.fixture'
 import { gantt, GANTT_WORDS } from './gantt'
 import type { GanttInput, GanttLook } from './gantt'
 import { figureCss, figureSvg } from './register'
@@ -22,16 +23,54 @@ const actorsOf = (over: Partial<GanttInput> = {}, gone = 0, look = LOOK, at = AT
 const solidOf = (source: string) => [...source.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="16" fill="(#\w+)" rx="3"\/>/g)].map(([, x, , w, fill]) => ({ x: Number(x), r: Number(x) + Number(w), fill }))
 const nowOf = (source: string) => Number(/class="gt-now" d="M([\d.]+) /.exec(source)?.[1] ?? NaN)
 
-test('the header says how much is delivered, the estimated end and the cost', () => {
+test('the header says how much is delivered, when the plan ends and the cost', () => {
   const texts = textsOf(sourceOf())
   // Prices again from now, then Export, then End: 30 minutes.
-  for (const said of ['Orchestrator', 'Opus 5.6 · high', '1 of 5', 'Estimated end', '08:30', '9.40 $']) expect(texts).toContain(said)
+  for (const said of ['Orchestrator', 'Opus 5.6 · high', '1 of 5', 'Plan ends', '08:30', '9.40 $']) expect(texts).toContain(said)
 })
 
 test('each task has a row with its number, its worker and its state', () => {
   const texts = textsOf(sourceOf())
-  for (const said of ['Orders', '1 · A · delivered', '2 · B · to do again', '3 · A · at work', '4 · waits for 2', '5 · waits for 3, 4']) expect(texts).toContain(said)
+  for (const said of ['Orders', '1 · A · delivered', '2 · B · to do again · ends ~08:10', '3 · A · at work · ends ~08:06', '4 · waits for 2 · ends ~08:20', '5 · waits for 3, 4 · ends ~08:30']) expect(texts).toContain(said)
 })
+
+for (const [lang, words] of Object.entries({ en: ['ends', 'longer than usual', 'after 3', 'Plan ends'], it: ['fine', 'più lungo del solito', 'dopo il 3', 'Fine del piano'] } as const)) {
+  const locale = lang === 'it' ? 'it' : 'en'
+  const [ends, late, after, planEnds] = words
+
+  test(`${lang}: a recent trail cannot change the paced ends on the worker card`, () => {
+    const tasks = [task('Count orders'), task('Export', [1]), task('Report', [1])]
+    const runs = [run('a', 'Count orders', { startedAt: AT - 60 * MIN, count: '2/5' })]
+    const at = AT + 4 * MIN + 55_000
+    const did = trail({ spans: [{ kind: 'edit', from: at - MIN, to: at - 2000 }] })
+    const board = sourceOf({ tasks, runs }, 430, LOOKS[locale], at)
+    const card = workerCard({ tasks, runs, durations: TIMES, worker: 'a', numbers: {}, trailOf: () => did }, 430,
+      { ...PLAIN, words: { ...CIRCUIT_WORDS[locale], ...CARD_WORDS[locale] } }, at)
+
+    // At 08:00, two steps took 60 minutes. Three more take 90, then both dependents take 10 each.
+    expect(textsOf(board).filter(t => t.includes(`${ends} ~`)).map(t => t.slice(-5))).toEqual(['09:30', '09:40', '09:40'])
+    // The time left is counted from the card's own present, 08:04:53, which its bars follow.
+    expect(textsOf(card?.source ?? '').filter(t => t.includes(`${ends} ~`) || t.endsWith(' estimate') || t.endsWith(' stima'))).toEqual([
+      locale === 'it' ? 'fine ~09:30 · tra 1 h 25 min' : 'ends ~09:30 · in 1 h 25 min', `${ends} ~09:40`, `${ends} ~09:40`,
+    ])
+    expect(card?.source).toContain('height="14" fill="#4fd69c" class="wc-now"')
+  })
+
+  for (const W of WIDTHS) test(`${lang} at ${W} px: Gantt rows keep their whole end or blocker`, () => {
+    const tasks = [task('Orders'), task('Export', [1]), task('Overdue'), task('Publish', [2, 3]), task('Report', [4]), task('Delivered')]
+    const runs = [run('b', 'Orders'), run('a', 'Overdue', { startedAt: AT - 20 * MIN }), run('c', 'Delivered', done(-18, -12))]
+    const source = sourceOf({ tasks, runs }, W, LOOKS[locale])
+    const rows = textsOf(source).filter(t => /^[1-6] ·/.test(t))
+
+    expect(rows.map(t => t.split(' · ')[0])).toEqual(['1', '2', '3', '4', '5', '6'])
+    expect(rows.slice(0, 5).map((t, i) => t.endsWith([`${ends} ~08:06`, `${ends} ~08:16`, late, after, after][i] ?? ''))).toEqual([true, true, true, true, true])
+    expect(rows[5]).not.toContain(`${ends} ~`)
+    expect(textsOf(source)).not.toContain(planEnds)
+    expect(dashedOf(source)).toHaveLength(5)
+    expect(troubles(source, W)).toEqual([])
+    expect(source.length).toBeLessThanOrEqual(SOURCE_LIMIT)
+  })
+}
 
 test('what happened is solid up to now, what is to come is dashed from now on', () => {
   const source = sourceOf()
@@ -106,7 +145,7 @@ test('work outside the plan has its row, with no number and nothing foreseen; it
   expect(textsOf(source)).toContain('A · error')
   expect(textsOf(source)).toContain('B · at work')
   expect(dashedOf(source)).toEqual([])
-  expect(textsOf(source)).not.toContain('Estimated end')
+  expect(textsOf(source)).not.toContain('Plan ends')
   expect(textsOf(sourceOf({ tasks: [], runs: [] }))).toContain('Nothing to show yet')
 })
 
@@ -162,7 +201,8 @@ test('the source is the same within a minute, and the next minute moves it', () 
 
 test('what moves follows neither the clock nor a count, and lies over the bar of what is at work alone', () => {
   const counted = RUNS.map(r => ({ ...r, note: 'half way', count: '2/3' }))
-  expect(actorsOf({}, 0, LOOK, AT + 7 * MIN)).toBe(actorsOf())
+  const later = AT + 5 * MIN
+  expect(actorsOf({}, 0, LOOK, later)).toBe(actorsOf())
   expect(actorsOf({ runs: counted })).toBe(actorsOf())
   expect(actorsOf().match(/class="gt-live"/g)).toHaveLength(1)
   expect(sourceOf()).not.toContain('gt-live')
@@ -180,7 +220,7 @@ for (const W of WIDTHS) test(`at ${W} px the times of the start and of the end a
     'just started': { tasks: PLAN.slice(0, 3), runs: [run('a', 'Orders', { startedAt: AT - 5000 })] },
     'in the middle': {},
     'near the end': { tasks: PLAN.slice(0, 1), runs: [run('a', 'Orders', { startedAt: AT - 9 * MIN })] },
-    'a long one near the end': { tasks: PLAN.slice(0, 2), runs: [run('a', 'Orders', { startedAt: AT - 400 * MIN }), run('b', 'Prices', { startedAt: AT - 9 * MIN })] },
+    'a long one near the end': { tasks: PLAN.slice(0, 2), durations: { careful: [401 * MIN] }, runs: [run('a', 'Orders', { startedAt: AT - 400 * MIN }), run('b', 'Prices', { startedAt: AT - 9 * MIN })] },
   }
   for (const [name, over] of Object.entries(plans)) {
     const source = sourceOf(over, W)
@@ -189,7 +229,7 @@ for (const W of WIDTHS) test(`at ${W} px the times of the start and of the end a
     const above = labelsOf(source).filter(l => l.y === line).map(l => l.text)
     expect([name, above.includes(PLAIN.clock(start))]).toEqual([name, true])
     // The header says it too.
-    const end = textsOf(source)[textsOf(source).indexOf('Estimated end') + 1]!
+    const end = textsOf(source)[textsOf(source).indexOf('Plan ends') + 1]!
     expect([name, textsOf(source).filter(t => t === end).length]).toEqual([name, 2])
     expect(troubles(source, W)).toEqual([])
   }

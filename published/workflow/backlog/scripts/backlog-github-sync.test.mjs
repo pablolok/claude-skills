@@ -163,6 +163,17 @@ test("issueBodyFor omits doc link when Doc is —", () => {
   assert.doesNotMatch(body, /blob\/main/);
 });
 
+test("the GitHub mirror produces the same body with or without Spent in the register", () => {
+  const card = "## Open\n\n## BKLG-001 — Measured\n- **Summary**: Read the input.\n  Handle empty rows too.\n";
+  const [unmeasured] = parseOpenEntries(card);
+  const [measured] = parseOpenEntries(`${card}- **Spent**: 45 min · $3.20\n`);
+  assert.equal(measured.fields.Spent, "45 min · $3.20");
+  assert.equal(measured.fields.Summary, "Read the input. Handle empty rows too.");
+  const body = issueBodyFor(measured, "owner/project");
+  assert.match(body, /^Read the input\. Handle empty rows too\./);
+  assert.equal(body, issueBodyFor(unmeasured, "owner/project"));
+});
+
 test("repoFromRemote reads https and ssh GitHub remotes, and nothing else", () => {
   assert.equal(repoFromRemote("https://github.com/acme/widgets.git"), "acme/widgets");
   assert.equal(repoFromRemote("git@github.com:acme/widgets.git\n"), "acme/widgets");
