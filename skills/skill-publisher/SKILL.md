@@ -130,22 +130,32 @@ python tag_published.py --push
   run the project's checks and read the versions back.
 - **Never silent about what stays behind**: a place not moved is named with both versions and the reason (not picked, a
   check that fails on the newer version, a config key an older copy refuses).
+- **Compare every plugin, not only the ones just published**: each `pablolok-skills` line of `claude plugin list --json`
+  against the version in `published/*/<plugin>/metadata.json`. A release rolled out only in part shows up nowhere else.
 - **This machine**: `claude plugin marketplace update pablolok-skills`, then
   `claude plugin update <skill>@pablolok-skills` (first time: `claude plugin install <skill>@pablolok-skills
-  --scope user`). An open session keeps what it loaded at start: the new version is there after a restart
-  (`/compact` and `/reload-plugins` are not one). Install the new plugin before removing an old copy of the same
-  skill, never the other way. `claude plugin list --json` has **one entry per scope and per project**: update each
-  one that matters (`--scope user`, and the project's own by running the command in its folder without `--scope`,
-  which otherwise can pick another project), and read the versions back from the list.
-- **claude.ai and the Desktop app**: the marketplace syncs from GitHub on its own; to force it, *Customize → Plugins
-  → Add → Manage marketplaces → ⋮ → Check for updates*. A warning there (a description too long) means the plugin
-  was synced without that part: fix it here and publish again. The Desktop app keeps **its own copy** of each
-  plugin, apart from `~/.claude/plugins` (under `Claude-Data/<id>/rpm/…/plugin_*`, its `metadata.json` holds the
-  version): the sync updates the marketplace, and the copy follows only after the app is quit from its tray icon and
-  reopened. A mod's command in the Desktop app runs from that copy, so confirm the version there before testing it.
+  --scope user`). No restart is needed, whatever the command prints: the Desktop app reloads its open sessions by
+  itself when an installed plugin changes, and `/reload-plugins` does it in a session that did not (a terminal one).
+  Install the new plugin before removing an old copy of the same skill, never the other way.
+  `claude plugin list --json` has **one entry per scope and per project**: update each one that matters
+  (`--scope user`, and the project's own by running the command in its folder without `--scope`, which otherwise can
+  pick another project), and read the versions back from the list.
+- **claude.ai and the Desktop app**: only for a plugin also installed on the claude.ai account. The marketplace is meant
+  to sync from GitHub on its own, but it can stop without an error: "Synced" there only says that the last sync worked,
+  so compare its commit, or the versions below, with `main` after every push. When it is behind, tell the person: they
+  open *Customize → Plugins → Add → Manage marketplaces → ⋮ → Check for updates* (those pages are theirs, a browser
+  tool cannot use them). A warning there (a description too long) means the plugin was synced without that part: fix
+  it here and publish again. The Desktop app keeps **its own copy** of each such plugin, apart from
+  `~/.claude/plugins` (under `Claude-Data/<id>/rpm/…/plugin_*`, its `metadata.json` holds the version). Once
+  claude.ai is up to date the copy follows by itself, without a restart: the app looks for newer versions about once
+  an hour (`RemotePluginManager` in its `main.log`; the "quick" passes in between skip them, and
+  `/reload-plugins` downloads nothing). A plugin's command or skill in the Desktop app runs from that copy even when
+  the user-scope one is newer, so confirm the version there before testing it. A plugin installed both on the account
+  and on the machine is worth pointing out: with the machine's copy alone there is no sync to wait for, but the skill
+  is then missing from claude.ai chats.
 - **A new config key** (a skill that rejects unknown keys, like `backlog`'s `.claude/backlog.json`) goes into a project
   only once every copy that reads it is at the new version, the Desktop app's included: an older copy refuses the
-  whole file and its gates and dashboard stop. The person may not restart for hours; until then the key stays out.
+  whole file and its gates and dashboard stop. That copy can lag by hours or days; until then the key stays out.
 - **Projects on plugins**: a project declares the plugins it needs in its `.claude/settings.json`
   (`extraKnownMarketplaces` + `enabledPlugins`); whoever trusts the folder in an interactive session is offered them.
   A cloud session never shows that trust dialog, so it installs none of them, and a plugin floats with the

@@ -43,8 +43,8 @@ A plugin skill is named `<plugin>:<skill>` inside a session (e.g. `backlog:backl
 Any change to a skill — an edit, a new skill, a lesson from `skill-retrospective` — follows
 `skills/skill-publisher/SKILL.md` end to end: edit the source (generic, English, description ≤ 500 characters),
 `automate_publish.py`, the suite and the checks, commit, push, `tag_published.py --push`, then roll it out
-(`claude plugin update`, a restart, the projects' launchers). Never edit `published/`, the marketplace or an installed
-copy by hand.
+(`claude plugin update`, the Desktop app's copy, the projects' launchers). Never edit `published/`, the marketplace or
+an installed copy by hand.
 
 ## Skill Retrospective On This Repo
 
