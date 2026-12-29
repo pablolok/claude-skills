@@ -1,0 +1,56 @@
+import { expect, test } from 'claude-code/testing'
+
+import { blank, gridOf } from './zones'
+import type { Zone } from './zones'
+
+const zone = (key: string, x: number, y: number, w: number, h: number): Zone => ({ key, label: key, x, y, w, h })
+/** Where a surface that stacks the grid's pieces puts each zone, as key: x, y, width, height. */
+const placed = (zones: Zone[]): Record<string, number[]> => {
+  const out: Record<string, number[]> = {}
+  let y = 0
+  for (const row of gridOf(zones)) {
+    y += row.before
+    let x = 0
+    for (const cell of row.cells) {
+      x += cell.before
+      out[cell.zone.key] = [x, y + cell.above, cell.w, cell.h]
+      x += cell.w
+    }
+    y += Math.max(...row.cells.map(c => c.above + c.h))
+  }
+  return out
+}
+
+test('zones side by side share a row, in the order they stand', () => {
+  const zones = [zone('b', 220, 80, 170, 94), zone('a', 24, 80, 170, 94)]
+  expect(gridOf(zones)).toHaveLength(1)
+  expect(placed(zones)).toEqual({ a: [24, 80, 170, 94], b: [220, 80, 170, 94] })
+})
+
+test('rows one under the other keep the space between them', () => {
+  expect(placed([zone('lead', 4, 8, 332, 52), zone('a', 24, 90, 296, 94), zone('b', 24, 208, 296, 36)]))
+    .toEqual({ lead: [4, 8, 332, 52], a: [24, 90, 296, 94], b: [24, 208, 296, 36] })
+})
+
+test('zones of different heights in one row each keep their own place, and the next row starts under the tallest', () => {
+  expect(placed([zone('tall', 0, 10, 50, 90), zone('low', 60, 40, 50, 20), zone('under', 0, 100, 50, 10)]))
+    .toEqual({ tall: [0, 10, 50, 90], low: [60, 40, 50, 20], under: [0, 100, 50, 10] })
+})
+
+test('zones that touch the edges and each other need no space', () => {
+  const rows = gridOf([zone('a', 0, 0, 100, 38), zone('b', 100, 0, 100, 38), zone('c', 0, 38, 200, 38)])
+  expect(rows.map(r => [r.before, r.cells.map(c => [c.zone.key, c.before, c.above])])).toEqual([[0, [['a', 0, 0], ['b', 0, 0]]], [0, [['c', 0, 0]]]])
+})
+
+test('with no zones there is nothing to lay', () => {
+  expect(gridOf([])).toEqual([])
+})
+
+test('parts of a pixel are rounded at the edges, so that they never add up along a row', () => {
+  const third = 200 / 3
+  expect(placed([0, 1, 2].map(i => zone(`z${i}`, i * third, 0, third, 10.4)))).toEqual({ z0: [0, 0, 67, 10], z1: [67, 0, 66, 10], z2: [133, 0, 67, 10] })
+})
+
+test('a blank is a transparent image of exactly its size', () => {
+  expect(blank(24, 90)).toBe('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="90" viewBox="0 0 24 90"><rect width="24" height="90" fill-opacity="0"/></svg>')
+})

@@ -12,12 +12,53 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
   minutes with work running the app uses no more CPU than with the list (in a browser, 15 s a run: 6% more in classic, half in christmas)
 - **Real panel**: [[BKLG-001]] P3 — in a real flow a new worker walks out of the orchestrator, a reused one walks from its last
   chip, letters go both ways, and all is still two seconds later, also when the last worker has ended
+- **Real panel**: [[BKLG-001]] P3b — nothing jumps while the panel redraws; a new worker arrives in its egg, which opens at the chip
+- **Real panel**: [[BKLG-001]] P6 — a press on a chip, on a list row and on a Gantt row opens the right card, one on the orchestrator the
+  Gantt, and Back returns; the transparent buttons lie on their chips, down to the last row
+- **Desktop session**: [[BKLG-002]] P1 — a worker whose check has not passed gets its report back, at most twice, then runs it
+- **Codex run**: [[BKLG-001]] P6 — the card of a relay shows what its Codex session did
 
 ## Open
 
+## BKLG-004 — savvy-flow and savvy-progress: work from the project's backlog, when it has one
+
+- **Status**: open — wanted by the owner on 2026-12-28; waits for the worker card and Gantt of [[BKLG-001]]
+- **Priority**: medium
+- **Added**: 2026-12-28
+- **Manual**: no
+- **Architecture**: —
+- **Doc**: —
+- **Summary**: in a project whose register the `backlog` skill keeps, a flow can name the entry it works on. The Gantt then becomes that
+  entry's plan: its closed phases, the current one opened into the workers' tasks, the next ones as estimates. At the close the entry gets
+  its state, time and cost. The panel reads the register's file itself,
+  read-only, so it costs no tokens; without a register nothing changes.
+
+## BKLG-003 — savvy-progress: where the money went, and each tier's record
+
+- **Status**: open — wanted by the owner on 2026-12-28; its data starts with P6 of [[BKLG-001]]
+- **Priority**: medium
+- **Added**: 2026-12-28
+- **Manual**: no
+- **Architecture**: —
+- **Doc**: —
+- **Summary**: the cost of each task, with what was spent on further rounds, failed checks and stopped runs told apart; and per tier
+  and model, over sessions, how many tasks were accepted at the first round, with time and cost. The orchestrator gets that record in the
+  short answer it already reads when it plans, so it picks the tier on facts.
+
+## BKLG-002 — savvy-flow: a check before a worker's report, and an optional tester
+
+- **Status**: in-progress — design written on 2026-12-28; P1, the check, is proven in a command-line session and shipped in savvy-progress 1.35.0 and savvy-flow 2.6.0; the tester is on by default and the orchestrator decides which tasks get one (owner's call)
+- **Priority**: medium
+- **Added**: 2026-12-28
+- **Manual**: yes (judge the trial of P4)
+- **Architecture**: —
+- **Doc**: [spec.md](features/check-before-report/spec.md)
+- **Summary**: a report is sent back to the worker until the task's test command has passed after its last change, so a red
+  test no longer wakes the orchestrator. A tester worker, sent where the orchestrator judges it worth it, tries the change before the final review.
+
 ## BKLG-001 — savvy-progress: a Circuit view beside the list
 
-- **Status**: in-progress — design approved on 2026-12-28; P1 (history) shipped in savvy-progress 1.32.0. P2 (the Circuit view) shipped in 1.33.0, P3 (movement) in 1.34.0; none yet checked in the real panel, P4 (PC strip) is next
+- **Status**: in-progress — design approved on 2026-12-28; P1 (history) shipped in savvy-progress 1.32.0. P2 (the Circuit view) shipped in 1.33.0, P3 (movement) in 1.34.0; P3b (smooth movement, the egg) and P6 (worker card and Gantt) are shipped in 1.35.0; none yet checked in the real panel; P4 is next here
 - **Priority**: medium
 - **Added**: 2026-12-28
 - **Manual**: yes (look at the view in the real panel, in the desktop app, during a real flow)

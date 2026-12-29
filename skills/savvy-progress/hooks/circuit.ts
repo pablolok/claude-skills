@@ -1,7 +1,14 @@
 // The Circuit: the flow drawn as a board. A task is a chip, a dependency a wire, a worker the crab sitting on the
-// chip it works on. Pure: the panel hands it rows already put into words, colors and figures. Only a trip under
-// way uses the time the panel passes in.
-import { FONT, fitText, textWidth, xml } from './text'
+// chip it works on. Pure: the panel hands it rows already put into words, colors and figures. It comes as two drawings,
+// one over the other: the board, drawn again whenever a word on it changes, and the actors, all that moves. A drawing
+// that is replaced starts its movements again, so the actors change only with the flow's events, never with the time.
+import { HATCH_SECONDS, ROLL_SECONDS, rollEasing, rollTimeAt, SHELL_CSS, SHELL_STILL_CSS, SHELL_W, shellHalves, shellMarkup, shellTiming } from './egg'
+import type { Shell } from './egg'
+import { cut, joinPixels, num, rect, SOURCE_LIMIT, text as write, widthOf } from './sketch'
+import type { TextLook } from './sketch'
+import { FONT } from './text'
+import { GANTT_LABEL } from './zones'
+import type { Zone } from './zones'
 
 /** What a task or a run shows of who does it, in the list's own words. */
 type Face = { tag: string; color: string; model: string; figure: string }
@@ -51,6 +58,8 @@ export type CircuitLook = {
   words: CircuitWords
   css: string
   figure: (name: string, isWalking: boolean) => string
+  /** What a new worker arrives in. */
+  shell: Shell
 }
 
 export type Chip = Face & {
@@ -64,7 +73,9 @@ export type Chip = Face & {
   round: number
   /** The chips it waits for. */
   after: string[]
+  /** The worker's letter, and who it is, as in `CircuitRun`. */
   worker?: string
+  workerId?: string
   /** The worker is on this chip now. */
   isSeated: boolean
   isOutside: boolean
@@ -74,12 +85,11 @@ export type Mail = { worker: string; isReply: boolean; text: string }
 export type Trip = { kind: 'letter' | 'walk'; worker: string; from: string | null; to: string | null; at: number; state?: 'done' | 'failed' }
 export type Board = { chips: Chip[]; mail: Mail[]; trips: Trip[]; workers: number; reuses: number; words: CircuitWords }
 
-export const MOVE_MS = 2000
 const SECOND_MS = 1000
-const MOVE_SECONDS = MOVE_MS / SECOND_MS
-
-export const lastMoveAt = (runs: readonly Pick<CircuitRun, 'startedAt' | 'endedAt'>[]): number =>
-  runs.reduce((last, r) => Math.max(last, r.startedAt, r.endedAt ?? 0), 0)
+// A letter and a walker take as long, however far they go.
+const MOVE_SECONDS = 2
+// How long after the last event its trips are still drawn: a panel opened later than that does not play them again.
+const TRIPS_KEPT_MS = 30_000
 
 const MAIL_SHOWN = 4
 
@@ -116,7 +126,7 @@ export const boardOf = (tasks: CircuitTask[], runs: CircuitRun[], words: Circuit
     const isSeated = r.isLive && !seated.has(r.worker)
     if (isSeated) seated.add(r.worker)
     return { id, ...rest, tag: r.tag, color: r.color, model: r.model, figure: r.figure, title: r.title, state: r.state, note: r.note, count: r.count,
-      progress: r.progress, round: Math.max(r.round, own.length), worker: letter(r), isSeated }
+      progress: r.progress, round: Math.max(r.round, own.length), worker: letter(r), workerId: r.worker, isSeated }
   }
 
   const after = dependencies(tasks)
@@ -212,15 +222,15 @@ const BUS_GUTTER = 7
 const FOLD_H = 22
 const LABEL_H = 20
 const TITLE_PX = 12
-const SMALL_PX = 11
-// Bold letters run wider than the rough measure, which is of regular ones.
-const BOLD = 1.06
-const widthOf = (s: string, size: number, isBold = false): number => textWidth(s, size) * (isBold ? BOLD : 1)
+const TITLE = { size: TITLE_PX, isBold: true }
+const BOLD = { isBold: true }
 const SIDE_X = 50
 const PAD = 8
 
 const leadHeight = (W: number): number => (W < 340 ? 68 : 52)
 const isOpen = (c: Chip): boolean => c.state === 'running' || c.state === 'waiting'
+// What was delivered feeds work under way.
+const isBusyWire = (from?: Chip, to?: Chip): boolean => from?.state === 'done' && to !== undefined && isOpen(to)
 
 const busTo = (layout: Layout, b: Box): [Point, Point, Point] => {
   const x = b.x + 16
@@ -234,6 +244,15 @@ const seatOf = (layout: Layout, b: Box): Seat => b.isSlim ? { x: 6, y: 4, scale:
 const seatPoint = (layout: Layout, b: Box): Point => {
   const { x, y } = seatOf(layout, b)
   return [b.x + x, b.y + y]
+}
+
+// The middle of the crab on that seat, in the crab's own pixels.
+const CRAB_MIDDLE = { x: 15, y: 17 }
+const CRAB_FEET = { x: 15, y: 26 }
+const shellPoint = (layout: Layout, b: Box): Point => {
+  const [x, y] = seatPoint(layout, b)
+  const { scale } = seatOf(layout, b)
+  return [x + CRAB_MIDDLE.x * scale, y + CRAB_MIDDLE.y * scale]
 }
 
 const levelsOf = (chips: Chip[]): Chip[][] => {
@@ -263,7 +282,7 @@ export const layoutOf = (board: Board, W: number, isFolded: boolean): Layout => 
 
   const isDense = board.chips.length > SLIM_OVER
   const slim = new Set(isDense ? groups.filter(g => !g.some(isOpen)).flat().map(c => c.id) : [])
-  const isLong = board.chips.some(c => !slim.has(c.id) && widthOf(c.title, TITLE_PX, true) > w - SIDE_X - 6)
+  const isLong = board.chips.some(c => !slim.has(c.id) && widthOf(c.title, TITLE) > w - SIDE_X - 6)
 
   // A chip sits as near as it can under the ones it waits for.
   const col = new Map<string, number>()
@@ -357,9 +376,6 @@ export const layoutOf = (board: Board, W: number, isFolded: boolean): Layout => 
 // ---------------------------------------------------------------------------
 // Drawing.
 
-/** The longest source the panel hands over; the host refuses one over 131,072 characters. */
-export const SOURCE_LIMIT = 120_000
-
 // A wire takes at least 50 characters of the source: in fact some 280, its path twice and its two ends. The bound is
 // that loose for the plans whose delivered levels fold away with their wires.
 const WIRE_CHARS = 50
@@ -380,58 +396,43 @@ const lighten = (hex: string): string => {
   return `#${[n >> 16, (n >> 8) & 255, n & 255].map(v => Math.round(v + (255 - v) * .4).toString(16).padStart(2, '0')).join('')}`
 }
 
-const num = (v: number): string => String(Math.round(v * 10) / 10)
-const rect = (x: number, y: number, w: number, h: number, fill: string, more = ''): string =>
-  `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" fill="${fill}"${more}/>`
-
-type TextLook = { size?: number; fill?: string; isBold?: boolean; end?: string }
-const text = (x: number, y: number, s: string, { size = SMALL_PX, fill = COLOR.text, isBold = false, end = '' }: TextLook = {}): string =>
-  `<text x="${num(x)}" y="${num(y)}" font-size="${size}"${isBold ? ' font-weight="700"' : ''}${end ? ` text-anchor="${end}"` : ''} fill="${fill}">${xml(s)}</text>`
-const cut = (s: string, room: number, size = SMALL_PX, isBold = false): string => fitText(s, size, room, t => widthOf(t, size, isBold))
+const text = (x: number, y: number, s: string, { fill = COLOR.text, ...look }: TextLook = {}): string => write(x, y, s, { ...look, fill })
 const path = (points: readonly Point[]): string => `M${points.map(([x, y]) => `${num(x)} ${num(y)}`).join('L')}`
 const tick = (x: number, y: number): string => `<path d="M${num(x - 6)} ${num(y)}l4.500 4.500 8-9" fill="none" stroke="${COLOR.done}" stroke-width="2.400"/>`
 
 // A title over two lines, broken at a space when there is one.
 const twoLines = (s: string, room: number): [string, string] => {
-  if (widthOf(s, TITLE_PX, true) <= room) return [s, '']
+  if (widthOf(s, TITLE) <= room) return [s, '']
   const words = s.split(' ')
   let n = 0
-  while (n < words.length && widthOf(words.slice(0, n + 1).join(' '), TITLE_PX, true) <= room) n++
-  if (n) return [words.slice(0, n).join(' '), cut(words.slice(n).join(' '), room, TITLE_PX, true)]
+  while (n < words.length && widthOf(words.slice(0, n + 1).join(' '), TITLE) <= room) n++
+  if (n) return [words.slice(0, n).join(' '), cut(words.slice(n).join(' '), room, TITLE)]
   let k = 1
-  while (widthOf(s.slice(0, k + 1), TITLE_PX, true) <= room) k++
-  return [s.slice(0, k), cut(s.slice(k), room, TITLE_PX, true)]
+  while (widthOf(s.slice(0, k + 1), TITLE) <= room) k++
+  return [s.slice(0, k), cut(s.slice(k), room, TITLE)]
 }
 
 const badge = (x: number, y: number, letter: string): string =>
-  `<circle cx="${num(x)}" cy="${num(y)}" r="8" fill="${COLOR.badge}" stroke="${COLOR.ink}" stroke-width="1.500"/>${text(x, y + 4, letter, { size: letter.length > 1 ? 9 : SMALL_PX, fill: COLOR.ink, isBold: true, end: 'middle' })}`
-
-// A figure comes as a rect per pixel, up to 21,000 characters of them. Neighbours of one paint become one path: only
-// neighbours, since a later pixel covers an earlier one, and only solid paints (a class is a plain fill), since
-// see-through ones add up where they overlap.
-const PIXEL = '<rect x="[^"]*" y="[^"]*" width="[^"]*" height="[^"]*"'
-const SAME_PAINT = new RegExp(`${PIXEL} (fill="#(?:[\\da-fA-F]{3}){1,2}"|class="[^"]*")/>(?:${PIXEL} \\1/>)*`, 'g')
-const joinPixels = (markup: string): string => markup.replace(SAME_PAINT, (pixels: string, paint: string) => {
-  const strips: { x: number; y: number; w: number; h: number }[] = []
-  for (const [, ...box] of pixels.matchAll(/x="([^"]*)" y="([^"]*)" width="([^"]*)" height="([^"]*)"/g)) {
-    const [x = 0, y = 0, w = 0, h = 0] = box.map(Number)
-    const last = strips.at(-1)
-    if (last && last.y === y && last.h === h && last.x + last.w === x) last.w += w
-    else strips.push({ x, y, w, h })
-  }
-  return `<path d="${strips.map(s => `M${s.x} ${s.y}h${s.w}v${s.h}h-${s.w}z`).join('')}" ${paint}/>`
-})
+  `<circle cx="${num(x)}" cy="${num(y)}" r="8" fill="${COLOR.badge}" stroke="${COLOR.ink}" stroke-width="1.500"/>${text(x, y + 4, letter, { size: letter.length > 1 ? 9 : 11, fill: COLOR.ink, isBold: true, end: 'middle' })}`
 
 // An open chip's figure with its letter.
 const WALKER_W = 42
 const WALKER_H = 34
 
+// The first trip of a worker, from the orchestrator: it is born at the end of it. One sent again only walks.
+const isBirth = (trip: Trip): boolean => trip.kind === 'walk' && trip.from === null
+
+/** `seconds`: how far the trip was when the newest one started. */
 type MovingTrip = { trip: Trip; seconds: number }
 
-const movingAt = (board: Board, at: number): MovingTrip[] => {
-  const moving = board.trips.map(trip => ({ trip, seconds: Math.max(0, Math.floor((at - trip.at) / SECOND_MS)) }))
-    .filter(({ seconds }) => seconds < MOVE_SECONDS)
-  if (!moving.length) return moving
+// What was under way when the newest trip started. The time only tells when all of them are over, and they leave
+// together: any one leaving before would start the others again. The trips from before `since` were seen elsewhere.
+const movingAt = (board: Board, at: number, since: number): MovingTrip[] => {
+  const trips = board.trips.filter(t => t.at > since)
+  const newest = trips.reduce((last, t) => Math.max(last, t.at), 0)
+  if (at - newest >= TRIPS_KEPT_MS) return []
+  const moving = trips.map(trip => ({ trip, seconds: (newest - trip.at) / SECOND_MS }))
+    .filter(({ trip, seconds }) => seconds < (isBirth(trip) ? HATCH_SECONDS : MOVE_SECONDS))
   const seats = new Map(board.chips.filter(c => c.isSeated).map(c => [c.worker, c.id]))
   // Keep one walker when a worker is sent again before it lands.
   const walks = new Map<string, Trip>()
@@ -457,23 +458,33 @@ const tripWay = (trip: Trip, layout: Layout, W: number): Point[] => {
     const skip = from.row === to.row ? 1 : 0
     return [...out.slice(skip).reverse(), ...into.slice(skip)]
   }
-  // A figure is placed by its top left corner: on a line it is centered, and kept whole within the board.
-  const onLine = lineWay().map(([x, y]): Point => [Math.max(2, Math.min(W - WALKER_W - 2, x - WALKER_W / 2)), y - WALKER_H / 2])
+  // On a line what moves is centered, and kept whole within the board.
+  const within = (x: number, w: number): number => Math.max(2 + w / 2, Math.min(W - 2 - w / 2, x))
+  if (isBirth(trip)) return [...lineWay().map(([x, y]): Point => [within(x, SHELL_W * seatOf(layout, to).scale), y]), shellPoint(layout, to)]
+  // A figure is placed by its top left corner.
+  const onLine = lineWay().map(([x, y]): Point => [within(x, WALKER_W) - WALKER_W / 2, y - WALKER_H / 2])
   return [...(from ? [seatPoint(layout, from)] : []), ...onLine, seatPoint(layout, to)]
 }
 
-const tripFrames = (name: string, points: Point[], isLetter: boolean): string => {
-  const corners: { point: Point; distance: number }[] = []
+type Corner = { point: Point; distance: number }
+
+const cornersOf = (points: Point[]): Corner[] => {
+  const corners: Corner[] = []
   for (const point of points) {
     const previous = corners.at(-1)
     const step = previous ? Math.hypot(point[0] - previous.point[0], point[1] - previous.point[1]) : 0
     if (!previous || step) corners.push({ point, distance: (previous?.distance ?? 0) + step })
   }
-  const end = corners.at(-1)
-  if (!end?.distance) return ''
-  const frames = corners.map(({ point: [x, y], distance }) => {
-    const percent = Number((100 * distance / end.distance).toFixed(3))
-    return `${percent}%{transform:translate(${num(x - end.point[0])}px,${num(y - end.point[1])}px)${isLetter ? ';opacity:1' : ''}}`
+  return corners
+}
+
+// The keyframes that take a trip along its way: at one pace, or as a shell rolls.
+const tripFrames = (name: string, corners: Corner[], end: Corner, trip: Trip): string => {
+  const times = corners.map(({ distance }) => (isBirth(trip) ? rollTimeAt : Number)(distance / end.distance))
+  const frames = corners.map(({ point: [x, y] }, i) => {
+    const [time = 0, next] = times.slice(i)
+    const easing = isBirth(trip) && next !== undefined ? `;animation-timing-function:${rollEasing(time, next)}` : ''
+    return `${Number((100 * time).toFixed(3))}%{transform:translate(${num(x - end.point[0])}px,${num(y - end.point[1])}px)${trip.kind === 'letter' ? ';opacity:1' : ''}${easing}}`
   })
   return `@keyframes ${name}{${frames.join('')}}`
 }
@@ -484,44 +495,30 @@ const envelope = (color: string): string =>
 
 const DOT_DASH = 6
 const DOT_GAP = 18
+const wireEnds = (points: Point[]): string => ([points[0], points.at(-1)] as Point[])
+  .map(([x, y]) => `<circle cx="${num(x)}" cy="${num(y)}" r="3.500" fill="${COLOR.pin}" stroke="none"/>`).join('')
 const WIRE_DOTS_CSS = `.sv-wire-dots{animation:sv-dots 1s linear infinite}@keyframes sv-dots{to{stroke-dashoffset:-${DOT_DASH + DOT_GAP}}}`
 
-const draw = (board: Board, W: number, look: CircuitLook, layout: Layout, moving: MovingTrip[]): { source: string; height: number } => {
+const workerBadge = (c: Chip, { x, y, scale }: Seat): string => c.worker ? badge(x + 27 * scale, y + 26 * scale, c.worker) : ''
+
+const boardHeight = (board: Board, layout: Layout): number => layout.height + (board.mail.length ? 32 + board.mail.length * 18 : 0)
+
+const svgOf = (W: number, height: number, body: string): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${num(height)}" viewBox="0 0 ${W} ${num(height)}" font-family="${FONT}">${body}</svg>`
+
+const drawBoard = (board: Board, W: number, look: CircuitLook, layout: Layout): string => {
   const { words } = board
-  const defs = new Map<string, string>()
-  // A costume is written once, however many wear it.
-  const figure = (name: string, isWalking: boolean, x: number, y: number, scale: number): string => {
-    const id = `sv-${name}${isWalking ? '-run' : ''}`
-    if (!defs.has(id)) defs.set(id, `<g id="${id}">${joinPixels(look.figure(name, isWalking))}</g>`)
-    return `<use href="#${id}" transform="translate(${num(x)},${num(y)}) scale(${scale})"/>`
-  }
   const toneOf = (c: Chip): string => (c.state === 'running' ? lighten(c.color) : COLOR[c.state])
   const byId = new Map(board.chips.map(c => [c.id, c]))
-  const trips = moving.flatMap(move => {
-    const points = tripWay(move.trip, layout, W)
-    return points.length ? [{ ...move, points }] : []
-  })
-  const away = new Set(trips.filter(({ trip }) => trip.kind === 'walk').map(({ trip }) => trip.to))
 
-  // What a costume hangs above its crab stops at `ceiling`: under the title, or at the edge of a slim chip.
-  const under = (ceiling: number, body: string): string => {
-    const id = `sv-under-${ceiling}`
-    if (!defs.has(id)) defs.set(id, `<clipPath id="${id}"><rect x="0" y="${ceiling}" width="${W}" height="${LONG_H}"/></clipPath>`)
-    return `<g clip-path="url(#${id})">${body}</g>`
-  }
-  const workerBadge = (c: Chip, { x, y, scale }: Seat): string =>
-    c.worker ? badge(x + 27 * scale, y + 26 * scale, c.worker) : ''
-  const seatedFigure = (c: Chip, { x, y, scale, ceiling }: Seat, isWalking: boolean): string =>
-    under(ceiling, figure(c.figure, isWalking, x, y, scale))
+  // The place of a figure is left empty: the actors fill it.
   const seat = (c: Chip, b: Box): string => {
-    if (away.has(c.id)) return ''
+    if (c.isSeated) return ''
     const place = seatOf(layout, b)
     const { x, y, scale } = place
     const [cx, cy] = [x + 15 * scale, y + 14 * scale]
-    const crab = c.isSeated ? seatedFigure(c, place, isOpen(c))
-      : c.state === 'done' ? tick(cx, cy)
-      : `<circle cx="${num(cx)}" cy="${num(cy)}" r="${num(11 * scale)}" fill="none" stroke="${toneOf(c)}" stroke-dasharray="4 4"/>`
-    return crab + workerBadge(c, place)
+    return (c.state === 'done' ? tick(cx, cy)
+      : `<circle cx="${num(cx)}" cy="${num(cy)}" r="${num(11 * scale)}" fill="none" stroke="${toneOf(c)}" stroke-dasharray="4 4"/>`) + workerBadge(c, place)
   }
 
   const chip = (c: Chip, b: Box): string => {
@@ -534,19 +531,19 @@ const draw = (board: Board, W: number, look: CircuitLook, layout: Layout, moving
     if (b.isSlim) {
       const isTicked = c.state === 'done' && c.isSeated
       const title = [c.n ? `${c.n}.` : '', c.title].filter(Boolean).join(' ')
-      g += seat(c, b) + text(44, 15, cut(title, b.w - 44 - (isTicked ? 26 : 6), TITLE_PX), { size: TITLE_PX, fill: strong })
+      g += seat(c, b) + text(44, 15, cut(title, b.w - 44 - (isTicked ? 26 : 6), { size: TITLE_PX }), { size: TITLE_PX, fill: strong })
         + text(44, 29, cut([c.model, round].filter(Boolean).join(' · '), b.w - 50), { fill: model }) + (isTicked ? tick(b.w - 14, 14) : '')
     } else {
       const down = layout.isLong ? 16 : 0
       const room = b.w - SIDE_X - 6
-      const countW = c.count ? widthOf(c.count, SMALL_PX, true) + 8 : 0
-      g += text(PAD, 17, cut([c.n, c.tag].filter(Boolean).join(' · '), b.w - 2 * PAD - countW, SMALL_PX, true), { fill: isPlanned ? COLOR.quiet : lighten(c.color), isBold: true })
+      const countW = c.count ? widthOf(c.count, BOLD) + 8 : 0
+      g += text(PAD, 17, cut([c.n, c.tag].filter(Boolean).join(' · '), b.w - 2 * PAD - countW, BOLD), { fill: isPlanned ? COLOR.quiet : lighten(c.color), isBold: true })
       if (c.count) g += text(b.w - PAD, 17, c.count, { fill: strong, isBold: true, end: 'end' })
-      const title = { size: TITLE_PX, fill: strong, isBold: true }
+      const title = { ...TITLE, fill: strong }
       if (layout.isLong) {
         const [first, second] = twoLines(c.title, b.w - 2 * PAD)
         g += text(PAD, 34, first, title) + (second ? text(PAD, 49, second, title) : '')
-      } else g += text(SIDE_X, 35, cut(c.title, room, TITLE_PX, true), title)
+      } else g += text(SIDE_X, 35, cut(c.title, room, TITLE), title)
       g += seat(c, b)
       g += text(SIDE_X, 51 + down, cut([round, c.note].filter(Boolean).join(' · '), room), { fill: c.state === 'failed' ? COLOR.failed : isPlanned ? COLOR.quiet : COLOR.text })
       if (!isPlanned) g += rect(SIDE_X, 60 + down, room, 5, COLOR.track, ' rx="2"') + (c.progress ? rect(SIDE_X, 60 + down, room * c.progress, 5, tone, ' rx="2"') : '')
@@ -557,7 +554,7 @@ const draw = (board: Board, W: number, look: CircuitLook, layout: Layout, moving
 
   // The board: its dots, the orchestrator's lines, the wires, then what sits on them.
   const mailY = layout.height
-  const height = mailY + (board.mail.length ? 32 + board.mail.length * 18 : 0)
+  const height = boardHeight(board, layout)
   const leadH = leadHeight(W)
   let dots = ''
   for (let i = 0; i < mailY / 9; i++) dots += `M${(i * 73 + 9) % W} ${(i * 47 + 11) % Math.max(1, Math.round(mailY))}h2`
@@ -567,26 +564,19 @@ const draw = (board: Board, W: number, look: CircuitLook, layout: Layout, moving
     return `M${x} ${num(y)}H${num(turn)}V${num(top)}`
   }).join('')
   let wires = ''
-  let hasWireDots = false
   for (const { from, to, points, halo } of layout.wires) {
     const [source, target] = [byId.get(from), byId.get(to)]
     if (!source || !target) continue
     const isReady = source.state === 'done'
-    const isBusy = isReady && isOpen(target)
     const d = path(points)
-    wires += `${halo ? `<path d="${d}" stroke="${COLOR.board}" stroke-width="${num(halo)}"/>` : ''}<path d="${d}" stroke="${isReady ? lighten(source.color) : COLOR.idle}" stroke-width="${isBusy ? WIRE_BUSY : WIRE}"${isReady ? '' : ' stroke-dasharray="5 5"'}/>`
-    if (isBusy) {
-      hasWireDots = true
-      wires += `<path class="sv-wire-dots" d="${d}" stroke="${COLOR.strong}" stroke-width="${WIRE}" stroke-dasharray="${DOT_DASH} ${DOT_GAP}" stroke-linecap="round"/>`
-    }
-    for (const [x, y] of [points[0], points.at(-1)] as Point[]) wires += `<circle cx="${num(x)}" cy="${num(y)}" r="3.500" fill="${COLOR.pin}" stroke="none"/>`
+    wires += `${halo ? `<path d="${d}" stroke="${COLOR.board}" stroke-width="${num(halo)}"/>` : ''}<path d="${d}" stroke="${isReady ? lighten(source.color) : COLOR.idle}" stroke-width="${isBusyWire(source, target) ? WIRE_BUSY : WIRE}"${isReady ? '' : ' stroke-dasharray="5 5"'}/>`
+    wires += wireEnds(points)
   }
 
   const delivered = board.chips.filter(c => c.state === 'done').length
-  const isBusy = board.chips.some(isOpen)
-  const nameW = widthOf(words.lead, 13, true)
+  const nameW = widthOf(words.lead, { size: 13, isBold: true })
   const tally = words.tally(delivered, board.chips.length, board.workers, board.reuses)
-  let body = rect(4, LEAD_TOP, W - 8, leadH, COLOR.leadChip, ` rx="7" stroke="${COLOR.badge}" stroke-width="1.200"`) + figure('other', isBusy, 14, LEAD_TOP + (leadH - 34) / 2, 1.2)
+  let body = rect(4, LEAD_TOP, W - 8, leadH, COLOR.leadChip, ` rx="7" stroke="${COLOR.badge}" stroke-width="1.200"`)
     + text(62, LEAD_TOP + 21, words.lead, { size: 13, fill: COLOR.strong, isBold: true })
   if (W < 340) body += text(62, LEAD_TOP + 38, cut(look.lead, W - 74), { fill: COLOR.model }) + text(62, LEAD_TOP + 55, cut(tally, W - 74))
   else body += text(62 + nameW + 10, LEAD_TOP + 21, cut(look.lead, W - 84 - nameW), { fill: COLOR.model }) + text(62, LEAD_TOP + 39, cut(tally, W - 74))
@@ -596,53 +586,117 @@ const draw = (board: Board, W: number, look: CircuitLook, layout: Layout, moving
     const b = layout.boxes.get(c.id)
     if (b) body += chip(c, b)
   }
-  let tripCss = ''
-  for (const [i, { trip, seconds, points }] of trips.entries()) {
-    const name = `sv-t${i}`
-    const isLetter = trip.kind === 'letter'
-    const end = points.at(-1)
-    if (!end) continue
-    let [x, y] = end
-    let content: string
-    if (isLetter) content = envelope(trip.state ? COLOR[trip.state] : COLOR.badge)
-    else {
-      const b = trip.to === null ? undefined : layout.boxes.get(trip.to)
-      const c = trip.to === null ? undefined : byId.get(trip.to)
-      if (!b || !c) continue
-      const place = seatOf(layout, b)
-      x = b.x
-      y = b.y
-      content = seatedFigure(c, place, true) + workerBadge(c, place)
-    }
-    tripCss += tripFrames(name, points, isLetter)
-    // The animation's transform belongs one group inside the position at rest.
-    body += `<g transform="translate(${num(x)},${num(y)})"><g class="sv-trip"${isLetter ? ' opacity="0"' : ''} style="animation:${name} ${MOVE_SECONDS}s linear ${-seconds}s backwards">${content}</g></g>`
-  }
   if (board.mail.length) {
     body += rect(0, mailY, W, height - mailY, '#0a0e14') + text(12, mailY + 18, words.messages, { fill: COLOR.strong, isBold: true })
     board.mail.forEach((m, i) => {
       const [from, to] = m.isReply ? [m.worker, words.lead] : [words.lead, m.worker]
       const [route, y] = [`${from} → ${to}`, mailY + 37 + i * 18]
-      const x = 12 + widthOf(`${words.lead} → ${m.worker}`, SMALL_PX, true) + 10
+      const x = 12 + widthOf(`${words.lead} → ${m.worker}`, BOLD) + 10
       body += text(12, y, route, { fill: m.isReply ? COLOR.pin : COLOR.model, isBold: true }) + text(x, y, cut(m.text, W - x - 10))
     })
   }
-  const reduced = `${tripCss ? '.sv-trip{animation:none!important}' : ''}${hasWireDots ? '.sv-wire-dots{animation:none;display:none}' : ''}`
-  const motionCss = reduced ? `<style>${hasWireDots ? WIRE_DOTS_CSS : ''}${tripCss}@media (prefers-reduced-motion: reduce){${reduced}}</style>` : ''
-  const source = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${num(height)}" viewBox="0 0 ${W} ${num(height)}" font-family="${FONT}">${look.css}${motionCss}`
-    + `<defs><clipPath id="sv-board"><rect width="${W}" height="${num(height)}" rx="8"/></clipPath>${[...defs.values()].join('')}</defs><g clip-path="url(#sv-board)">`
-    + `${rect(0, 0, W, height, COLOR.board)}<g fill="none" stroke-linejoin="round"><path d="${dots}" stroke="${COLOR.dot}" stroke-width="2"/><path d="${bus}" stroke="${COLOR.bus}" stroke-width="1.500"/>${wires}</g>${body}</g></svg>`
-  return { source, height }
+  return svgOf(W, height, `<defs><clipPath id="sv-board"><rect width="${W}" height="${num(height)}" rx="8"/></clipPath></defs><g clip-path="url(#sv-board)">`
+    + `${rect(0, 0, W, height, COLOR.board)}<g fill="none" stroke-linejoin="round"><path d="${dots}" stroke="${COLOR.dot}" stroke-width="2"/><path d="${bus}" stroke="${COLOR.bus}" stroke-width="1.500"/>${wires}</g>${body}</g>`)
 }
 
-/** The board as an SVG `W` wide: its finished levels folded when it is too long, null when it still is. */
-export const circuit = (board: Board, W: number, look: CircuitLook, at: number): { source: string; height: number } | null => {
-  const moving = movingAt(board, at)
+// What moves, on no background: the dots on the busy wires, every figure with its letter, the trips. Nothing here may
+// follow a note, a count or the time.
+const drawActors = (board: Board, W: number, look: CircuitLook, layout: Layout, moving: MovingTrip[]): string => {
+  const defs = new Map<string, string>()
+  // A costume is written once, however many wear it.
+  const figure = (name: string, isWalking: boolean, x: number, y: number, scale: number): string => {
+    const id = `sv-${name}${isWalking ? '-run' : ''}`
+    if (!defs.has(id)) defs.set(id, `<g id="${id}">${joinPixels(look.figure(name, isWalking))}</g>`)
+    return `<use href="#${id}" transform="translate(${num(x)},${num(y)}) scale(${scale})"/>`
+  }
+  // What a costume hangs above its crab stops at `ceiling`: under the title, or at the edge of a slim chip.
+  const under = (ceiling: number, body: string): string => {
+    const id = `sv-under-${ceiling}`
+    if (!defs.has(id)) defs.set(id, `<clipPath id="${id}"><rect x="0" y="${ceiling}" width="${W}" height="${LONG_H}"/></clipPath>`)
+    return `<g clip-path="url(#${id})">${body}</g>`
+  }
+  const worker = (c: Chip, b: Box): string => {
+    const place = seatOf(layout, b)
+    return under(place.ceiling, figure(c.figure, isOpen(c), place.x, place.y, place.scale)) + workerBadge(c, place)
+  }
+  const shell = (c: Chip, scale: number): string => {
+    for (const [id, half] of shellHalves(look.shell, c.color, lighten(c.color))) defs.set(id, half)
+    return shellMarkup(look.shell, c.color, scale)
+  }
+  const placed = ([x, y]: Point, body: string): string => `<g transform="translate(${num(x)},${num(y)})">${body}</g>`
+
+  const byId = new Map(board.chips.map(c => [c.id, c]))
+  const busy = layout.wires.filter(({ from, to }) => isBusyWire(byId.get(from), byId.get(to)))
+  const dots = busy.map(({ points }) =>
+    `<path class="sv-wire-dots" d="${path(points)}" fill="none" stroke="${COLOR.strong}" stroke-width="${WIRE}" stroke-dasharray="${DOT_DASH} ${DOT_GAP}" stroke-linecap="round" stroke-linejoin="round"/>${wireEnds(points)}`).join('')
+
+  let css = busy.length ? WIRE_DOTS_CSS : ''
+  let still = busy.length ? '.sv-wire-dots{animation:none;display:none}' : ''
+  let travelling = ''
+  let hasShell = false
+  const away = new Set<string>()
+  for (const [i, { trip, seconds }] of moving.entries()) {
+    const corners = cornersOf(tripWay(trip, layout, W))
+    const end = corners.at(-1)
+    if (!end?.distance) continue
+    const name = `sv-t${i}`
+    // The animation's transform belongs one group inside the position at rest.
+    const delay = `${Number((-seconds).toFixed(3)) || 0}s`
+    const travels = (body: string, { duration = MOVE_SECONDS, fill = 'both', cls = 'sv-trip', more = '', style = '' } = {}): string =>
+      `<g class="${cls}"${more} style="animation:${name} ${duration}s linear ${delay} ${fill}${style}">${body}</g>`
+    if (trip.kind === 'letter') {
+      // It is gone once it is delivered: no fill after the end.
+      travelling += placed(end.point, travels(envelope(trip.state ? COLOR[trip.state] : COLOR.badge), { fill: 'backwards', more: ' opacity="0"' }))
+    } else {
+      const b = trip.to === null ? undefined : layout.boxes.get(trip.to)
+      const c = trip.to === null ? undefined : byId.get(trip.to)
+      if (!b || !c) continue
+      away.add(c.id)
+      if (isBirth(trip)) {
+        hasShell = true
+        const { x, y, scale } = seatOf(layout, b)
+        const timing = shellTiming(delay, end.distance, scale)
+        travelling += placed([b.x, b.y], `<g class="sv-born" style="transform-origin:${num(x + CRAB_FEET.x * scale)}px ${num(y + CRAB_FEET.y * scale)}px;${timing}">${worker(c, b)}</g>`)
+          + placed(end.point, travels(shell(c, scale), { duration: ROLL_SECONDS, cls: 'sv-trip sv-shell', style: `;${timing}` }))
+      } else travelling += placed([b.x, b.y], travels(worker(c, b)))
+    }
+    css += tripFrames(name, corners, end, trip)
+  }
+  if (travelling) still = `.sv-trip{animation:none!important}${hasShell ? SHELL_STILL_CSS : ''}${still}`
+  if (hasShell) css += SHELL_CSS
+
+  const lead = figure('other', board.chips.some(isOpen), 14, LEAD_TOP + (leadHeight(W) - 34) / 2, 1.2)
+  const seated = board.chips.map(c => {
+    const b = layout.boxes.get(c.id)
+    return b && c.isSeated && !away.has(c.id) ? placed([b.x, b.y], worker(c, b)) : ''
+  }).join('')
+  const motionCss = css ? `<style>${css}@media (prefers-reduced-motion: reduce){${still}}</style>` : ''
+  return svgOf(W, boardHeight(board, layout), `${look.css}${motionCss}<defs>${[...defs.values()].join('')}</defs>${dots}${lead}${seated}${travelling}`)
+}
+
+// The orchestrator opens the Gantt, each chip somebody took the card of its worker.
+const zonesOf = (board: Board, W: number, layout: Layout, words: CircuitWords): Zone[] => [
+  { key: 'lead', label: `${words.lead}: ${GANTT_LABEL}`, x: 4, y: LEAD_TOP, w: W - 8, h: leadHeight(W) },
+  ...board.chips.flatMap((c): Zone[] => {
+    const b = layout.boxes.get(c.id)
+    return b && c.workerId !== undefined ? [{ key: c.id, worker: c.workerId, label: `${c.worker}: ${c.title}`, x: b.x, y: b.y, w: b.w, h: b.h }] : []
+  }),
+]
+
+/** Two drawings of one size: the board, and over it all that moves. `zones` are the parts that open something. */
+export type CircuitDrawing = { source: string; actors: string; height: number; zones: Zone[] }
+
+/** The flow `W` wide: its finished levels folded when it is too long, null when it still is. `at` only ends the trips;
+ * those that began before `since`, when the drawing was put on the screen again, are over. */
+export const circuit = (board: Board, W: number, look: CircuitLook, at: number, since = 0): CircuitDrawing | null => {
+  const moving = movingAt(board, at, since)
   for (const isFolded of [false, true]) {
     const layout = layoutOf(board, W, isFolded)
+    const source = drawBoard(board, W, look, layout)
+    if (source.length > SOURCE_LIMIT) continue
     for (const trips of moving.length ? [moving, []] : [[]]) {
-      const drawn = draw(board, W, look, layout, trips)
-      if (drawn.source.length <= SOURCE_LIMIT) return drawn
+      const actors = drawActors(board, W, look, layout, trips)
+      if (actors.length <= SOURCE_LIMIT) return { source, actors, height: boardHeight(board, layout), zones: zonesOf(board, W, layout, look.words) }
     }
   }
   return null

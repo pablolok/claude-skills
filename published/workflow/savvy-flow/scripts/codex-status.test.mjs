@@ -381,3 +381,67 @@ test('the --snapshot entry point never accesses stdin', async t => {
     get input() { throw new Error('snapshot must not access stdin') } })
   assert.deepEqual(JSON.parse(await readFile(join(dir, 'snapshot.json'), 'utf8')).rateLimits, tailLimits)
 })
+
+const command = (type, text, over = {}) => ({ type, item: { type: 'command_execution', command: text, ...over } })
+const after = events => events.reduce((status, [event, at]) => applyEvent(status, event, at), initialStatus())
+
+test('a command is reported with its times once it ends', () => {
+  const status = after([[command('item.started', 'bun test a.ts'), 100], [command('item.completed', 'bun test a.ts', { exit_code: 0 }), 200]])
+  assert.deepEqual(status.actions, [{ seq: 1, kind: 'cmd', what: 'bun test a.ts', from: 100, to: 200 }])
+})
+
+test('a command still running has no end, beside one that failed', () => {
+  const status = after([[command('item.started', 'bun test'), 100], [command('item.started', 'git status'), 150],
+    [command('item.completed', 'git status', { exit_code: 128 }), 200]])
+  assert.deepEqual(status.actions, [{ seq: 1, kind: 'cmd', what: 'bun test', from: 100 },
+    { seq: 2, kind: 'cmd', what: 'git status', from: 150, to: 200, failed: true }])
+})
+
+test('a patch reports at most ten of its paths', () => {
+  const changes = Array.from({ length: 12 }, (_, i) => ({ path: `/repo/src/f${i}.ts`, kind: 'update' }))
+  const status = after([[{ type: 'item.completed', item: { type: 'file_change', status: 'completed', changes } }, 100]])
+  assert.deepEqual(status.actions, [{ seq: 1, kind: 'edit', from: 100, to: 100,
+    what: ['f0', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9'].map(name => `/repo/src/${name}.ts`) }])
+})
+
+test('a malformed item is no action and does not stop the ones after it', () => {
+  const status = after([[{ type: 'item.completed' }, 100], [{ type: 'item.completed', item: { type: 'file_change', changes: [null, { path: 3 }] } }, 200],
+    [command('item.completed', 'git status'), 300]])
+  assert.deepEqual(status.actions.map(({ seq, what }) => [seq, what]), [[1, []], [2, 'git status']])
+})
+
+test('a reported command is out of its shell, its lines kept, and cut at 300 characters', () => {
+  const what = text => after([[command('item.completed', text), 100]]).actions[0].what
+  assert.equal(what(`"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command 'git status'`), 'git status')
+  assert.equal(what(`bash -lc "git commit -m \\"a; b\\""`), 'git commit -m "a; b"')
+  assert.equal(what(`bash -lc 'echo '"'"'a'"'"' && npm test'`), `echo 'a' && npm test`)
+  assert.equal(what("bash -lc 'cat <<EOF\nbody\nEOF\nnpm test'"), 'cat <<EOF\nbody\nEOF\nnpm test')
+  assert.equal(what('x'.repeat(301)), 'x'.repeat(300))
+})
+
+test('the oldest action goes when there are more than forty, and the count goes on', () => {
+  const status = after(Array.from({ length: 45 }, (_, i) => [command('item.completed', `run ${i}`), i]))
+  assert.equal(status.actions.length, 40)
+  assert.deepEqual([status.actions[0].seq, status.actions.at(-1).seq], [6, 45])
+})
+
+test('actions that do not fit the snapshot leave it, the oldest first', async t => {
+  const path = join(await directory(t), 'full.json')
+  const status = after(Array.from({ length: 40 }, (_, i) => [command('item.completed', `${i} ${'\u20ac'.repeat(300)}`), i]))
+  await atomicStatus(path, status)
+  const text = await readFile(path, 'utf8')
+  const { actions, ...rest } = JSON.parse(text)
+  assert.ok(Buffer.byteLength(text) <= STATUS_MAX_BYTES)
+  assert.ok(actions.length > 10 && actions.length < 40)
+  assert.deepEqual(actions, status.actions.slice(-actions.length))
+  assert.equal(rest.state, 'running')
+})
+
+test('a resumed Codex session reports only the actions of its own run', async t => {
+  const dir = await directory(t)
+  const run = text => `${JSON.stringify({ type: 'thread.started', thread_id: 'session' })}\n${JSON.stringify(command('item.completed', text))}\n${completed(tokens)}`
+  await runStatus('first', { directory: dir, input: input(run('bun test')), output: null })
+  const resumed = await runStatus('second', { directory: dir, input: input(run('git status')), output: null })
+  assert.deepEqual(resumed.actions.map(({ seq, what }) => [seq, what]), [[1, 'git status']])
+  assert.equal(resumed.totalTokenUsage.input_tokens, 200)
+})

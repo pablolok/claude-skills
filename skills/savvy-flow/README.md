@@ -94,7 +94,8 @@ separate. It finds the savvy-flow root through `CLAUDE_PLUGIN_ROOT` when availab
 resume, declares a new safe `codexStatus` name through `step` without `done`. JSON events pass through to the relay's
 log, while an atomic snapshot of at most 16 KiB in `~/.codex/savvy-status/<name>.json` updates about once a second.
 It reports session id, model, running/done/failed, an actual action of at most 60 characters, cumulative usage,
-optional plan windows and update time. EOF before completion records failure. A repeated name is rejected.
+optional plan windows and update time, and in `actions` the last 40 commands (cut at 300 characters) and patches (up
+to 10 paths) with their times, the oldest dropped first when the snapshot would not fit. EOF before completion records failure. A repeated name is rejected.
 
 `turn.completed.usage` is added to the session's prior instrumented snapshots, so resumes keep a cumulative total
 and savvy-progress counts that session once. Usage before instrumentation cannot be recovered. Cached input is

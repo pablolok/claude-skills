@@ -1,9 +1,10 @@
 import { expect, test } from 'claude-code/testing'
 
-import { boardOf, circuit, isDrawable, lastMoveAt, layoutOf, SOURCE_LIMIT } from './circuit'
+import { boardOf, circuit, isDrawable, layoutOf } from './circuit'
 import type { CircuitLook, CircuitRun, CircuitTask, CircuitWords } from './circuit'
 import { DRESSES } from './themes'
 import { figureCss, figureSvg } from './register'
+import { SOURCE_LIMIT } from './sketch'
 import { textWidth } from './text'
 
 const WORDS: CircuitWords = {
@@ -11,14 +12,16 @@ const WORDS: CircuitWords = {
   waitsFor: tasks => `waits for ${tasks}`, folded: n => `${n} finished`, tally: (done, all, workers, reuses) => `${done}/${all} delivered · ${workers} workers · ${reuses} reuses`,
   task: 'new task', again: 'another round', delivered: 'delivered', failed: 'failed',
 }
-const LOOK: CircuitLook = { lead: 'Opus 5.5 · high', words: WORDS, css: figureCss(null), figure: (name, isWalking) => figureSvg(name, null, isWalking, 1) }
+const LOOK: CircuitLook = { lead: 'Opus 5.5 · high', words: WORDS, css: figureCss(null), shell: 'egg',
+  figure: (name, isWalking) => figureSvg(name, null, isWalking, 1) }
 const FACE = { tag: 'careful', color: '#BA7517', model: 'Opus 5.5 · high', figure: 'careful' }
 
 const task = (title: string, after: number[] = [], over: Partial<CircuitTask> = {}): CircuitTask => ({ ...FACE, key: title.toLowerCase(), title, after, ...over })
 const run = (worker: string, title: string, over: Partial<CircuitRun> = {}): CircuitRun => ({
   ...FACE, key: title.toLowerCase(), title, worker, isLive: true, state: 'running', startedAt: 1000, round: 1, note: '', count: '', progress: null, ...over })
 const DONE = { state: 'done', startedAt: 1000, endedAt: 5000, note: 'delivered', progress: 1 } as const
-const STILL = 20_000
+// Long after the last event: nothing is under way.
+const STILL = 60_000
 
 const PLAN = [task('Orders'), task('Export', [1]), task('Guide', [1, 2])]
 const chipsOf = (tasks: CircuitTask[], runs: CircuitRun[]) => boardOf(tasks, runs, WORDS).chips
@@ -117,12 +120,6 @@ test('new work outside the plan stays on the worker chip, and a dropped task kee
   ])
 })
 
-test('the last move is the latest start or end anywhere in the rows', () => {
-  expect(lastMoveAt([])).toBe(0)
-  expect(lastMoveAt([run('w', 'Orders', { ...DONE, isLive: false }), run('v', 'Guide', { startedAt: 4000 })])).toBe(5000)
-  expect(lastMoveAt([run('w', 'Orders', DONE), run('v', 'Guide', { startedAt: 6000 })])).toBe(6000)
-})
-
 const LONG = 'MIGRATE THE WHOLE WAREHOUSE MODEL AND ITS WIDGETS, THEN CHECK'
 const flowTasks = (n: number, title = 'Move the orders to the new model') =>
   Array.from({ length: n }, (_, i) => task(`${i % 3 ? title : LONG} ${i}`, i < 3 ? [] : [i - 2, ...(i % 4 ? [] : [1])], { model: 'Sonnet 5.6 · medium' }))
@@ -146,6 +143,7 @@ for (const n of [0, 1, 16, 48]) for (const W of [240, 340, 430, 900]) {
     const drawn = circuit(board, W, LOOK, STILL)
     expect(drawn).not.toBeNull()
     expect(drawn!.source.length).toBeLessThan(SOURCE_LIMIT)
+    expect(drawn!.actors.length).toBeLessThan(SOURCE_LIMIT)
     const chips = [...drawn!.source.matchAll(/<g class="chip" data-w="([\d.]+)"[^>]*>(.*?)<!--chip-->/g)]
     expect(chips).toHaveLength(n)
     for (const [, w, body] of chips) for (const [, x, size, bold, end, text] of body!.matchAll(/<text x="([\d.]+)" y="[\d.]+" font-size="(\d+)"( font-weight="700")?( text-anchor="end")?[^>]*>([^<]*)</g)) {
@@ -207,9 +205,9 @@ for (const [name, tasks] of CROWDED) for (const W of [240, 340, 430, 900]) {
 
 test('what a costume hangs above its crab stops under the title, and inside a slim chip', () => {
   const ceilingOf = (board: ReturnType<typeof boardOf>): number => {
-    const { source } = circuit(board, 430, LOOK, STILL)!
-    const [, id] = source.match(/<g class="chip".*?<g clip-path="url\(#([\w-]+)\)"><use /)!
-    return Number(source.match(new RegExp(`<clipPath id="${id}"><rect x="0" y="([\\d.]+)"`))![1])
+    const { actors } = circuit(board, 430, LOOK, STILL)!
+    const [, id] = actors.match(/<g clip-path="url\(#([\w-]+)\)"><use /)!
+    return Number(actors.match(new RegExp(`<clipPath id="${id}"><rect x="0" y="([\\d.]+)"`))![1])
   }
   expect(ceilingOf(boardOf([], [run('w', LONG)], WORDS))).toBeGreaterThan(49)
   expect(ceilingOf(boardOf([], [run('w', 'Short')], WORDS))).toBeGreaterThan(17)
@@ -245,71 +243,119 @@ test('every theme and every figure, walking and idle, stays within what the pane
     const runs = tasks.map((t, i) => run(`w${i}`, t.title, { figure: t.figure, ...(i % 24 < 12 ? DONE : {}) }))
     const drawn = circuit(boardOf(tasks, runs, WORDS), 430, { ...LOOK, css: figureCss(dress), figure: (name, isWalking) => figureSvg(name, dress, isWalking, 1) }, STILL)
     expect(drawn?.source.length ?? Infinity).toBeLessThan(SOURCE_LIMIT)
+    expect(drawn?.actors.length ?? Infinity).toBeLessThan(SOURCE_LIMIT)
   }
 })
 
-const tripsIn = (source: string) => [...source.matchAll(/<g transform="translate\(([^,]+),([^)]*)\)"><g class="sv-trip"( opacity="0")? style="animation:(sv-t\d+) 2s linear (-?\d+)s backwards">(.*?)<\/g><\/g>/g)]
-  .map(([, x, y, hidden, name = '', delay, body = '']) => {
+// The corners a trip's keyframes pass through, each a way off the place at rest `x`, `y`.
+const cornersIn = (actors: string, name: string, x: number, y: number) =>
+  [...`${actors.split(`@keyframes ${name}{`)[1]?.split('}}')[0] ?? ''}}`.matchAll(/([\d.]+)%\{transform:translate\(([-\d.]+)px,([-\d.]+)px\)(;opacity:1)?(?:;animation-timing-function:cubic-bezier\(([^)]*)\))?\}/g)]
+    .map(([, percent, dx, dy, lit, easing]) => ({ percent: Number(percent), lit: Boolean(lit), easing: easing?.split(',').map(Number),
+      point: [Number((x + Number(dx)).toFixed(1)), Number((y + Number(dy)).toFixed(1))] }))
+
+// The letters and the walkers.
+const tripsIn = (actors: string) => [...actors.matchAll(/<g transform="translate\(([^,]+),([^)]*)\)"><g class="sv-trip"( opacity="0")? style="animation:(sv-t\d+) 2s linear (-?[\d.]+)s (backwards|both)">(.*?)<\/g><\/g>/g)]
+  .map(([, x, y, hidden, name = '', delay, fill, body = '']) => {
     const [, seatX = '0', seatY = '0'] = /<use [^>]*transform="translate\(([^,]+),([^)]*)\)/.exec(body) ?? []
-    const frames = source.split(`@keyframes ${name}{`)[1]?.split('}}')[0] ?? ''
-    const corners = [...`${frames}}`.matchAll(/([\d.]+)%\{transform:translate\(([-\d.]+)px,([-\d.]+)px\)(;opacity:1)?\}/g)]
-      .map(([, percent, dx, dy, lit]) => ({ percent: Number(percent), lit: Boolean(lit),
-        point: [Number((Number(x) + Number(seatX) + Number(dx)).toFixed(1)), Number((Number(y) + Number(seatY) + Number(dy)).toFixed(1))] }))
-    return { name, delay: Number(delay), hidden: Boolean(hidden), body, corners }
+    return { name, delay: Number(delay), fill, hidden: Boolean(hidden), body, corners: cornersIn(actors, name, Number(x) + Number(seatX), Number(y) + Number(seatY)) }
   })
+
+// The new workers: the figure waiting at its chip, and the shell that rolls there.
+const birthsIn = (actors: string) => [...actors.matchAll(/<g transform="translate\([^)]*\)"><g class="sv-born" style="([^"]*)">(.*?)<\/g><\/g><g transform="translate\(([^,]+),([^)]*)\)"><g class="sv-trip sv-shell" style="animation:(sv-t\d+) 1\.6s linear (-?[\d.]+)s both;([^"]*)"><g transform="scale\(([\d.]+)\)">/g)]
+  .map(([, style = '', body = '', x, y, name = '', delay, timing = '', scale]) =>
+    ({ style, body, delay: Number(delay), timing, scale: Number(scale), corners: cornersIn(actors, name, Number(x), Number(y)) }))
 
 // A walker is placed by its top left corner, and is centered on its line.
 const FIGURE = { w: 42, h: 34 }
 
-const pointsOf = (trip: ReturnType<typeof tripsIn>[number] | undefined) => trip?.corners.map(corner => corner.point)
+const pointsOf = (trip: { corners: { point: number[] }[] } | undefined) => trip?.corners.map(corner => corner.point)
 
-test('a first launch draws one walking figure with its badge, starting under the orchestrator', () => {
-  const { source } = circuit(boardOf(PLAN, [run('w', 'Orders')], WORDS), 430, LOOK, 1000)!
-  const [walker] = tripsIn(source)
-  expect(tripsIn(source)).toHaveLength(1)
-  expect(walker?.hidden).toBe(false)
-  expect(walker?.body).toContain('href="#sv-careful-run"')
-  expect(walker?.body).toContain('>A</text>')
-  expect(pointsOf(walker)?.[0]).toEqual([2, 43])
-  expect(source.lastIndexOf('<!--chip-->')).toBeLessThan(source.indexOf('class="sv-trip"'))
+test('a new worker comes in a shell that starts under the orchestrator, and its figure with its letter waits at the chip', () => {
+  const { actors } = circuit(boardOf(PLAN, [run('w', 'Orders')], WORDS), 430, LOOK, 1000)!
+  expect(tripsIn(actors)).toHaveLength(0)
+  const births = birthsIn(actors)
+  expect(births).toHaveLength(1)
+  expect(births[0]?.body).toContain('href="#sv-careful-run"')
+  expect(births[0]?.body).toContain('>A</text>')
+  // Under the orchestrator, along the line to the chip, up to the middle of the figure.
+  expect(pointsOf(births[0])).toEqual([[11.6, 60], [11.6, 67], [40, 67], [40, 78], [48, 136.4]])
+})
+
+test('a worker sent again a moment after its birth walks', () => {
+  const runs = [run('w', 'Orders', { ...DONE, isLive: false, startedAt: 4000, endedAt: 5000 }), run('w', 'Export', { startedAt: 5500 })]
+  const { actors } = circuit(boardOf(PLAN, runs, WORDS), 430, LOOK, 5500)!
+  expect(birthsIn(actors)).toHaveLength(0)
+  expect(tripsIn(actors).filter(t => !t.hidden)).toHaveLength(1)
+})
+
+test('the shell turns whole times on its way, and it, its opening and its figure start together', () => {
+  const [near, far] = [240, 900].map(W => {
+    const tasks = Array.from({ length: 4 }, (_, i) => task(`Task ${i}`))
+    return birthsIn(circuit(boardOf(tasks, [run('w', 'Task 3')], WORDS), W, LOOK, 1000)!.actors)[0]
+  })
+  for (const birth of [near, far]) {
+    expect(birth?.timing).toMatch(/^--sv-d:0s;--sv-n:-[1-9]\d*turn$/)
+    expect(birth?.style.endsWith(birth.timing)).toBe(true)
+  }
+})
+
+test('the roll slows down along the whole way, with no change of pace at a corner', () => {
+  const { actors } = circuit(boardOf(PLAN, [run('w', 'Orders')], WORDS), 430, LOOK, 1000)!
+  const corners = birthsIn(actors)[0]!.corners
+  expect([corners[0]?.percent, corners.at(-1)?.percent, corners.at(-1)?.easing]).toEqual([0, 100, undefined])
+  // Pixels in a hundredth of the time, as a stretch starts and as it ends.
+  const paces = corners.slice(1).map(({ point: [x = 0, y = 0], percent }, i) => {
+    const { point: [px = 0, py = 0], percent: before, easing: [x1 = 0, y1 = 0, x2 = 0, y2 = 0] = [] } = corners[i]!
+    const mean = Math.hypot(x - px, y - py) / (percent - before)
+    return { start: mean * y1 / x1, end: mean * (1 - y2) / (1 - x2) }
+  })
+  for (const [i, { start, end }] of paces.entries()) {
+    expect(end).toBeLessThan(start)
+    if (i) expect(Math.abs(start - paces[i - 1]!.end)).toBeLessThan(.05)
+  }
+  expect(paces.at(-1)!.end).toBeLessThan(.05)
 })
 
 test('delivery and failure fly back along the bus in their own colors and disappear at rest', () => {
   const board = boardOf(PLAN, [run('w', 'Orders', DONE), run('v', 'Export', { ...DONE, state: 'failed' })], WORDS)
-  const [delivery, failure] = tripsIn(circuit(board, 430, LOOK, 5000)!.source)
+  const [delivery, failure] = tripsIn(circuit(board, 430, LOOK, 5000)!.actors)
   expect(delivery?.body).toContain('drop-shadow(0 0 3px #4fd69c)')
   expect(failure?.body).toContain('drop-shadow(0 0 3px #ff7d72)')
   expect(delivery?.body).toContain('width="18" height="12" fill="#ffffff"')
   expect(pointsOf(delivery)).toEqual([[40, 78], [40, 67], [10, 67], [10, 60]])
   expect(pointsOf(failure)?.at(-1)).toEqual([10, 60])
   for (const reply of [delivery, failure]) {
-    expect(reply?.hidden).toBe(true)
+    expect([reply?.hidden, reply?.fill]).toEqual([true, 'backwards'])
     expect(reply?.corners.map(c => c.lit)).toEqual([true, true, true, true])
   }
 })
 
-for (const { name, tasks, row, seat, end, title } of [
-  { name: 'an open chip', tasks: PLAN, row: run('w', 'Orders'), seat: 'translate(6,38) scale(1.2)', end: [30, 116], title: 'Orders' },
-  { name: 'a slim chip', tasks: [...PLAN, ...Array.from({ length: 10 }, (_, i) => task(`Task ${i}`))], row: run('w', 'Orders', DONE),
-    seat: 'translate(6,4) scale(0.85)', end: [30, 82], title: 'Orders' },
-  { name: 'a chip with a long title', tasks: [task(LONG)], row: run('w', LONG), seat: 'translate(6,60) scale(1.2)', end: [30, 138], title: 'MIGRATE' },
-]) test(`the seat in ${name} is empty until the walker lands on it`, () => {
-  const board = boardOf(tasks, [row], WORDS)
-  const moving = circuit(board, 430, LOOK, 1000)!.source
-  const landed = circuit(board, 430, LOOK, 3000)!.source
-  const chipIn = (source: string) => /<g class="chip".*?<!--chip-->/.exec(source)?.[0] ?? ''
-  const [walker] = tripsIn(moving)
-  expect(chipIn(moving)).toContain(title)
-  expect(chipIn(moving)).not.toMatch(/<use |<circle /)
-  expect(chipIn(landed)).toContain(`transform="${seat}"`)
-  expect(chipIn(landed)).toContain('>A</text>')
+for (const { name, tasks, rows, seat, end, title } of [
+  { name: 'an open chip', tasks: PLAN, rows: [run('w', 'Export', { startedAt: 6000 })], seat: 'translate(6,38) scale(1.2)', end: [30, 234], title: 'Export' },
+  { name: 'a slim chip', tasks: [...PLAN, ...Array.from({ length: 10 }, (_, i) => task(`Task ${i}`))], rows: [run('w', 'Export', { ...DONE, startedAt: 6000, endedAt: 6000 })],
+    seat: 'translate(6,4) scale(0.85)', end: undefined, title: 'Export' },
+  { name: 'a chip with a long title', tasks: [task('Orders'), task(LONG)], rows: [run('w', LONG, { startedAt: 6000 })], seat: 'translate(6,60) scale(1.2)', end: undefined, title: 'MIGRATE' },
+]) test(`a walker lands on ${name} as the figure that sits there, and the board leaves it the place`, () => {
+  const board = boardOf(tasks, [run('w', 'Orders', { ...DONE, isLive: false, endedAt: 3000 }), ...rows], WORDS)
+  const [moving, landed] = [6000, STILL].map(at => circuit(board, 430, LOOK, at)!)
+  const chip = [...moving!.source.matchAll(/<g class="chip".*?<!--chip-->/g)].map(([g]) => g).find(g => g.includes(title))
+  expect(chip).toBeDefined()
+  expect(chip).not.toMatch(/<use |<circle /)
+  expect(landed!.source).toBe(moving!.source)
+  const walker = tripsIn(moving!.actors).find(t => !t.hidden)
+  expect(walker?.fill).toBe('both')
   expect(walker?.body).toContain(`transform="${seat}"`)
-  expect(pointsOf(walker)?.at(-1)).toEqual(end)
+  expect(walker?.body).toContain('>A</text>')
+  expect(walker?.corners.at(-1)?.percent).toBe(100)
+  if (end) expect(pointsOf(walker)?.at(-1)).toEqual(end)
+  // At rest it is the very same figure at the very same place.
+  expect(tripsIn(landed!.actors)).toHaveLength(0)
+  expect(landed!.actors).toContain(`">${walker?.body}</g>`)
 })
 
 test('a walker going across one row takes the gutter between the chips', () => {
   const board = boardOf([task('Orders'), task('Export')], [run('w', 'Orders', { ...DONE, isLive: false, endedAt: 4000 }), run('w', 'Export', { startedAt: 6000 })], WORDS)
-  const [walker, letter] = tripsIn(circuit(board, 430, LOOK, 6000)!.source)
+  const [walker, letter] = tripsIn(circuit(board, 430, LOOK, 6000)!.actors)
   expect(pointsOf(walker)).toEqual([[30, 116], [19, 61], [19, 50], [224, 50], [224, 61], [235, 116]])
   expect(pointsOf(letter)).toEqual([[10, 60], [10, 67], [245, 67], [245, 78]])
   expect(letter?.body).toContain('drop-shadow(0 0 3px #f2f4f8)')
@@ -317,7 +363,7 @@ test('a walker going across one row takes the gutter between the chips', () => {
 
 test('a walker takes the wire between the two chips when it exists', () => {
   const board = boardOf(PLAN, [run('w', 'Orders', { ...DONE, isLive: false, endedAt: 4000 }), run('w', 'Export', { startedAt: 6000 })], WORDS)
-  const [walker] = tripsIn(circuit(board, 420, LOOK, 6000)!.source)
+  const [walker] = tripsIn(circuit(board, 420, LOOK, 6000)!.actors)
   const wire = layoutOf(board, 420, false).wires.find(w => w.from === 'task:1' && w.to === 'task:2')
   expect(wire?.points).toHaveLength(4)
   expect(pointsOf(walker)?.slice(1, -1)).toEqual(wire?.points.map(([x, y]) => [Number((x - FIGURE.w / 2).toFixed(1)), Number((y - FIGURE.h / 2).toFixed(1))]))
@@ -325,36 +371,72 @@ test('a walker takes the wire between the two chips when it exists', () => {
 
 test('a walker changing rows without a wire goes back to the bus between gutters', () => {
   const board = boardOf([task('Orders'), task('Export')], [run('w', 'Orders', { ...DONE, isLive: false, endedAt: 4000 }), run('w', 'Export', { startedAt: 6000 })], WORDS)
-  const [walker] = tripsIn(circuit(board, 240, LOOK, 6000)!.source)
+  const [walker] = tripsIn(circuit(board, 240, LOOK, 6000)!.actors)
   expect(pointsOf(walker)).toEqual([[30, 132], [19, 77], [19, 66], [2, 66], [2, 178], [19, 178], [19, 189], [30, 244]])
 })
 
-test('a walker skips its previous seat when it takes two new tasks within two seconds', () => {
+test('a worker sent on before it is born walks from there, once', () => {
   const board = boardOf(PLAN, [run('w', 'Orders', { ...DONE, isLive: false, startedAt: 6000, endedAt: 6300 }), run('w', 'Export', { startedAt: 6500 })], WORDS)
-  const trips = tripsIn(circuit(board, 430, LOOK, 6500)!.source)
+  const trips = tripsIn(circuit(board, 430, LOOK, 6500)!.actors)
   expect(trips.map(t => t.hidden)).toEqual([true, false, true])
   expect(trips.map(t => t.name)).toEqual(['sv-t0', 'sv-t1', 'sv-t2'])
 })
 
-test('a trip resumes on the whole second and has landed after two, with future events at zero delay', () => {
-  const board = boardOf(PLAN, [run('w', 'Orders')], WORDS)
-  const sourceAt = (at: number) => circuit(board, 430, LOOK, at)!.source
-  const first = sourceAt(1000)
-  expect(tripsIn(first).map(t => t.delay)).toEqual([0])
-  expect(sourceAt(900)).toBe(first)
-  expect(sourceAt(1999)).toBe(first)
-  expect(tripsIn(sourceAt(2000)).map(t => t.delay)).toEqual([-1])
-  expect(tripsIn(sourceAt(2999)).map(t => t.delay)).toEqual([-1])
-  expect(sourceAt(3000)).not.toContain('@keyframes sv-t')
-  expect(sourceAt(3000)).toContain('class="chip"')
-  expect(sourceAt(4000)).toBe(sourceAt(3000))
+test('the actors stay the same while the clock runs, and a trip leaves them once, thirty seconds after the last event', () => {
+  const board = boardOf(PLAN, [run('w', 'Orders', { ...DONE, isLive: false, endedAt: 5500 }), run('w', 'Export', { startedAt: 6000 }), run('v', 'Guide', { startedAt: 4500 })], WORDS)
+  const actorsAt = (at: number) => circuit(board, 430, LOOK, at)!.actors
+  const first = actorsAt(6000)
+  expect(tripsIn(first).length + birthsIn(first).length).toBeGreaterThan(3)
+  for (const at of [5900, 6999, 7000, 16_000, 35_999]) expect(actorsAt(at)).toBe(first)
+  const after = actorsAt(36_000)
+  expect(after).not.toContain('sv-trip')
+  expect(after.match(/<use /g)).toHaveLength(3)
+  expect(actorsAt(90_000)).toBe(after)
+})
+
+test('a note, a count and a progress change the board alone', () => {
+  const drawn = (over: Partial<CircuitRun>) => circuit(boardOf(PLAN, [run('w', 'Orders', over)], WORDS), 430, LOOK, 2000)!
+  const [before, after] = [drawn({ note: 'reading', count: '1/4', progress: .25 }), drawn({ note: 'running the tests', count: '2/4', progress: .5 })]
+  expect(after.source).not.toBe(before.source)
+  expect(after.actors).toBe(before.actors)
+  expect(after.height).toBe(before.height)
+})
+
+test('a worker that waits for work in the background keeps its actors as they were', () => {
+  const actorsOf = (state: 'running' | 'waiting') => circuit(boardOf(PLAN, [run('w', 'Orders', { state })], WORDS), 430, LOOK, 2000)!.actors
+  expect(actorsOf('waiting')).toBe(actorsOf('running'))
+})
+
+test('the newest trip starts from its beginning, and those under way when it starts go on from where they were', () => {
+  const board = boardOf([...PLAN, task('Tests')], [run('a', 'Orders', { ...DONE, startedAt: 0, endedAt: 3999 }), run('b', 'Export', { startedAt: 3500 }),
+    run('c', 'Guide', { ...DONE, startedAt: 0, endedAt: 4250 }), run('d', 'Tests', { startedAt: 6000 })], WORDS)
+  const { actors } = circuit(board, 430, LOOK, 6000)!
+  // The letter of 3999 has landed, that of 4250 has not; the egg of 3500 takes 2.8 seconds.
+  expect(tripsIn(actors).map(t => t.delay)).toEqual([-1.75])
+  expect(birthsIn(actors).map(t => t.delay)).toEqual([-2.5, 0])
+})
+
+test('the two drawings have one size, and the board carries no figure, no style and nothing that moves', () => {
+  const { source, actors, height } = circuit(flowOf(16), 430, LOOK, 100)!
+  const sizeOf = (svg: string) => svg.match(/^<svg [^>]*width="(\d+)" height="([\d.]+)"/)?.slice(1).map(Number)
+  expect(sizeOf(source)).toEqual([430, height])
+  expect(sizeOf(actors)).toEqual([430, height])
+  expect(source).not.toMatch(/<use |<style|class="sv-|animation/)
+  expect(actors).toContain('<use href="#sv-other-run"')
+  expect(actors).not.toMatch(/class="chip"|id="sv-board"/)
+})
+
+test('an empty flow still has its orchestrator among the actors', () => {
+  const { actors } = circuit(boardOf([], [], WORDS), 430, LOOK, STILL)!
+  expect(actors.match(/<use /g)).toHaveLength(1)
+  expect(actors).not.toMatch(/sv-trip|sv-wire-dots/)
 })
 
 for (const W of [240, 340, 430, 900]) test(`trip corners stay within a ${W} px board and are timed by distance`, () => {
   const tasks = [task('Orders'), task('Other'), task('Check'), task('Export')]
   const runs = [run('w', 'Orders', { ...DONE, isLive: false, endedAt: 4000 }), run('w', 'Export', { startedAt: 6000 })]
-  const { source, height } = circuit(boardOf(tasks, runs, WORDS), W, LOOK, 6000)!
-  const trips = tripsIn(source)
+  const { actors, height } = circuit(boardOf(tasks, runs, WORDS), W, LOOK, 6000)!
+  const trips = tripsIn(actors)
   expect(trips.map(t => t.hidden)).toEqual([false, true])
   for (const { corners, hidden } of trips) {
     expect(corners.length).toBeGreaterThan(3)
@@ -374,27 +456,30 @@ for (const W of [240, 340, 430, 900]) test(`trip corners stay within a ${W} px b
 
 const padded = (chars: number): CircuitLook => ({ ...LOOK, css: `${LOOK.css}<style>/*${' '.repeat(chars)}*/</style>` })
 
-test('trips that exceed the source limit are dropped before folding any level', () => {
+test('trips that exceed the source limit are dropped before folding any level, and their figures are at their chips', () => {
   const board = boardOf(PLAN, [run('w', 'Orders', DONE)], WORDS)
   const bare = circuit(board, 430, padded(0), STILL)!
-  const look = padded(SOURCE_LIMIT - bare.source.length)
+  const look = padded(SOURCE_LIMIT - bare.actors.length)
   const still = circuit(board, 430, look, STILL)!
-  expect(still.source.length).toBe(SOURCE_LIMIT)
+  expect(still.actors.length).toBe(SOURCE_LIMIT)
   expect(still.source.match(/class="chip"/g)).toHaveLength(3)
-  expect(tripsIn(circuit(board, 430, LOOK, 5000)!.source)).toHaveLength(1)
-  expect(circuit(board, 430, look, 5000)?.source).toBe(still.source)
+  expect(tripsIn(circuit(board, 430, LOOK, 5000)!.actors)).toHaveLength(1)
+  expect(circuit(board, 430, look, 5000)?.actors).toBe(still.actors)
+  expect(still.actors).toContain('>A</text>')
 })
 
-test('a folded source becomes the orchestrator and letters to folded chips are dropped', () => {
-  const done = Array.from({ length: 30 }, (_, i) => task(`Part ${i}`))
+test('a walker whose chip is folded away comes from the orchestrator on foot, and letters to folded chips are dropped', () => {
+  // More chips than one board can hold: the delivered level folds.
+  const done = Array.from({ length: 400 }, (_, i) => task(`Part ${i}`))
   const runs = done.map((t, i) => run(`w${i}`, t.title, { ...DONE, isLive: false, endedAt: i === 0 ? 6000 : 3000 }))
   const board = boardOf([...done, task('Export', [1])], [...runs, run('w0', 'Export', { startedAt: 6000 }),
     run('w1', 'Part 1', { ...DONE, startedAt: 6000, endedAt: 6000 })], WORDS)
-  const { source } = circuit(board, 430, padded(106_000), 6000)!
-  expect(source).toContain('>30 finished<')
+  const { source, actors } = circuit(board, 430, LOOK, 6000)!
+  expect(source).toContain('>400 finished<')
   expect(source.match(/class="chip"/g)).toHaveLength(1)
-  const trips = tripsIn(source)
+  const trips = tripsIn(actors)
   expect(trips.map(t => t.hidden)).toEqual([false, true])
+  expect(birthsIn(actors)).toHaveLength(0)
   expect(pointsOf(trips[0])?.[0]).toEqual([2, 43])
 })
 
@@ -403,39 +488,38 @@ for (const dress of [null, ...Object.values(DRESSES)]) test(`48 simultaneous lau
   const board = boardOf(tasks, tasks.map((t, i) => run(`w${i}`, t.title, { figure: t.figure })), WORDS)
   const look = { ...LOOK, css: figureCss(dress), figure: (name: string, isWalking: boolean) => figureSvg(name, dress, isWalking, 1) }
   const drawn = circuit(board, 430, look, 1000)
-  expect(drawn?.source.length ?? Infinity).toBeLessThanOrEqual(SOURCE_LIMIT)
+  expect(drawn?.actors.length ?? Infinity).toBeLessThanOrEqual(SOURCE_LIMIT)
   expect(drawn?.source.match(/class="chip"/g)).toHaveLength(48)
-  const count = tripsIn(drawn?.source ?? '').length
-  expect([0, 48]).toContain(count)
+  expect([0, 48]).toContain(birthsIn(drawn?.actors ?? '').length)
+  // Rolled in or not, each of them is there, and the orchestrator.
+  expect(drawn?.actors.match(/<use href="#sv-(?!egg)/g)).toHaveLength(49)
 })
 
 test('white dots trace only delivered wires feeding running or waiting work', () => {
   const tasks = [task('Orders'), task('Export', [1]), task('Guide', [1]), task('Planned', [1]), task('Failed'), task('Retry', [5])]
   const board = boardOf(tasks, [run('a', 'Orders', DONE), run('b', 'Export'), run('c', 'Guide', { state: 'waiting' }),
     run('d', 'Failed', { ...DONE, state: 'failed' }), run('e', 'Retry')], WORDS)
-  const { source } = circuit(board, 430, LOOK, STILL)!
+  const { source, actors } = circuit(board, 430, LOOK, STILL)!
   const busy = [...source.matchAll(/<path d="([^"]+)" stroke="[^"]+" stroke-width="3.5"\/>/g)].map(([, d]) => d)
-  const dotted = [...source.matchAll(/<path class="sv-wire-dots" d="([^"]+)" stroke="#ffffff" stroke-width="[^" ]+" stroke-dasharray="6 18" stroke-linecap="round"\/>/g)].map(([, d]) => d)
+  const dotted = [...actors.matchAll(/<path class="sv-wire-dots" d="([^"]+)" fill="none" stroke="#ffffff" stroke-width="[^" ]+" stroke-dasharray="6 18" /g)].map(([, d]) => d)
   const feeding = layoutOf(board, 430, false).wires.filter(w => w.from === 'task:1' && ['task:2', 'task:3'].includes(w.to))
   expect(dotted).toHaveLength(2)
   expect(dotted).toEqual(feeding.map(w => `M${w.points.map(p => p.map(n => Math.round(n * 10) / 10).join(' ')).join('L')}`))
   expect(dotted).toEqual(busy)
-  expect(source).toContain('.sv-wire-dots{animation:sv-dots 1s linear infinite}')
-  expect(source).toContain('@keyframes sv-dots{to{stroke-dashoffset:-24}}')
+  expect(actors).toContain('.sv-wire-dots{animation:sv-dots 1s linear infinite}')
+  expect(actors).toContain('@keyframes sv-dots{to{stroke-dashoffset:-24}}')
 })
 
-test('reduced motion stops trips at rest and hides the moving dots', () => {
+test('with reduced motion every figure is at its chip: no shell, no letter, no moving dots', () => {
   const board = boardOf(PLAN, [run('w', 'Orders', DONE), run('v', 'Export', { startedAt: 6000 })], WORDS)
-  const { source } = circuit(board, 430, LOOK, 6000)!
-  const styles = [...source.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(([, css]) => css ?? '')
-  const motion = styles.filter(css => css.includes('@keyframes sv-t0') || css.includes('@keyframes sv-dots'))
-  expect(motion).toHaveLength(1)
-  expect(motion[0]).toContain('@media (prefers-reduced-motion: reduce){.sv-trip{animation:none!important}.sv-wire-dots{animation:none;display:none}}')
+  const { actors } = circuit(board, 430, LOOK, 6000)!
+  expect(birthsIn(actors)).toHaveLength(1)
+  expect(actors).toContain('@media (prefers-reduced-motion: reduce){.sv-trip{animation:none!important}.sv-shell{display:none}.sv-born{animation:none!important}.sv-wire-dots{animation:none;display:none}}')
 })
 
-// What the board keeps of a figure's markup: an empty flow draws the orchestrator's alone.
+// What the actors keep of a figure's markup: an empty flow draws the orchestrator's alone.
 const keptOf = (markup: string): string =>
-  circuit(boardOf([], [], WORDS), 430, { ...LOOK, figure: () => markup }, STILL)!.source.match(/<g id="sv-other">(.*)<\/g><\/defs>/)![1]!
+  circuit(boardOf([], [], WORDS), 430, { ...LOOK, figure: () => markup }, STILL)!.actors.match(/<g id="sv-other">(.*)<\/g><\/defs>/)![1]!
 
 test('neighbours of one paint become one path, and those side by side one strip of it', () => {
   expect(keptOf('<rect x="3" y="4" width="1" height="1" fill="#fff"/><rect x="4" y="4" width="2" height="1" fill="#fff"/><rect x="-1" y="5" width="1" height="2" fill="#fff"/>'))
@@ -500,4 +584,23 @@ test('titles are text, never markup', () => {
   const { source } = circuit(boardOf([task('<b>&"x"')], [run('w', '</svg><script>')], WORDS), 900, LOOK, STILL)!
   expect(source).not.toContain('<b>')
   expect(source).not.toContain('<script>')
+})
+
+for (const W of [240, 340, 900]) test(`at ${W} px the orchestrator opens the Gantt and each chip somebody took its worker's card`, () => {
+  const board = boardOf(PLAN, [run('w', 'Orders', DONE), run('w', 'Export', { startedAt: 6000 }), run('x', 'Look around')], WORDS)
+  const { zones, height } = circuit(board, W, LOOK, STILL)!
+  expect(zones.map(z => [z.worker, z.label])).toEqual([[undefined, 'Orchestrator: Gantt'], ['w', 'A: Orders'], ['w', 'A: Export'], ['x', 'B: Look around']])
+  expect(new Set(zones.map(z => z.key)).size).toBe(4)
+  const { boxes } = layoutOf(board, W, false)
+  for (const z of zones.slice(1)) expect(boxes.get(z.key)).toMatchObject({ x: z.x, y: z.y, w: z.w, h: z.h })
+  expect(zones.every(z => z.x >= 0 && z.x + z.w <= W && z.y + z.h <= height)).toBe(true)
+})
+
+test('a trip from before the circuit came back on the screen is over, one that began after it is under way', () => {
+  const [first, second] = [run('w', 'Orders', { startedAt: 10_000 }), run('x', 'Look around', { startedAt: 14_000 })]
+  const actorsAt = (runs: CircuitRun[], since?: number) => circuit(boardOf(PLAN, runs, WORDS), 900, LOOK, 15_000, since)!.actors
+  expect(actorsAt([first], 9_000)).toBe(actorsAt([first]))
+  expect(actorsAt([first], 12_000)).not.toContain('sv-trip"')
+  expect(actorsAt([first], 12_000)).toBe(circuit(boardOf(PLAN, [first], WORDS), 900, LOOK, STILL)!.actors)
+  expect(birthsIn(actorsAt([first, second], 12_000))).toHaveLength(1)
 })

@@ -1,8 +1,8 @@
-import type { AgentInfo, CommandRunInput, ConfigSetInput, EngineInterface, On, SessionRateLimit, UiFocusInput } from 'claude-code'
+import type { AgentInfo, CommandRunInput, ConfigSetInput, EngineInterface, On, SessionRateLimit, ToolCallResult, UiFocusInput } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import type { AgentRun, Flow, PastRun, PlannedTask, PlanUsage, UsageReadings } from '../types'
+import type { AgentRun, Flow, PastRun, PlannedTask, PlanUsage, Trail, UsageReadings } from '../types'
 import { budgetGate, budgetSummary, fitGate, planGate, clearFinished, decideBudget, projectPlanWindow, recordPlanUsage, tierEstimates, topTierGate, userWordsOf } from './register'
 import { activityOf, isCountLeftOpen, textWidth, planTile, formatPlanReset, claudePlanUsage, codexCostOf, codexPlanFrom, codexRun, codexStatusFrom, codexModelName, codexModelsFrom, costOf, figureSvg, fmtTokens, learnClaudeModels, plannedModel, planUsageText, progressOf, runModel, themeNamed, totals, windowOf } from './register'
 import { codexBody, crabBody, pixels, withBody } from './sprite'
@@ -62,6 +62,8 @@ const store = (on: On) => {
     // Every key the plugin read, and wrote, in order.
     reads,
     written,
+    trails: (): Record<string, import('./trail').Trail> => (values.get('trails')?.value ?? {}) as Record<string, import('./trail').Trail>,
+    valueOf: (key: string): unknown => values.get(key)?.value,
     agents: (): AgentRun[] => (values.get(AGENTS)?.value ?? []) as AgentRun[],
     past: (): PastRun[] => (values.get('past')?.value ?? []) as PastRun[],
     plan: (): PlannedTask[] => (values.get('plan')?.value ?? []) as PlannedTask[],
@@ -2401,6 +2403,16 @@ const HANDBACK = { tool: 'SubagentHandback', agentId: 'worker', message: 'Report
 const handingBack = (on: On) =>
   on('tool.call', (_, e, next) => ((e.tool as string) === 'SubagentHandback' ? { result: 'delivered' } : next(e)))
 
+test('a report blocked by another hook is not marked delivered', async ($, on) => {
+  const { state } = engine(on, { infos: [info('worker', 'running')] })
+  state.seed(AGENTS, [run('worker')])
+  on('tool.call', (_, e, next) => ((e.tool as string) === 'SubagentHandback'
+    ? { result: { success: false, message: 'Report blocked' } } : next(e)))
+  await start($)
+  expect(await $.tool.call(HANDBACK)).toMatchObject({ result: { success: false } })
+  expect(byId(state.agents(), 'worker')?.isHandedBack).toBeUndefined()
+})
+
 test('a worker that handed back its report is done though the roster holds its background work', async ($, on) => {
   const { state, clock } = engine(on, { infos: [{ ...WAITING_WORKER_INFO, type: 'savvy-flow:savvy-medium' }] }, 0)
   state.seed(AGENTS, [run('worker', { type: 'savvy-flow:savvy-medium', stepDone: 6, stepTotal: 6 })])
@@ -4554,16 +4566,16 @@ const working = async ($: Engine, on: On, over: { tasks?: Record<string, unknown
   return beneath
 }
 
-// A fresh drawing of the panel: its circuit ('' when it draws none), its other drawings, its buttons, all its words.
+// A fresh drawing of the panel: its circuit ('' when it draws none), what moves over it, its other drawings but the blank ones, its buttons, all its words.
 const paneOf = async ($: Engine, surface: 'desktop' | 'terminal' | 'vscode' = 'desktop', bodyColumns: number = PANE.props.bodyColumns) => {
   const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns }, surface })
-  const drawings = surface === 'desktop' ? (await ui.findAll({ type: 'Svg' })).map(e => ({ source: String(e.props.source), alt: String(e.props.alt) })) : []
+  const drawings = surface === 'desktop' ? (await ui.findAll({ type: 'Svg' })).map(e => ({ source: String(e.props.source), alt: String(e.props.alt) })).filter(d => d.alt !== '') : []
   const buttons = (await ui.findAll({ type: 'Button' })).map(e => String(e.props.label))
   const tree = JSON.stringify(await ui.drawn())
   await ui.unmount()
-  const isCircuit = (d: { source: string }): boolean => d.source.includes('id="sv-board"')
-  const circuit = drawings.find(isCircuit)
-  return { circuit: circuit?.source ?? '', alt: circuit?.alt ?? '', others: drawings.filter(d => !isCircuit(d)).map(d => d.source), buttons, tree }
+  const circuit = drawings.find(d => d.source.includes('id="sv-board"'))
+  const actors = drawings.find(d => /<g id="sv-other(-run)?">/.test(d.source))
+  return { circuit: circuit?.source ?? '', alt: circuit?.alt ?? '', actors, others: drawings.filter(d => d !== circuit && d !== actors).map(d => d.source), buttons, tree }
 }
 
 const pressed = async ($: Engine, key: string): Promise<void> => {
@@ -4921,28 +4933,51 @@ test('a second in which nothing changes draws the same circuit, with a worker ru
   expect(after.others).not.toEqual(before.others)
   expect(chipsIn(after.circuit)).toBe(4)
   expect(after.circuit).toBe(before.circuit)
+  expect(after.actors?.source).toBe(before.actors?.source)
 })
 
-test('with no workers running the Circuit ticks until the last reply from history lands', { options: { view: 'circuit' } }, async ($, on) => {
-  const { clock, state } = await working($, on, { rows: [CREW[0]!], history: [run('v', { ...FIRST_DONE, description: 'Export', endedAt: 10_000 })] })
+test('what moves lies over the board at its same corner and size, and is not redrawn when a worker reports a step', { options: { view: 'circuit' } }, async ($, on) => {
+  const { state } = await working($, on)
+  const drawn = async () => {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const layers = (await ui.findAll({ type: 'Svg' })).map(e => e.props).filter(p => /id="sv-(board|other)/.test(String(p.source)))
+    const over = (await ui.findAll({ type: 'Box' })).map(e => e.props).filter(p => p.position === 'absolute')
+    await ui.unmount()
+    return { layers, over }
+  }
+  const { layers: [board, actors, ...more], over } = await drawn()
+  expect(more).toEqual([])
+  // What moves, and the buttons over it.
+  expect(over.map(p => [p.top, p.left])).toEqual([[0, 0], [0, 0]])
+  expect([actors?.width, actors?.height]).toEqual([board?.width, board?.height])
+  expect(actors?.alt).toBe('agents')
+
+  state.seed(AGENTS, CREW.map(a => (a.status === 'running' ? { ...a, stepNote: 'running the tests', stepDone: 1, stepTotal: 3 } : a)))
+  const { layers: [boardAfter, actorsAfter] } = await drawn()
+  expect(boardAfter?.source).not.toBe(board?.source)
+  expect(actorsAfter?.source).toBe(actors?.source)
+})
+
+for (const { theme, shell } of [{ theme: 'classic', shell: 'egg' }, { theme: 'christmas', shell: 'ball' }, { theme: 'christmas-eve', shell: 'ball' }, { theme: 'christmas-day', shell: 'ball' }]) {
+  test(`in ${theme} a new worker comes in its ${shell}`, { options: { view: 'circuit', theme } }, async ($, on) => {
+    await working($, on, { rows: [run('w9', { description: 'Export', startedAt: 10_000 })], now: 10_000 })
+    const { actors } = await paneOf($)
+    expect(actors?.source).toContain('class="sv-trip sv-shell"')
+    expect(actors?.source).toContain(`href="#sv-${shell}-top-`)
+  })
+}
+
+test('with no workers running a reply flies with no tick to land it, and a panel opened half a minute later does not show it', { options: { view: 'circuit' } }, async ($, on) => {
+  const { clock, state } = await working($, on, { rows: [CREW[0]!], history: [run('v', { ...FIRST_DONE, description: 'Export', endedAt: 10_000 })], now: 10_000 })
   state.seed('now', 10_000)
-  const sent = (await paneOf($)).circuit
-  expect(sent).toContain('animation:sv-t0 2s linear 0s backwards')
-
-  // What redraws an open panel is the write of the time: `paneOf` draws a new one.
-  const idle = state.written.length
-  await clock.advance(1000)
-  expect(state.written.slice(idle)).toContain('now')
-  expect((await paneOf($)).circuit).toContain('animation:sv-t0 2s linear -1s backwards')
-  await clock.advance(1000)
-  const landed = (await paneOf($)).circuit
-  expect(chipsIn(landed)).toBe(3)
-  expect(landed).not.toContain('class="sv-trip"')
-
+  const sent = (await paneOf($)).actors?.source
+  expect(sent).toContain('2s linear 0s backwards')
   const writes = state.written.length
-  await clock.advance(1000)
-  expect((await paneOf($)).circuit).toBe(landed)
+  await clock.advance(3000)
   expect(state.written.slice(writes)).not.toContain('now')
+  expect((await paneOf($)).actors?.source).toBe(sent)
+  await clock.advance(27_000)
+  expect((await paneOf($)).actors?.source).not.toContain('class="sv-trip"')
 })
 
 test('with no workers running the List does not advance its clock or redraw for a recent reply', async ($, on) => {
@@ -5064,6 +5099,200 @@ for (const [state, { row, note }] of Object.entries(NOTES)) {
 // A chip is narrow: the list's words for these two would be cut there.
 const PARKED: Partial<AgentRun> = { isWaiting: true, waitingSince: 20_000 }
 const WORK_LEFT: Partial<AgentRun> = { status: 'done', endedAt: 9000, isHandedBack: true, leftBackground: true }
+
+const CHECK_TASK = { title: 'task worker', tier: 'careful', after: [], check: 'npm test' }
+const checkCall = ($: Engine, command = 'npm test') => $.tool.call({ tool: 'Bash', agentId: 'worker', command } as Parameters<Engine['tool']['call']>[0])
+const editCall = ($: Engine) => $.tool.call({ tool: 'Edit', agentId: 'worker', file_path: 'file', old_string: 'a', new_string: 'b' } as Parameters<Engine['tool']['call']>[0])
+const checkedWorker = async ($: Engine, on: On, options: { tasks?: Flow['tasks']; outcome?: Record<string, unknown>; bash?: () => Promise<ToolCallResult> } = {}) => {
+  const { state, clock } = engine(on, { infos: [info('worker', 'running')] }, 10_000)
+  state.seed(AGENTS, [run('worker')])
+  state.seed(FLOW, flowOf({ tasks: options.tasks ?? [CHECK_TASK] }))
+  if (options.bash) on('tool.call', { tool: 'Bash' }, options.bash)
+  on('tool.call', (_, e, next) => (e.tool === 'Bash' || e.tool === 'Edit' ? { result: options.outcome ?? { output: 'ok' } }
+    : (e.tool as string) === 'SubagentHandback' ? { result: 'delivered' } : next(e)))
+  on('agent.report', (_, e) => ({ text: e.text }))
+  await start($)
+  return { state, clock }
+}
+const workerReport = ($: Engine, agentId = 'worker') => $.agent.report({ agentId, subagentType: 'savvy-flow:savvy-careful', provider: { plugin: 'engine', tier: 'core' }, status: 'completed', text: 'Report.' })
+
+test('a report without a check run is refused', async ($, on) => {
+  await checkedWorker($, on)
+  const refusal = (await $.tool.call(HANDBACK)).deny
+  expect(refusal).toContain('npm test')
+  expect(refusal).toContain('foreground after your last change')
+  expect(refusal).toContain('after two refusals')
+})
+
+test('a refusal gives the same instructions in Italian', { options: { language: 'it' } }, async ($, on) => {
+  await checkedWorker($, on)
+  const refusal = (await $.tool.call(HANDBACK)).deny
+  expect(refusal).toContain('npm test')
+  expect(refusal).toContain('in primo piano dopo la tua ultima modifica')
+  expect(refusal).toContain('dopo due rifiuti')
+})
+
+test('the progress plan trims checks and leaves empty checks out', async ($, on) => {
+  const { state, registered } = engine(on, { infos: [] })
+  await start($)
+  await plan($, [{ title: 'one', tier: 'careful', check: '  npm test  ' }, { title: 'two', tier: 'light', check: '   ' }])
+  expect(state.flow()?.tasks).toEqual([{ title: 'one', tier: 'careful', after: [], check: 'npm test' }, { title: 'two', tier: 'light', after: [] }])
+  expect(JSON.stringify(registered.find(tool => tool.name === 'progress')?.inputSchema)).toContain('Exact command from the brief')
+})
+
+test('a refusal does not call the hand-back tool', async ($, on) => {
+  let deliveries = 0
+  const { state } = engine(on, { infos: [info('worker', 'running')] })
+  state.seed(AGENTS, [run('worker')])
+  state.seed(FLOW, flowOf({ tasks: [CHECK_TASK] }))
+  on('tool.call', (_, e, next) => (e.tool as string) === 'SubagentHandback' ? (deliveries++, { result: 'delivered' }) : next(e))
+  await start($)
+  expect((await $.tool.call(HANDBACK)).deny).toContain('npm test')
+  expect(deliveries).toBe(0)
+})
+
+test('an error in check observation never blocks a report', async ($, on) => {
+  const { state } = await checkedWorker($, on)
+  state.seed('plan', 'invalid stored plan')
+  expect((await $.tool.call(HANDBACK)).result).toBe('delivered')
+})
+
+test('an error inspecting a check result lets the report through as not verified', async ($, on) => {
+  let release: (() => void) | undefined
+  let started: (() => void) | undefined
+  const ready = new Promise<void>(resolve => { started = resolve })
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const { state } = await checkedWorker($, on, { bash: async () => { started?.(); await pending; return { result: 'ok' } } })
+  const checking = checkCall($)
+  await ready
+  const rows = state.agents()
+  state.seed(AGENTS, 'invalid')
+  release?.()
+  await checking
+  state.seed(AGENTS, rows)
+  expect((await $.tool.call(HANDBACK)).result).toBe('delivered')
+  expect((await workerReport($)).text).toContain('NOT verified')
+})
+
+test('a passing check allows the report', async ($, on) => {
+  await checkedWorker($, on)
+  await checkCall($)
+  expect((await $.tool.call(HANDBACK)).result).toBe('delivered')
+})
+
+test('an edit after a passing check makes the report wait', async ($, on) => {
+  await checkedWorker($, on)
+  await checkCall($)
+  await editCall($)
+  expect((await $.tool.call(HANDBACK)).deny).toContain('npm test')
+})
+
+test('a failed check makes the report wait', async ($, on) => {
+  const { state } = await checkedWorker($, on, { bash: async () => ({ result: 'Exit code 1', isError: true }) })
+  await checkCall($)
+  expect((await $.tool.call(HANDBACK)).deny).toContain('npm test')
+  expect(byId(state.agents(), 'worker')?.isHandedBack).toBeUndefined()
+})
+
+test('a failed check drops an earlier pass', async ($, on) => {
+  let calls = 0
+  await checkedWorker($, on, { bash: async () => ++calls === 1 ? { result: 'ok' } : { result: 'Exit code 1', isError: true } })
+  await checkCall($)
+  await checkCall($)
+  expect((await $.tool.call(HANDBACK)).deny).toContain('npm test')
+})
+
+test('the third report goes through marked not verified', async ($, on) => {
+  await checkedWorker($, on)
+  expect((await $.tool.call(HANDBACK)).deny).toBeDefined()
+  expect((await $.tool.call(HANDBACK)).deny).toBeDefined()
+  expect((await $.tool.call(HANDBACK)).result).toBe('delivered')
+  expect((await workerReport($)).text).toContain('NOT verified')
+})
+
+test('a background check allows a report saying its outcome was not seen', async ($, on) => {
+  await checkedWorker($, on, { outcome: { backgroundTaskId: 'job' } })
+  await checkCall($)
+  expect((await $.tool.call(HANDBACK)).result).toBe('delivered')
+  expect((await workerReport($)).text).toContain('outcome not seen')
+})
+
+test('a later edit invalidates an unseen background outcome', async ($, on) => {
+  await checkedWorker($, on, { outcome: { backgroundTaskId: 'job' } })
+  await checkCall($)
+  await editCall($)
+  expect((await $.tool.call(HANDBACK)).deny).toContain('npm test')
+})
+
+test('a command that changes files and ends with the check is a check', async ($, on) => {
+  await checkedWorker($, on)
+  await checkCall($, 'cp source target && npm test')
+  expect((await $.tool.call(HANDBACK)).result).toBe('delivered')
+})
+
+test('an edit overlapping a passing check invalidates it', async ($, on) => {
+  let release: (() => void) | undefined
+  let started: (() => void) | undefined
+  const ready = new Promise<void>(resolve => { started = resolve })
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await checkedWorker($, on, { bash: async () => { started?.(); await pending; return { result: { output: 'ok' } } } })
+  const checking = checkCall($)
+  await ready
+  await editCall($)
+  release?.()
+  await checking
+  expect((await $.tool.call(HANDBACK)).deny).toBeDefined()
+})
+
+test('a task without a check leaves the report untouched', async ($, on) => {
+  await checkedWorker($, on, { tasks: [{ title: 'task worker', tier: 'careful', after: [] }] })
+  expect((await $.tool.call(HANDBACK)).result).toBe('delivered')
+  expect((await workerReport($)).text).toBe('Report.')
+})
+
+test('an agent outside the plan leaves the report untouched', async ($, on) => {
+  const { state } = await checkedWorker($, on)
+  state.seed(AGENTS, [run('worker', { description: 'outside plan' })])
+  expect((await $.tool.call(HANDBACK)).result).toBe('delivered')
+  expect((await workerReport($)).text).toBe('Report.')
+})
+
+test('a passed check is described in the English report', async ($, on) => {
+  await checkedWorker($, on)
+  await $.tool.call(HANDBACK)
+  await checkCall($)
+  const report = await workerReport($)
+  expect(report.text).toContain('passed')
+  expect(report.text).toContain('npm test')
+  expect(report.text).toMatch(/\d{2}:\d{2}/)
+  expect(report.text).toContain('sent back 1 time')
+})
+
+test('a passed check is described in the Italian report', { options: { language: 'it' } }, async ($, on) => {
+  await checkedWorker($, on)
+  await checkCall($)
+  const report = await workerReport($)
+  expect(report.text).toContain('superato')
+  expect(report.text).toContain('npm test')
+})
+
+test('resuming the same task keeps a pass and resets refusals', async ($, on) => {
+  const state = await reusing($, on, { rows: [run('worker', { ...FIRST_DONE, checkPassedAt: 10000, checkChanges: 3, checkRefusals: 2 })], summary: 'API orders', plan: [{ ...CHECK_TASK, title: 'API orders' }] })
+  expect(byId(state.agents(), 'worker')?.checkPassedAt).toBe(10000)
+  expect(byId(state.agents(), 'worker')?.checkRefusals ?? 0).toBe(0)
+})
+
+test('resuming another task drops the previous pass', async ($, on) => {
+  const state = await reusing($, on, { rows: [run('worker', { ...FIRST_DONE, checkPassedAt: 10000, checkChanges: 3 })], summary: 'Export', plan: [{ ...CHECK_TASK, title: 'API orders' }, { ...CHECK_TASK, title: 'Export' }] })
+  expect(byId(state.agents(), 'worker')?.checkPassedAt).toBeUndefined()
+  expect(byId(state.agents(), 'worker')?.description).toBe('Export')
+})
+
+test('resuming by spawn on the same task keeps a pass and resets refusals', async ($, on) => {
+  const state = await reusing($, on, { by: 'spawn', rows: [run('worker', { ...FIRST_DONE, checkPassedAt: 10000, checkChanges: 3, checkRefusals: 2 })], summary: 'API orders', plan: [{ ...CHECK_TASK, title: 'API orders' }] })
+  expect(byId(state.agents(), 'worker')?.checkPassedAt).toBe(10000)
+  expect(byId(state.agents(), 'worker')?.checkRefusals ?? 0).toBe(0)
+})
 for (const [language, words] of Object.entries({ en: ['in background', 'left work running'], it: ['in background', 'resta lavoro attivo'] })) {
   test(`the narrowest chip says whole that its worker has background work (${language})`, { options: { view: 'circuit', theme: 'classic', language } }, async ($, on) => {
     await working($, on, { rows: [run('w1', { ...RUNNING, description: 'API orders', ...WORK_LEFT }), run('w2', { ...RUNNING, description: 'Export', ...PARKED })] })
@@ -5073,3 +5302,478 @@ for (const [language, words] of Object.entries({ en: ['in background', 'left wor
     for (const text of words) expect(circuit).toContain(`>${text}<`)
   })
 }
+
+// ---------------------------------------------------------------------------
+// The card and the Gantt: what a press opens, the way back, and what they cost.
+
+const trailWith = (path: string): Trail => ({ spans: [{ kind: 'read', from: 7000, to: 8000 }], files: [{ path, reads: 1, edits: 0 }], commands: [], last: [{ kind: 'read', what: path }] })
+const TRAILS = { w1: trailWith('orders/model.ts'), w2: trailWith('orders/export.ts') }
+
+// What the panel has open, told by the class names of each drawing; the layers of it, the buttons in order.
+const screenOf = async ($: Engine, bodyColumns: number = PANE.props.bodyColumns) => {
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns }, surface: 'desktop' })
+  const drawings = (await ui.findAll({ type: 'Svg' })).map(e => e.props).filter(p => p.alt !== '')
+  const buttons = (await ui.findAll({ type: 'Button' })).map(e => ({ key: String(e.key), label: String(e.props.label) }))
+  await ui.unmount()
+  const sources = drawings.map(p => String(p.source))
+  const at = sources.findIndex(source => source.includes('@keyframes wc-now') || source.includes('@keyframes gt-now') || source.includes('id="sv-board"'))
+  const kind = sources[at]?.includes('wc-now') ? 'card' : sources[at]?.includes('gt-now') ? 'gantt' : at < 0 ? 'list' : 'circuit'
+  return { kind, board: sources[at] ?? '', actors: sources[at + 1] ?? '', layers: drawings.slice(at), buttons, labels: buttons.map(b => b.label) }
+}
+
+const pressLabel = async ($: Engine, label: string): Promise<void> => {
+  const button = (await screenOf($)).buttons.find(b => b.label === label)
+  if (!button) throw new Error(`no button says ${label}`)
+  await pressed($, button.key)
+}
+
+test('from the circuit to the Gantt, to a worker, and back the same way', { options: { view: 'circuit' } }, async ($, on) => {
+  const { state } = await working($, on, { now: 60_000 })
+  state.seed('trails', TRAILS)
+  const circuit = await screenOf($)
+  expect(circuit.kind).toBe('circuit')
+  // Guide, which nobody has taken, opens nothing.
+  expect(circuit.labels.slice(-3)).toEqual(['Orchestrator: Gantt', 'A: API orders', 'B: Export'])
+
+  await pressLabel($, 'Orchestrator: Gantt')
+  const plan = await screenOf($)
+  expect([plan.kind, ...plan.labels.slice(0, 2), ...plan.labels.slice(-2)]).toEqual(['gantt', 'Back', 'Collapse', 'A: API orders', 'B: Export'])
+  expect(plan.labels).not.toContain('List view')
+
+  await pressLabel($, 'B: Export')
+  const card = await screenOf($)
+  expect([card.kind, card.labels[0]]).toEqual(['card', 'Back'])
+  expect(card.board).toContain('orders/export.ts')
+  expect(card.board).not.toContain('orders/model.ts')
+
+  await pressed($, 'back')
+  expect((await screenOf($)).kind).toBe('gantt')
+  await pressed($, 'back')
+  expect((await screenOf($)).kind).toBe('circuit')
+  expect(state.valueOf('opened')).toBeNull()
+})
+
+test('a chip opens the card of its worker, an ended one too, and Back returns to the circuit', { options: { view: 'circuit' } }, async ($, on) => {
+  const { state } = await working($, on)
+  await pressLabel($, 'A: API orders')
+  expect(state.valueOf('opened')).toMatchObject({ kind: 'worker', worker: 'w1', from: null })
+  expect((await screenOf($)).kind).toBe('card')
+  await pressed($, 'back')
+  expect((await screenOf($)).kind).toBe('circuit')
+})
+
+test('in the list a row opens its card and a button beside the view one the Gantt', async ($, on) => {
+  const { state } = await working($, on)
+  const { labels } = await screenOf($)
+  expect(labels.indexOf('Gantt')).toBe(labels.indexOf('Circuit view') + 1)
+
+  await pressed($, 'open-w2@6000')
+  expect(state.valueOf('opened')).toMatchObject({ kind: 'worker', worker: 'w2', from: null })
+  await pressed($, 'back')
+  expect((await screenOf($)).kind).toBe('list')
+
+  await pressed($, 'gantt')
+  expect((await screenOf($)).kind).toBe('gantt')
+  await pressed($, 'back')
+  expect((await screenOf($)).kind).toBe('list')
+  // The controls of the list are still their own.
+  await pressed($, 'done')
+  expect((await screenOf($)).labels).toContain('▸ Finished · 1')
+})
+
+test('a worker listed for two tasks has a row to press for each', async ($, on) => {
+  await working($, on, { rows: [run('w1', { ...RUNNING, description: 'Export' })], history: [{ ...run('w1', FIRST_DONE), isTask: true }] })
+  const rows = (await screenOf($)).buttons.filter(b => b.key.startsWith('open-'))
+  expect(rows.map(b => b.label)).toEqual(['Export: Opus 5.5, running', 'API orders: Opus 5.5, finished'])
+  expect(new Set(rows.map(b => b.key)).size).toBe(2)
+})
+
+test('it speaks Italian', { options: { language: 'it' } }, async ($, on) => {
+  await working($, on)
+  await pressed($, 'gantt')
+  const { labels, board } = await screenOf($)
+  expect(labels[0]).toBe('Indietro')
+  expect(board).toContain('Fine stimata')
+})
+
+test('a button of the drawing holds an image of its size that paints nothing, and no two share a key', { options: { view: 'circuit' } }, async ($, on) => {
+  await working($, on, { rows: [run('w1', { ...RUNNING, description: 'Export' })], history: [run('w1', { ...FIRST_DONE })] })
+  for (const bodyColumns of [40, 60, 115]) {
+    const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns }, surface: 'desktop' })
+    const buttons = await ui.findAll({ type: 'Button' })
+    await ui.unmount()
+    const over = buttons.filter(b => /^\w: |: Gantt$/.test(String(b.props.label)))
+    expect(over.map(b => b.props.label)).toEqual(['Orchestrator: Gantt', 'A: API orders', 'A: Export'])
+    expect(new Set(buttons.map(b => b.key)).size).toBe(buttons.length)
+    for (const b of over) {
+      expect(b.props.plain).toBe(true)
+      expect(JSON.stringify(b)).toMatch(/<rect width=\\"\d+\\" height=\\"\d+\\" fill-opacity=\\"0\\"\/>/)
+    }
+  }
+})
+
+test('with nothing open neither the trails nor the durations are read, drawing or ticking', async ($, on) => {
+  const { state, clock } = await working($, on)
+  for (const view of ['list', 'circuit']) {
+    const reads = state.reads.length
+    await screenOf($)
+    expect([view, state.reads.slice(reads).filter(key => ['trails', 'runs', 'recorded'].includes(key))]).toEqual([view, []])
+    await clock.advance(1000)
+    expect([view, state.reads.slice(reads).filter(key => ['trails', 'runs'].includes(key))]).toEqual([view, []])
+    await pressed($, 'view')
+  }
+})
+
+test('a new flow closes what is open', async ($, on) => {
+  const { state } = await working($, on)
+  await pressed($, 'gantt')
+  await $.tool.call({ tool: 'mcp__savvy-progress__progress', title: 'Another flow', total: 1, phase: 'delegate', tasks: [{ title: 'Else', tier: 'light' }] })
+  expect(state.valueOf('opened')).toBeNull()
+})
+
+test('Clear finished closes the card of a worker it clears, and no other', async ($, on) => {
+  const { state } = await working($, on)
+  const clearing = async (worker: string) => {
+    state.seed(AGENTS, CREW)
+    state.seed('shown', null)
+    await pressed($, worker === 'w1' ? 'open-w1@1000' : 'open-w2@6000')
+    await $.tool.call({ tool: 'mcp__savvy-progress__progress', clearFinished: true })
+    return state.valueOf('opened')
+  }
+  expect(await clearing('w2')).toMatchObject({ worker: 'w2' })
+  await pressed($, 'back')
+  expect(await clearing('w1')).toBeNull()
+})
+
+test('a card with no trail, no usage and no plan still says what it knows', async ($, on) => {
+  const { state } = await working($, on, { rows: [run('w7', { type: 'Explore', description: 'Look around', startedAt: 6000 })] })
+  state.seed('plan', [])
+  state.seed(FLOW, null)
+  await pressed($, 'open-w7@6000')
+  const { kind, board } = await screenOf($)
+  expect(kind).toBe('card')
+  expect(board).toContain('Look around')
+})
+
+test('what cannot be drawn leaves the view under it', async ($, on) => {
+  const { state } = await working($, on)
+  state.seed('opened', { kind: 'worker', worker: 'nobody', from: null, at: 0 })
+  expect((await screenOf($)).kind).toBe('list')
+})
+
+test('the end is estimated with the tasks this flow finished; with none the Gantt is the order alone, and says so', async ($, on) => {
+  const { state } = await working($, on)
+  await pressed($, 'gantt')
+  expect((await screenOf($)).board).toContain('Estimated end')
+  state.seed(AGENTS, [CREW[1]!])
+  state.seed('runs', {})
+  state.seed('recorded', { tasks: {}, codexUsd: {} })
+  state.seed('shown', null)
+  const { board } = await screenOf($)
+  expect(board).not.toContain('Estimated end')
+  expect(board).toContain('order')
+})
+
+for (const [name, key] of Object.entries({ card: 'open-w2@6000', gantt: 'gantt' })) {
+  test(`what moves on the ${name} is not replaced by the clock, a note or a count, and its words are`, async ($, on) => {
+    const { state, clock } = await working($, on)
+    await pressed($, key)
+    const opening = await screenOf($)
+    expect(opening.actors).toContain('wipe')
+    await clock.advance(1000)
+    expect((await screenOf($)).actors).toBe(opening.actors)
+    // Its entrance over, what moves is replaced once.
+    await clock.advance(1000)
+    const first = await screenOf($)
+    expect(first.actors).not.toContain('wipe')
+    state.seed(AGENTS, CREW.map(a => (a.status === 'running' ? { ...a, stepNote: 'running the tests', stepDone: 1, stepTotal: 3 } : a)))
+    state.seed('shown', null)
+    await clock.advance(60_000)
+    const later = await screenOf($)
+    expect(later.actors).toBe(first.actors)
+    expect(later.board).not.toBe(first.board)
+  })
+}
+
+test('the entrance plays at the opening alone: not when another drawing takes its place, nor on the way back', async ($, on) => {
+  const { state, clock } = await working($, on)
+  await pressed($, 'gantt')
+  expect((await screenOf($)).actors).toContain('gt-wipe')
+  await pressLabel($, 'B: Export')
+  expect((await screenOf($)).actors).toContain('class="wc-in" style="animation-delay:0s"')
+
+  await clock.advance(1000)
+  state.seed('trails', TRAILS)
+  state.seed('shown', null)
+  expect((await screenOf($)).actors).toContain('class="wc-in" style="animation-delay:-1s"')
+  await clock.advance(5000)
+  // Put on the screen again by the host, with no press the plugin sees.
+  const { actors, layers } = await screenOf($)
+  expect(actors).not.toMatch(/wc-(in|veil|wipe)/)
+  // It is as tall as its own drawing, not as the card, or it would be stretched over it.
+  expect(actors).toContain(`height="${layers[1]?.height}"`)
+  state.seed('trails', { w2: { ...TRAILS.w2, files: [...TRAILS.w2.files, { path: 'orders/more.ts', reads: 1, edits: 0 }] } })
+  state.seed('shown', null)
+  expect((await screenOf($)).actors).toBe(actors)
+
+  await pressed($, 'back')
+  expect((await screenOf($)).actors).not.toContain('gt-wipe')
+})
+
+test('while the theme picker has the focus an open card stays as it is', { options: { theme: 'auto' } }, async ($, on) => {
+  on('ui.focus', { plugin: '*' }, () => ({}))
+  const { state, clock } = await working($, on)
+  state.seed('trails', TRAILS)
+  await pressed($, 'open-w2@6000')
+  await $.ui.focus(clicked('theme'))
+  const reads = state.reads.length
+  const before = await screenOf($)
+  expect(state.reads.slice(reads)).not.toContain('trails')
+  state.seed('trails', { w2: trailWith('orders/other.ts') })
+  await clock.advance(1000)
+  expect((await screenOf($)).board).toBe(before.board)
+})
+
+// A worker that came at 10 s, seen on its way at 11 s.
+const arriving = async ($: Engine, on: On) => {
+  const session = await working($, on, { rows: [CREW[0]!, run('w9', { description: 'Export', startedAt: 10_000 })], now: 11_000 })
+  tripOf(await screenOf($)).toBe('under way')
+  return session
+}
+const tripOf = (screen: { actors: string }) => expect(screen.actors.includes('sv-trip') ? 'under way' : 'over')
+
+const REMOUNTS: Record<string, ($: Engine) => Promise<void>> = {
+  'back from a card': async $ => { await pressLabel($, 'A: API orders'); await pressed($, 'back') },
+  'back from the Gantt': async $ => { await pressLabel($, 'Orchestrator: Gantt'); await pressed($, 'back') },
+  'the view chosen again': async $ => { await pressed($, 'view'); await pressed($, 'view') },
+  'another theme': async $ => { await $.command.run(typed('halloween')) },
+  'the panel expanded': async $ => { await pressed($, 'compact'); await pressed($, 'compact') },
+}
+for (const [name, remount] of Object.entries(REMOUNTS)) test(`${name}: a trip already seen is over, one that begins after it is not`, { options: { view: 'circuit' } }, async ($, on) => {
+  const beneath = await arriving($, on)
+  await remount($)
+  tripOf(await screenOf($)).toBe('over')
+  await beneath.clock.advance(1000)
+  beneath.state.seed(AGENTS, [...beneath.state.agents(), run('w5', { description: 'Guide', startedAt: 12_000 })])
+  beneath.state.seed('shown', null)
+  tripOf(await screenOf($)).toBe('under way')
+})
+
+test('at another width a trip already seen is over', { options: { view: 'circuit' } }, async ($, on) => {
+  await arriving($, on)
+  tripOf(await screenOf($, 100)).toBe('over')
+  tripOf(await screenOf($, 100)).toBe('over')
+})
+
+test('no note, count or second of the clock cuts a trip under way', { options: { view: 'circuit' } }, async ($, on) => {
+  const beneath = await arriving($, on)
+  const { actors } = await screenOf($)
+  for (let i = 1; i < 4; i++) {
+    beneath.state.seed(AGENTS, beneath.state.agents().map(a => (a.id === 'w9' ? { ...a, stepNote: `step ${i}`, stepDone: i, stepTotal: 5 } : a)))
+    beneath.state.seed('shown', null)
+    await beneath.clock.advance(1000)
+    expect((await screenOf($)).actors).toBe(actors)
+  }
+})
+
+test('a worker tool call records its command without arguments', async ($, on) => {
+  const { state } = engine(on, { infos: [{ ...WAITING_WORKER_INFO, status: 'running' }] }, 1000)
+  state.seed(AGENTS, [run('worker')])
+  on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '', stderr: '', interrupted: false } }))
+  await start($)
+  await $.tool.call({ tool: 'Bash', agentId: 'worker', command: 'bun test private.ts' })
+  const trail = state.trails().worker
+  expect(trail?.commands).toEqual([{ name: 'bun test', outcomes: ['ok'] }])
+  expect(JSON.stringify(trail)).not.toContain('private.ts')
+})
+
+const relayStatus = (actions: unknown, over: Record<string, unknown> = {}) => JSON.stringify({ ...STATUS_ONE, state: 'running', actions, ...over })
+const reported = (seq: number, what: unknown, over: Record<string, unknown> = {}) => ({ seq, kind: 'cmd', what, from: seq * 10_000, to: seq * 10_000 + 500, ...over })
+const relayTrail = async ($: Engine, on: On, text: string) => {
+  const { state, clock } = engine(on, { infos: [] }, 0, { HOME: '/home/worker' })
+  const files = statusFiles(on)
+  files.files['run-one'] = { text, mtimeMs: 200 }
+  state.seed(AGENTS, [relay()])
+  await start($)
+  return { state, clock, files }
+}
+
+test('a status snapshot skips the actions it cannot read and keeps the others and its usage', () => {
+  const status = codexStatusFrom(relayStatus([reported(1, 'git status'), null, reported(2, 7), reported(3, 'bun test x.ts')], { trail: { spans: 'old' } }))
+  expect(status?.actions?.map(a => [a.seq, a.what])).toEqual([[1, 'git status'], [3, 'bun test']])
+  expect(status?.totalTokenUsage).toEqual(CODEX_USAGE)
+  expect(codexStatusFrom(relayStatus('none'))?.actions).toBeUndefined()
+})
+
+test('what Codex reports is in its relay\'s trail, and no text of a command is in the state', async ($, on) => {
+  const { state } = await relayTrail($, on, relayStatus([reported(1, 'TOKEN=hidden bun test hidden.ts'), reported(2, ['/hidden/src/a.ts'], { kind: 'edit' })]))
+  expect(state.trails().relay).toMatchObject({ commands: [{ name: 'bun test', outcomes: ['ok'] }], files: [{ path: 'src/a.ts', reads: 0, edits: 1 }] })
+  for (const key of new Set(state.written)) expect([key, JSON.stringify(state.valueOf(key) ?? null).includes('hidden')]).toEqual([key, false])
+})
+
+test('a status read again, also by a panel loaded again, adds only its new actions and writes only then', async ($, on) => {
+  const { state, clock, files } = await relayTrail($, on, relayStatus([reported(1, 'git status')]))
+  const writes = () => state.written.filter(key => key === 'trails').length
+  expect(writes()).toBe(1)
+  files.files['run-one'] = { text: relayStatus([reported(1, 'git status')], { updatedAt: 101 }), mtimeMs: 201 }
+  await clock.advance(6000)
+  await start($)
+  expect(writes()).toBe(1)
+  files.files['run-one'] = { text: relayStatus([reported(1, 'git status'), reported(2, 'bun test')], { updatedAt: 102 }), mtimeMs: 202 }
+  await clock.advance(3000)
+  expect(writes()).toBe(2)
+  expect(state.trails().relay?.commands).toEqual([{ name: 'git status', outcomes: ['ok'] }, { name: 'bun test', outcomes: ['ok'] }])
+})
+
+test('a relay on its second Codex session keeps the first one\'s trail, its last actions too', async ($, on) => {
+  const { state, clock, files } = await relayTrail($, on, relayStatus([reported(1, 'git status')]))
+  files.files['run-one'] = { text: relayStatus([reported(1, 'git status'), reported(2, 'git diff')], { state: 'done' }), mtimeMs: 201 }
+  files.files['run-two'] = { text: relayStatus([reported(1, 'bun test', { from: 90_000, to: 91_000 })], { updatedAt: 300 }), mtimeMs: 300 }
+  state.seed(AGENTS, [relay({ codexStatus: 'run-two' })])
+  await clock.advance(3000)
+  expect(state.trails().relay?.commands.map(c => c.name)).toEqual(['git status', 'git diff', 'bun test'])
+})
+
+// The store kept across sessions, as `$.store` gives it.
+const runStore = (on: On, saved: Record<string, unknown> = {}) => {
+  const held = { saved, version: 0 }
+  on('store.get', () => ({ value: held.saved, version: held.version }))
+  on('store.set', (_, e) => { held.saved = e.value as Record<string, unknown>; return { value: { isSet: true, version: ++held.version } } })
+  return held
+}
+
+for (const by of ['turn', 'spawn'] as const) {
+  test(`a worker reused before the next tick has its first task recorded (${by})`, async ($, on) => {
+    const held = runStore(on)
+    const state = await reusing($, on, { by })
+    expect(state.agents().map(a => a.description)).toEqual(['Export'])
+    expect(held.saved).toEqual({ careful: [{ at: 5000, ms: 4000, usd: 2.4, model: 'claude-opus-5-5', rounds: 1, sentBack: 0 }] })
+  })
+}
+
+test('a worker reused while its answer still waits for the roster is not recorded', async ($, on) => {
+  const held = runStore(on)
+  const state = await reusing($, on, { rows: [run('worker', { ...FIRST_DONE, status: 'running', endedAt: undefined, pendingCompletion: true })],
+    infos: [{ ...WAITING_WORKER_INFO, status: 'running' }] as AgentInfo[] })
+  expect(state.past().map(a => a.description)).toEqual(['API orders'])
+  expect(held.saved).toEqual({})
+})
+
+test('a run is recorded once it is settled, not before', async ($, on) => {
+  const held = runStore(on)
+  const { state, clock } = engine(on, { infos: [] })
+  await start($)
+  state.seed(AGENTS, [run('worker', { ...FIRST_DONE, pendingCompletion: true })])
+  await clock.advance(1000)
+  expect(held.saved).toEqual({})
+  state.seed(AGENTS, [run('worker', FIRST_DONE)])
+  await clock.advance(2000)
+  expect(held.saved).toMatchObject({ careful: [{ ms: 4000 }] })
+  expect(held.version).toBe(1)
+})
+
+test('after a reload a further round still replaces its task\'s record', async ($, on) => {
+  const first = { at: 5000, ms: 4000, usd: 2.4, model: 'claude-opus-5-5', rounds: 1, sentBack: 0 }
+  const held = runStore(on, { careful: [first] })
+  const { state, clock } = engine(on, { infos: [] })
+  state.seed('recorded', { tasks: { 'api orders': { tier: 'careful', sample: first, runs: ['worker@1000'] } }, codexUsd: {} })
+  state.seed(AGENTS, [run('worker', { ...FIRST_DONE, startedAt: 6000, endedAt: 9000, round: 2, costUsd: 1 })])
+  await start($)
+  await clock.advance(1000)
+  expect(held.saved).toEqual({ careful: [{ ...first, ms: 7000, usd: 3.4, rounds: 2 }] })
+})
+
+test('a run already recorded before a reload is not recorded again', async ($, on) => {
+  const held = runStore(on)
+  const { clock, state } = engine(on, { infos: [] })
+  state.seed(AGENTS, [run('worker', FIRST_DONE)])
+  await start($)
+  await clock.advance(1000)
+  await start($)
+  await clock.advance(3000)
+  expect(held.version).toBe(1)
+})
+
+test('a completed worker records a duration sample in the cross-session store', async ($, on) => {
+  const listed = { infos: [{ ...WAITING_WORKER_INFO, status: 'running' }] as AgentInfo[] }
+  const { state, clock } = engine(on, listed, 1000)
+  state.seed(AGENTS, [run('worker', { startedAt: 1000, isHandedBack: true })])
+  let saved: unknown = {}
+  let version = 0
+  on('store.get', () => ({ value: saved, version }))
+  on('store.set', (_, e) => { saved = e.value; return { value: { isSet: true, version: ++version } } })
+  on('turn.complete', () => ({ text: '' }))
+  await start($)
+  state.seed(AGENTS, [run('worker', { startedAt: 1000, isHandedBack: true })])
+  await clock.advance(3000)
+  listed.infos = [{ ...WAITING_WORKER_INFO, status: 'completed' }]
+  await $.turn.complete(WAITING_WORKER_STOP)
+  expect(byId(state.agents(), 'worker')?.status).toBe('done')
+  expect(saved).toMatchObject({ careful: [{ ms: 3000, rounds: 1, sentBack: 0 }] })
+})
+
+test('a later round replaces its sample and preserves another session after a conflict', async ($, on) => {
+  const listed = { infos: [{ ...WAITING_WORKER_INFO, status: 'running' }] as AgentInfo[] }
+  const { state, clock } = engine(on, listed, 1000)
+  let saved: Record<string, unknown> = {}
+  let version = 0, conflict = false
+  on('store.get', () => ({ value: saved, version }))
+  on('store.set', (_, e) => {
+    if (conflict) {
+      conflict = false
+      saved = { ...saved, other: [{ at: 5, ms: 8, usd: 0, model: 'm', rounds: 1, sentBack: 0 }] }
+      return { value: { isSet: false, version: ++version } }
+    }
+    saved = e.value as Record<string, unknown>
+    return { value: { isSet: true, version: ++version } }
+  })
+  on('turn.complete', () => ({ text: '' }))
+  await start($)
+  state.seed(AGENTS, [run('worker', { startedAt: 1000, isHandedBack: true })])
+  await clock.advance(1000)
+  listed.infos = [{ ...WAITING_WORKER_INFO, status: 'completed' }]
+  await $.turn.complete(WAITING_WORKER_STOP)
+  state.seed(AGENTS, [run('worker', { startedAt: 2000, round: 2, isHandedBack: true })])
+  listed.infos = [{ ...WAITING_WORKER_INFO, status: 'running' }]
+  await clock.advance(1000)
+  listed.infos = [{ ...WAITING_WORKER_INFO, status: 'completed' }]
+  conflict = true
+  await $.turn.complete(WAITING_WORKER_STOP)
+  expect(saved).toMatchObject({ careful: [{ ms: 2000, rounds: 2 }], other: [{ ms: 8 }] })
+})
+
+const stopWorker = ($: Parameters<typeof checkCall>[0], over: Record<string, unknown> = {}) =>
+  $.classic.SubagentStop({ agent_id: 'worker', agent_type: 'savvy-flow:savvy-medium', agent_transcript_path: '', stop_hook_active: false, ...over })
+
+test('a worker whose last message is its report is sent back for its check, twice at most', async ($, on) => {
+  on('classic.SubagentStop', () => ({}))
+  await checkedWorker($, on)
+  expect((await stopWorker($)).block).toContain('npm test')
+  expect((await stopWorker($, { stop_hook_active: true })).block).toContain('npm test')
+  expect((await stopWorker($, { stop_hook_active: true })).block).toBeUndefined()
+  expect((await workerReport($)).text).toContain('NOT verified')
+})
+
+test('a worker that ends after a passing check is not sent back', async ($, on) => {
+  on('classic.SubagentStop', () => ({}))
+  await checkedWorker($, on)
+  await checkCall($)
+  expect((await stopWorker($)).block).toBeUndefined()
+  expect((await workerReport($)).text).toContain('Check passed')
+})
+
+test('a stop with other work in the background is not taken for a report', async ($, on) => {
+  on('classic.SubagentStop', () => ({}))
+  await checkedWorker($, on)
+  expect((await stopWorker($, { background_tasks: [{ id: 'shell-1', type: 'shell', status: 'running', description: 'build' }] })).block).toBeUndefined()
+  expect((await stopWorker($, { background_tasks: [{ id: 'worker', type: 'subagent', status: 'running', description: 'Task' }] })).block).toContain('npm test')
+})
+
+test('a delivered report is not asked for its check at the stop', async ($, on) => {
+  on('classic.SubagentStop', () => ({}))
+  await checkedWorker($, on)
+  await $.tool.call(HANDBACK)
+  await $.tool.call(HANDBACK)
+  expect((await $.tool.call(HANDBACK)).result).toBe('delivered')
+  expect((await stopWorker($)).block).toBeUndefined()
+})

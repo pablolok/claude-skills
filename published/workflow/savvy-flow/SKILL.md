@@ -12,9 +12,9 @@ Task from the user: $ARGUMENTS
 
 ## 0. Preconditions
 
-- **You are the session's model.** The orchestrator runs on the model and effort the user selected for the session: Fable when the session is on Fable, Opus when it is on Opus. Never switch the session's model or effort, and never propose another. The flow is designed around a strong model at high effort, but that is the user's call, not a precondition you check. You orchestrate: you do not take the workers' tasks yourself.
-- Worker agents must exist: `savvy-fable`, `savvy-heavy`, `savvy-careful`, `savvy-medium`, `savvy-light`, the Codex relays `savvy-codex-luna`, `savvy-codex-terra`, `savvy-codex-sol`, `savvy-codex-astra` (in `~/.claude/agents/`, or shipped with the savvy-flow plugin, in which case the Agent tool lists them as `savvy-flow:savvy-careful` and so on). If the Agent tool does not list them, stop and tell the user.
-- **Codex** (OpenAI models through the Codex CLI): one shell call at the start, `codex login status`. Signed in, the Codex tier (section 3) is available for the rest of the flow; missing or signed out, it does not exist and nothing else changes. A project instruction that keeps code away from other vendors removes it too.
+- **You are the session's model.** The orchestrator runs on the model and effort the user selected for the session. Never switch the session's model or effort, and never propose another. You orchestrate: you do not take the workers' tasks yourself.
+- Worker agents must exist: `savvy-fable`, `savvy-heavy`, `savvy-careful`, `savvy-medium`, `savvy-light`, the Codex relays `savvy-codex-luna`, `savvy-codex-terra`, `savvy-codex-sol`, `savvy-codex-astra` (in `~/.claude/agents/`, or shipped with the savvy-flow plugin: then listed as `savvy-flow:savvy-careful` and so on). If the Agent tool does not list them, stop and tell the user.
+- **Codex** (OpenAI models through the Codex CLI): one shell call at the start, `codex login status; codex --version; npm view @openai/codex version`. An installed version behind the published one is told to the user in one line; `codex update` runs on their yes, never while a Codex job runs on the machine (no npm, no check). Signed in, the Codex tier (section 3) is available for the rest of the flow; missing or signed out, it does not exist and nothing else changes. A project instruction that keeps code away from other vendors removes it too.
 - **Ask once, at the start, in one batch** (with any question the plan needs, section 1 step 4): how a 5-hour cap is
   handled (section 4, "A 5-hour cap is not a weekly risk"), and, when Codex is signed in but not yet allowed for this
   work, whether it may take tasks (section 3, "The Codex tier"). These are the only budget questions under `pace`;
@@ -67,18 +67,19 @@ Task from the user: $ARGUMENTS
 ## Progress bar
 
 If the tool `mcp__savvy-progress__progress` is available, keep it current; skip silently if it is not. Call it:
-- after presenting the plan: `title` (a few words), `total` (number of worker tasks), `tasks` (`[{ title, tier, after }]` in plan order; `tier` without the `savvy-` prefix (`tools` included), `after` the numbers of the tasks it waits for; plus `effort`, `model` and `agent` where section "Models" says so, repeated every time the task is sent again), `phase: "delegate"` (or `"design"` while in section 2);
+- after presenting the plan: `title` (a few words), `total` (number of worker tasks), `tasks` (`[{ title, tier, after }]` in plan order; `tier` without the `savvy-` prefix (`tools` included), `after` the numbers of the tasks it waits for; plus `effort`, `model` and `agent` where section "Models" says so, and `check`, all repeated every time the task is sent again), `phase: "delegate"` (or `"design"` while in section 2);
+- `check`: on a task that changes code, the one command that proves it, exactly as its brief gives it, a few minutes long at most. The panel sends the worker's report back until it has passed after the last change, and the report ends with the outcome. Leave it out when no command proves the task;
 - each time a task is accepted in review: `done` (accepted so far); switch `phase` to `"review"` while reviewing;
-- in that same call, drop the accepted task from `tasks`, and pass `total` and `done` again in that call (a call with `tasks` alone resets `total` to the length of the list and the bar reads 1/1): the panel lists as "Planned" every task in `tasks` it cannot match to a visible run, and a finished run stops being visible, so an accepted task left in the list reads as work not started. `tasks` holds only the tasks still open, numbered again from 1, with `after` renumbered to match;
-- if re-planning changes the tasks: the new `title`, `tasks` and `total`, which replace the bar's plan; a piece of work not in the current plan means re-planning first, and the plan gate refuses a worker launch whose `description` is not a task title;
+- in that same call, drop the accepted task from `tasks` and pass `total` and `done` again (`tasks` alone resets `total` to its length): an accepted task left in the list reads as "Planned", work not started. `tasks` holds only the open tasks, numbered again from 1, with `after` renumbered to match;
+- if re-planning changes the tasks: the new `title`, `tasks` and `total`, which replace the bar's plan; work not in the plan means re-planning first: the plan gate refuses a launch whose `description` is not a task title;
 - a call that sets `tasks` answers with a routing card, given again after a compaction: re-tier each open task against it before its launch;
 - when the user asks to clear the panel's finished list: `clearFinished: true` (the totals stay);
 - once at close: `finished: true`.
 
-When delegating, pass the task's `title` verbatim as the Agent tool's `description` (a return round reuses it too): the agents panel matches runs to planned tasks by it. A run whose name differs stays "Planned" in the panel after its task is committed, which the user reads as work not done. So:
-- send the plan to the bar **before** the first worker starts, and copy each `description` from it character for character, never a shorter or reworded name;
+When delegating, pass the task's `title` verbatim as the Agent tool's `description` (a return round reuses it too): the panel matches runs to tasks, and to their `check`, by it, and a task whose run has another name stays "Planned" for ever. So:
+- send the plan to the bar **before** the first worker starts, and copy each `description` from it character for character;
 - a task handed to a worker already running (SendMessage) carries the task's title as its `summary`;
-- a worker relaunched for the same task (a wrong base, a crash) keeps the same title; a task that changes is re-planned in the bar first, then delegated under its new title.
+- a worker relaunched for the same task keeps its title; a task that changes is re-planned in the bar first.
 
 ## Host tools
 
@@ -490,9 +491,10 @@ For each returned task:
    For a diff that touches permissions, stored data, concurrency or compatibility, go through the list in
    `references/codex-review.md`; a reviewer worker of any family gets that list in its brief.
 4. Every check is the worker's: its brief required each verification with its evidence in the report (a query and
-   its result, a diff comparison, a re-run with exit code and totals). Evidence missing or vague, or a doubt about it,
-   goes back to a cheap worker (Light or Medium) as a targeted check, not to your own tools. The exceptions stay
-   yours: the single full suite before a merge or commit (section 4), the diff review and the final gates (section
+   its result, a diff comparison, a re-run with exit code and totals). A `check` the report says passed is not run
+   again; one not verified is a defect, unless the report explains it. Evidence missing or vague goes back to a cheap
+   worker (Light or Medium) as a targeted check, not to your own tools. Yours stay the single full suite before a merge
+   or commit (section 4), the diff review and the final gates (section
    "Quality skills"), and the visual verdict (section 2).
 5. **A conflict the worker flags** (the reference against a gauge, two sources, two views), and any other choice that
    is the user's, goes to the user with the evidence: the picture and both readings. Never settle it yourself, even

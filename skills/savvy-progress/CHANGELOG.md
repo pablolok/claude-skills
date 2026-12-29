@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.35.0] - 2026-12-29
+- Worker card and Gantt opened with a press, smooth movement with new workers hatching from an egg, a task's check before the worker's report
+
+
 ## [1.34.0] - 2026-12-28
 - the Circuit view moves: new workers walk out of the orchestrator, reused ones walk to their next task, letters travel both ways, and dots run along the wires feeding work in progress
 

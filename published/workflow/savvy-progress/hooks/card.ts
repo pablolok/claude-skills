@@ -1,0 +1,646 @@
+// The worker's card: what it is doing now, how its time went and what comes next, the files, the commands and the
+// messages. Pure, as the circuit: the panel hands it rows already put into words, colors and figures, what the worker
+// did, and the time.
+import { boardOf } from './circuit'
+import type { CircuitRun, CircuitTask, CircuitWords } from './circuit'
+import { currentOf, inOrder, isOpen, lettersOf, linksOf, stepsOf } from './crew'
+import { forecast } from './forecast'
+import type { Durations, Slot } from './forecast'
+import { COLOR, coversMarkup, cut, dashedBar, entranceOf, eventsOf, isWithinLimit, joinPixels, lasted, MINUTE_MS, num, pill, pillWidth, rect, shownAt, text, tick, TIME_WORDS, widthOf, wrapped } from './sketch'
+import type { Actors, Cover, Entrance, Layers, SketchLook, TimeWords } from './sketch'
+import { FONT, xml } from './text'
+import type { ActionKind, Trail, TrailAction, TrailCommand, TrailFile } from './trail'
+
+export type CardWords = TimeWords & {
+  /** What the worker is doing, after its letter. */
+  doing: Record<ActionKind, string>
+  stopped: string
+  finished: string
+  since: (time: string) => string
+  ago: (time: string) => string
+  /** The kinds of the timeline and of the lines on the screen. */
+  kinds: Record<ActionKind | 'think', string>
+  noTrail: string
+  codex: string
+  steps: string
+  time: string
+  tokens: string
+  context: string
+  links: string
+  uses: string
+  serves: string
+  timeline: string
+  earlier: (count: number) => string
+  next: (title: string) => string
+  alsoWaits: (tasks: string[]) => string
+  startsAfter: (task: number) => string
+  free: string
+  files: string
+  biggerIs: string
+  edits: (count: number) => string
+  reads: (count: number) => string
+  others: (count: number) => string
+}
+
+const listed = (items: string[], and: string): string => (items.length > 1 ? `${items.slice(0, -1).join(', ')} ${and} ${items[items.length - 1]}` : items.join(''))
+
+/** The card's own words; the rest are the circuit's. */
+export const CARD_WORDS: Readonly<Record<'en' | 'it', CardWords>> = {
+  en: {
+    ...TIME_WORDS.en, doing: { read: 'is reading a file', edit: 'is writing a file', cmd: 'is running a command' }, stopped: 'has stopped', finished: 'has delivered',
+    since: time => `for ${time}`, ago: time => `${time} ago`, kinds: { read: 'reads', edit: 'writes', cmd: 'commands', think: 'thinks' },
+    noTrail: 'No record of what it did', codex: 'It works in Codex: what it does there is not seen here',
+    steps: 'Steps', time: 'Time', tokens: 'Tokens', context: 'Context', links: 'Links', uses: 'Uses the work of', serves: 'Is needed by',
+    timeline: 'Timeline', earlier: n => `${n} earlier ${n === 1 ? 'task' : 'tasks'}`, next: title => `after this: ${title}`,
+    alsoWaits: tasks => `also waits for ${listed(tasks, 'and')}`, startsAfter: n => `starts once ${n} succeeds`, free: 'Then it is free to take another task',
+    files: 'What it worked on', biggerIs: 'bigger = worked on it more', edits: n => `${n} ${n === 1 ? 'edit' : 'edits'}`, reads: n => `${n} ${n === 1 ? 'read' : 'reads'}`,
+    others: n => `${n} more ${n === 1 ? 'file' : 'files'}`,
+  },
+  it: {
+    ...TIME_WORDS.it, doing: { read: 'legge un file', edit: 'scrive un file', cmd: 'esegue un comando' }, stopped: 'si è fermato', finished: 'ha consegnato',
+    since: time => `da ${time}`, ago: time => `${time} fa`, kinds: { read: 'legge', edit: 'scrive', cmd: 'comandi', think: 'ragiona' },
+    noTrail: 'Non c\'è traccia di quello che ha fatto', codex: 'Lavora in Codex: da qui non si vede cosa fa',
+    steps: 'Passi', time: 'Tempo', tokens: 'Token', context: 'Contesto', links: 'Collegamenti', uses: 'Usa il lavoro di', serves: 'Serve a',
+    timeline: 'Linea del tempo', earlier: n => `${n} ${n === 1 ? 'compito' : 'compiti'} prima`, next: title => `dopo di lui: ${title}`,
+    alsoWaits: tasks => `aspetta anche ${listed(tasks, 'e')}`, startsAfter: n => `parte quando il ${n} riesce`, free: 'Poi è libero: può prendere un altro compito',
+    files: 'Su cosa ha lavorato', biggerIs: 'più grande = ci ha lavorato di più', edits: n => `${n} ${n === 1 ? 'modifica' : 'modifiche'}`, reads: n => `${n} ${n === 1 ? 'lettura' : 'letture'}`,
+    others: n => `${n === 1 ? 'un altro file' : `altri ${n} file`}`,
+  },
+}
+
+export type CardInput = {
+  /** Whose card, as in `CircuitRun`. */
+  worker: string
+  tasks: CircuitTask[]
+  runs: CircuitRun[]
+  durations: Durations
+  /** What the worker of a run did, when it was remembered; its runs may share one trail. */
+  trailOf: (run: CircuitRun) => Trail | undefined
+  /** The figures of the run the card shows, as the list writes them; a missing one is left out. */
+  numbers: { tokens?: string; cost?: string; context?: string }
+  /** Where the pressed chip was, for the worker to come from there. */
+  openedFrom?: { x: number; y: number }
+}
+
+export type CardLook = SketchLook & { words: CircuitWords & CardWords }
+
+const EDGE = 8
+const PAD = 16
+const HEADING = { size: 12, isBold: true, fill: COLOR.strong }
+const LABEL = { size: 10.5, fill: COLOR.quiet }
+const LINE = { size: 11.5 }
+const CODE = { size: 10, isMono: true }
+
+// ---------------------------------------------------------------------------
+// What the card says, before any drawing.
+
+/** One stretch of a lane: a kind of action, or the thinking between two. */
+export type Stretch = { kind: ActionKind | 'think'; from: number; to: number }
+
+// A shorter gap between two actions is not drawn as thinking.
+const THINK_MS = 3000
+
+/** A run's time from its start to `until`, without holes; empty when nothing of what it did is known. */
+export const stretchesOf = (run: CircuitRun, trail: Trail | undefined, until: number): Stretch[] => {
+  const end = Math.max(run.startedAt, isOpen(run) ? until : run.endedAt ?? run.startedAt)
+  const all: Stretch[] = []
+  let at = run.startedAt
+  for (const span of [...(trail?.spans ?? [])].sort((a, b) => a.from - b.from)) {
+    const [from, to] = [Math.min(end, Math.max(at, span.from)), Math.min(end, span.to ?? end)]
+    if (to <= from) continue
+    const last = all.at(-1)
+    const isThinking = from - at >= THINK_MS
+    if (isThinking) all.push({ kind: 'think', from: at, to: from })
+    else if (last) last.to = from
+    all.push({ kind: span.kind, from: isThinking || last ? from : at, to })
+    at = to
+  }
+  const last = all.at(-1)
+  if (last && end - at >= THINK_MS) all.push({ kind: 'think', from: at, to: end })
+  else if (last) last.to = end
+  return all
+}
+
+const touched = (f: TrailFile): number => f.reads + f.edits
+const OUTCOMES_KEPT = 12
+
+/** What a worker did over all its runs: the files most touched first, a command's outcomes in order. */
+export const mergedTrail = (trails: Trail[]): { files: TrailFile[]; otherFiles: number; commands: TrailCommand[] } => {
+  const files = new Map<string, TrailFile>()
+  const commands = new Map<string, TrailCommand>()
+  for (const f of trails.flatMap(t => t.files)) {
+    const known = files.get(f.path)
+    files.set(f.path, { path: f.path, reads: f.reads + (known?.reads ?? 0), edits: f.edits + (known?.edits ?? 0) })
+  }
+  for (const c of trails.flatMap(t => t.commands)) commands.set(c.name, { name: c.name, outcomes: [...(commands.get(c.name)?.outcomes ?? []), ...c.outcomes].slice(-OUTCOMES_KEPT) })
+  return { files: [...files.values()].filter(f => touched(f) > 0).sort((a, b) => touched(b) - touched(a)), commands: [...commands.values()],
+    otherFiles: trails.reduce((sum, t) => sum + (t.otherFiles ?? 0), 0) }
+}
+
+type Lane = { title: string; runs: CircuitRun[]; current: CircuitRun }
+type Next = { title: string; why: string; slot: Slot | null }
+type Facts = {
+  run: CircuitRun
+  own: CircuitRun[]
+  letter: string
+  /** Its place in the plan. */
+  n?: number
+  trail: Trail | undefined
+  title: string
+  usesWorkOf: string[]
+  servesTo: string[]
+  lanes: Lane[]
+  /** When it ends, as an estimate. */
+  estimate?: { from: number; to: number }
+  nexts: Next[]
+  /** It holds its task still: nobody else took it. */
+  isHolder: boolean
+  now: number
+}
+
+const factsOf = (input: CardInput, look: CardLook, at: number): Facts | null => {
+  const { tasks, runs, worker } = input
+  const own = inOrder(runs.filter(r => r.worker === worker))
+  const run = currentOf(own)
+  if (!run) return null
+  const trails = own.map(input.trailOf)
+  const now = shownAt(at, [...eventsOf(runs), ...trails.flatMap(t => t?.spans ?? []).flatMap(s => (s.to === undefined ? [s.from] : [s.from, s.to]))])
+  const seen = forecast(tasks, runs, input.durations, now)
+  const links = linksOf(tasks)
+  const index = tasks.findIndex(t => t.key === run.key)
+  const n = index < 0 ? undefined : index + 1
+  const nameOf = (k: number): string => `${k} · ${tasks[k - 1]?.title ?? ''}`
+  const stateOf = (k: number): CircuitRun | undefined => currentOf(inOrder(runs.filter(r => r.key === tasks[k - 1]?.key)))
+  const servesTo = n === undefined ? [] : tasks.flatMap((_, i) => (links[i]?.includes(n) ? [i + 1] : []))
+  const isHolder = n === undefined || stateOf(n) === run
+  const slot = n === undefined ? undefined : seen.slots[n - 1]
+
+  const lanes = new Map<string, Lane>()
+  for (const r of own) {
+    const runsOfKey = [...(lanes.get(r.key)?.runs ?? []), r]
+    lanes.set(r.key, { title: r.title, runs: runsOfKey, current: currentOf(runsOfKey) ?? r })
+  }
+  // The tasks that wait for this one, with what else holds them back.
+  const nexts = !isHolder ? [] : servesTo.filter(k => !stateOf(k)).map((k): Next => {
+    const others = (links[k - 1] ?? []).filter(d => d !== n && stateOf(d)?.state !== 'done')
+    const why = others.length ? look.words.alsoWaits(others.map(String)) : run.state === 'failed' && n ? look.words.startsAfter(n) : ''
+    return { title: tasks[k - 1]?.title ?? '', why, slot: seen.slots[k - 1] ?? null }
+  })
+  return {
+    run, own, n, now, nexts, isHolder, letter: lettersOf(runs).get(worker) ?? '', trail: trails[own.indexOf(run)], title: tasks[index]?.title ?? run.title,
+    usesWorkOf: (links[index] ?? []).map(nameOf), servesTo: servesTo.map(nameOf), lanes: [...lanes.values()],
+    ...(slot?.isEstimate && isHolder ? { estimate: { from: isOpen(run) ? now : slot.from, to: slot.to } } : {}),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Drawing. A section takes the bottom of the one above and answers its own, or null when it has nothing to say.
+// `covers` hide the pieces that come in one by one.
+
+type Section = { body: string; bottom: number; covers?: Cover[] } | null
+type Sheet = { W: number; look: CardLook; facts: Facts }
+
+const isCodex = (run: CircuitRun): boolean => run.figure.startsWith('codex-')
+const toneOf = (run: CircuitRun): string => (run.state === 'failed' ? COLOR.failed : run.state === 'done' ? COLOR.done : run.color)
+const KIND_COLOR: Record<Stretch['kind'], string> = { read: COLOR.read, edit: COLOR.done, cmd: COLOR.gold, think: COLOR.think }
+const LINES_SHOWN = 5
+
+const screenLine = (a: TrailAction, words: CardWords): { line: string; fill: string } => {
+  const line = a.kind === 'cmd' ? `$ ${a.what}` : `${words.kinds[a.kind]} ${a.what}`
+  if (a.failed) return { line: `✗ ${line}`, fill: COLOR.failed }
+  return { line, fill: a.kind === 'cmd' ? COLOR.gold : a.kind === 'edit' ? COLOR.done : COLOR.soft }
+}
+
+/** The screen with the last actions; `actors` is what moves on it. */
+const drawScreen = ({ look: { words }, facts: { run, trail } }: Sheet, x: number, y: number, w: number): { body: string; covers: Cover[]; actors: string } => {
+  const actions = (trail?.last ?? []).slice(-LINES_SHOWN)
+  const doing = actions.at(-1)
+  const subject = isOpen(run) ? doing?.what ?? run.note : run.note
+  let body = rect(x, y, w, 116, COLOR.screen, ` rx="6" stroke="${COLOR.frame}"`) + rect(x, y, w, 16, COLOR.screenBar, ' rx="6"')
+    + [COLOR.failed, COLOR.gold, COLOR.done].map((fill, i) => `<circle cx="${num(x + 10 + i * 8)}" cy="${y + 8}" r="2.500" fill="${fill}"/>`).join('')
+    + text(x + 36, y + 11.5, cut(subject, w - 42, { size: 9, isMono: true }), { size: 9, isMono: true, fill: COLOR.quiet })
+    + rect(x + w / 2 - 7, y + 116, 14, 10, COLOR.frame) + rect(x + w / 2 - 29, y + 125, 58, 4, COLOR.frame, ' rx="2"')
+  actions.forEach((a, i) => {
+    const { line, fill } = screenLine(a, words)
+    body += text(x + 10, y + 34 + i * 16, cut(line, w - 18, CODE), { ...CODE, fill })
+  })
+  const covers = actions.map((_, i): Cover => ({ x: x + 4, y: y + 23 + i * 16, w: w - 8, h: 16, fill: COLOR.screen, delay: .3 + i * .25 }))
+  if (!trail) wrapped(isCodex(run) ? words.codex : words.noTrail, w - 20, 5, LABEL).forEach((line, i) => { body += text(x + 10, y + 36 + i * 16, line, LABEL) })
+  const actors = run.state !== 'running' || !doing ? ''
+    : doing.kind === 'read' ? rect(x + 4, y + 20, w - 8, 14, COLOR.model, ' class="wc-scan" opacity=".16"') : rect(x + 10, y + 104, 6, 9, COLOR.text, ' class="wc-cursor"')
+  return { body, covers, actors }
+}
+
+const TITLE = { size: 14, isBold: true }
+
+type Head = { body: string; bottom: number; covers: Cover[]; actorsAt: (entrance: Entrance, hasFigure: boolean) => string }
+
+const drawHead = (sheet: Sheet, from: CardInput['openedFrom']): Head => {
+  const { W, look: { words, figure }, facts: { run, letter, n, trail, title, now } } = sheet
+  const isStacked = W < 300
+  const crabX = W < 400 ? 20 : 32
+  const screenX = crabX + (W < 400 ? 124 : 144)
+  const titles = wrapped(title, W - 40, 2, TITLE)
+  const isWide = !isStacked && widthOf(titles[0] ?? '', TITLE) > screenX - 28
+  const down = titles.length > 1 ? 24 : isWide ? 8 : 0
+  const height = 190 + down + (isStacked ? 136 : 0)
+  const tone = toneOf(run)
+  const isBusy = run.state === 'running'
+  const place = [n, run.tag].filter(Boolean).join(' · ')
+  const placeW = Math.min(widthOf(place, { isBold: true }), W * .45)
+  let body = rect(EDGE, EDGE, W - 2 * EDGE, height, COLOR.panel, ` rx="8" stroke="${xml(tone)}" stroke-width="1.500"`)
+    + text(20, 28, cut(place, placeW, { isBold: true }), { isBold: true, fill: run.color })
+    + text(W - 22, 28, cut(run.model, W - 42 - placeW - 10), { fill: COLOR.model, end: 'end' })
+  titles.forEach((line, i) => { body += text(20, 46 + i * 18, line, { ...TITLE, fill: COLOR.strong }) })
+  const screen = isStacked ? drawScreen(sheet, 20, 176 + down, W - 40) : drawScreen(sheet, screenX, 46 + down, W - 24 - screenX)
+
+  // The figure comes from the chip that was pressed; then it bobs in its place while it works.
+  const crabY = 74 + down
+  const badgeX = crabX + 102
+  body += screen.body + `<ellipse cx="${crabX + 56}" cy="${crabY + 90}" rx="58" ry="6" opacity=".35"/>`
+  const actorsAt: Head['actorsAt'] = (entrance, hasFigure) => {
+    const start = entrance.isOn ? ` style="--wc-x:${num(from ? from.x - crabX - 28 : 0)}px;--wc-y:${num(from ? from.y - crabY + 54 : 0)}px"` : ''
+    const crab = hasFigure ? `<g transform="translate(${crabX},${crabY}) scale(3)">${joinPixels(figure(run.figure, isBusy))}</g>` : `<circle cx="${crabX + 45}" cy="${crabY + 48}" r="30" fill="${xml(run.color)}"/>`
+    const sparks = isBusy ? [0, 1, 2].map(i => `<circle class="wc-spark" style="animation-delay:${i * .5}s" cx="${badgeX + 8}" cy="${crabY + 44 - i * 4}" r="2" fill="${xml(run.color)}"/>`).join('') : ''
+    // What a costume hangs above its crab stops under the title.
+    return `<clipPath id="wc-under"><rect y="${50 + down}" width="${W}" height="${height}"/></clipPath>`
+      + `<g${start}><g${entrance.attrs('wc-in')}><g${isBusy ? ' class="wc-bob"' : ''}><g clip-path="url(#wc-under)">${crab}</g></g></g></g>`
+      + `<circle cx="${badgeX}" cy="${crabY + 84}" r="10" fill="${COLOR.strong}"/>` + text(badgeX, crabY + 88.5, letter, { size: letter.length > 1 ? 10 : 12, isBold: true, fill: COLOR.ink, end: 'middle' })
+      + sparks + screen.actors
+  }
+
+  const doing = trail?.spans.findLast(s => s.to === undefined)
+  const kind = doing?.kind ?? trail?.last.at(-1)?.kind
+  const verb = run.state === 'failed' ? words.stopped : run.state === 'done' ? words.finished : run.state === 'waiting' ? words.parked : kind ? words.doing[kind] : words.atWork
+  const time = isOpen(run) ? words.since(lasted(now - (isBusy && doing ? doing.from : run.startedAt))) : words.ago(lasted(now - (run.endedAt ?? run.startedAt)))
+  const timeW = widthOf(time, LINE)
+  const foot = EDGE + height - 10
+  body += text(20, foot, cut(`${letter} ${verb}`, W - 42 - timeW - 8, LINE), { ...LINE, fill: isOpen(run) ? COLOR.text : tone }) + text(W - 22, foot, time, { ...LINE, fill: COLOR.quiet, end: 'end' })
+  return { body, bottom: EDGE + height, covers: screen.covers, actorsAt }
+}
+
+// Thinner than this the steps are one bar.
+const STEP_MIN = 4
+
+const drawSteps = ({ W, look: { words }, facts: { run } }: Sheet, above: number): Section => {
+  const steps = stepsOf(run)
+  if (!steps) return null
+  const { closed, total } = steps
+  const y = above + 24
+  const fill = run.state === 'failed' ? COLOR.failed : COLOR.done
+  const x = PAD + widthOf(words.steps, HEADING) + 12
+  let body = text(PAD, y, words.steps, HEADING) + text(x, y, cut([run.count, run.note].filter(Boolean).join(' · '), W - PAD - x, { size: 12 }), { size: 12, fill: COLOR.soft })
+  const room = W - 2 * PAD
+  const width = (room - (total - 1) * 5) / total
+  if (width < STEP_MIN) body += rect(PAD, y + 9, room, 6, COLOR.track, ' rx="3"') + rect(PAD, y + 9, room * closed / total, 6, fill, ' rx="3"')
+  else for (let i = 0; i < total; i++) {
+    const left = PAD + i * (width + 5)
+    body += rect(left, y + 9, width, 6, i < closed ? fill : COLOR.track, ' rx="3"')
+    if (i === closed && isOpen(run)) body += rect(left, y + 9, width * .55, 6, run.color, ' class="wc-now" rx="3"')
+  }
+  return { body, bottom: y + 15 }
+}
+
+const drawNumbers = ({ W, look: { words }, facts: { run, now } }: Sheet, above: number, numbers: CardInput['numbers']): Section => {
+  const time = lasted((isOpen(run) ? now : run.endedAt ?? run.startedAt) - run.startedAt)
+  const tiles = [[words.time, time], [words.tokens, numbers.tokens], [words.cost, numbers.cost], [words.context, numbers.context]].filter((t): t is [string, string] => !!t[1])
+  const across = Math.min(tiles.length, W < 300 ? 2 : 4)
+  const step = (W - 2 * PAD) / across
+  const room = step - 6 - 16
+  const y = above + 19
+  const body = tiles.map(([label, value], i) => {
+    const [x, top] = [PAD + (i % across) * step, y + Math.floor(i / across) * 48]
+    // A long figure is written smaller before it is cut.
+    const size = [13.5, 12, 10.5].find(s => widthOf(value, { size: s, isBold: true }) <= room) ?? 10.5
+    return rect(x, top, step - 6, 42, COLOR.tile, ' rx="6"') + text(x + 9, top + 16, cut(label, room, LABEL), LABEL)
+      + text(x + 9, top + 33, cut(value, room, { size, isBold: true }), { size, isBold: true, fill: COLOR.strong })
+  }).join('')
+  return { body, bottom: y + Math.ceil(tiles.length / across) * 48 - 6 }
+}
+
+const LINKS_SHOWN = 3
+
+const drawLinks = ({ W, look: { words }, facts: { usesWorkOf, servesTo } }: Sheet, above: number): Section => {
+  const groups = [[words.uses, usesWorkOf], [words.serves, servesTo]].filter((g): g is [string, string[]] => g[1]!.length > 0)
+  if (!groups.length) return null
+  let y = above + 24
+  let body = text(PAD, y, words.links, HEADING)
+  const x = PAD + Math.max(widthOf(words.uses, LINE), widthOf(words.serves, LINE)) + 10
+  for (const [label, all] of groups) {
+    const names = all.length > LINKS_SHOWN ? [...all.slice(0, LINKS_SHOWN - 1), words.more(all.length - LINKS_SHOWN + 1)] : all
+    names.forEach((name, i) => {
+      y += 18
+      body += (i ? '' : text(PAD, y, label, { ...LINE, fill: COLOR.quiet })) + text(x, y, cut(name, W - PAD - x, LINE), LINE)
+    })
+  }
+  return { body, bottom: y + 2 }
+}
+
+const LANES_SHOWN = 6
+const NEXT_SHOWN = 3
+const LANE_H = 46
+const BAR_Y = 21
+const BAR_H = 14
+const LETTER_W = 13
+
+const envelope = (x: number, y: number, color: string): string =>
+  `<g transform="translate(${num(x)},${num(y)})">${rect(0, 0, LETTER_W, 10, color, ` rx="1.500" stroke="${COLOR.ink}"`)}<path d="M1 1.500l5.500 4 5.500-4" fill="none" stroke="${COLOR.ink}"/></g>`
+
+const drawLegend = (W: number, words: CardWords, after: number, y: number): { body: string; y: number } => {
+  const kinds = (['read', 'edit', 'cmd', 'think'] as const).map(kind => ({ kind, w: 12 + widthOf(words.kinds[kind], LABEL) }))
+  const all = kinds.reduce((sum, k) => sum + k.w, 0) + 9 * (kinds.length - 1)
+  // Beside the title when there is room, else under it, on as many lines as it takes.
+  const isBeside = after + 12 + all <= W - PAD
+  let top = isBeside ? y : y + 17
+  let x = isBeside ? W - PAD - all : PAD
+  let body = ''
+  for (const { kind, w } of kinds) {
+    if (!isBeside && x > PAD && x + w > W - PAD) {
+      x = PAD
+      top += 15
+    }
+    body += rect(x, top - 8, 8, 8, KIND_COLOR[kind], ' rx="2"') + text(x + 12, top, words.kinds[kind], LABEL)
+    x += w + 9
+  }
+  return { body, y: top }
+}
+
+type Scale = (time: number) => number
+
+/** What a run did, on its bar: a path per kind, and the stretch under way on its own, since it pulses. */
+const runBars = (run: CircuitRun, stretches: Stretch[], now: number, X: Scale, y: number): string => {
+  const isLive = isOpen(run)
+  const [from, to] = [run.startedAt, isLive ? now : run.endedAt ?? run.startedAt]
+  const whole = (s: { from: number; to: number }, fill: string): string =>
+    rect(X(s.from), y, Math.max(2, X(s.to) - X(s.from)), BAR_H, fill, `${isLive ? ' class="wc-now"' : ''} rx="2"`)
+  // Nothing known of what it did: its time alone.
+  if (!stretches.length) return whole({ from, to }, run.state === 'done' ? COLOR.delivered : run.state === 'failed' ? COLOR.failed : run.color)
+  const live = isLive ? stretches.at(-1) : undefined
+  const paths = new Map<Stretch['kind'], string>()
+  for (const s of stretches) {
+    if (s === live) continue
+    const w = Math.max(.5, X(s.to) - X(s.from) - 3)
+    paths.set(s.kind, `${paths.get(s.kind) ?? ''}M${num(X(s.from) + 1)} ${num(y + 1)}h${num(w)}v${BAR_H - 2}h-${num(w)}z`)
+  }
+  // The stroke rounds the corners.
+  return [...paths].map(([kind, d]) => `<path d="${d}" fill="${KIND_COLOR[kind]}" stroke="${KIND_COLOR[kind]}" stroke-width="2" stroke-linejoin="round"/>`).join('')
+    + (live ? whole(live, KIND_COLOR[live.kind]) : '')
+}
+
+/** Each start is a letter from the orchestrator, each end one back. One that would hide the last is left out. */
+const laneLetters = (runs: CircuitRun[], X: Scale, right: number, y: number): string => {
+  const letters = runs.flatMap(r => [{ at: r.startedAt, color: COLOR.letter as string },
+    ...(isOpen(r) ? [] : [{ at: r.endedAt ?? r.startedAt, color: r.state === 'done' ? COLOR.done : COLOR.failed }])])
+  let body = ''
+  let free = -Infinity
+  letters.forEach((letter, i) => {
+    const isLast = i === letters.length - 1
+    const x = Math.min(isLast ? Math.max(X(letter.at), free) : X(letter.at), right - LETTER_W - 1)
+    if (x < free && !isLast) return
+    body += envelope(x, y, letter.color)
+    free = x + LETTER_W + 1
+  })
+  return body
+}
+
+const drawTimeline = ({ W, look: { words, clock }, facts }: Sheet, above: number, trailOf: CardInput['trailOf'], hasSpans: boolean): Section => {
+  const { run, now, estimate } = facts
+  const [x0, room] = [PAD, W - 2 * PAD]
+  const lanes = facts.lanes.slice(-LANES_SHOWN)
+  const nexts = facts.nexts.slice(0, NEXT_SHOWN)
+  const isNowShown = isOpen(run) || !!estimate || nexts.some(n => n.slot)
+  const times = lanes.flatMap(l => l.runs.flatMap(r => [r.startedAt, isOpen(r) ? now : r.endedAt ?? r.startedAt]))
+  const foreseen = [estimate, ...nexts.map(n => n.slot)].reduce((last, s) => Math.max(last, s?.to ?? 0), 0)
+  const start = times.reduce((a, b) => Math.min(a, b), Infinity)
+  const end = times.reduce((a, b) => Math.max(a, b), Math.max(foreseen, isNowShown ? now : 0))
+  const X: Scale = time => x0 + (Math.max(0, time - start) / Math.max(MINUTE_MS, end - start)) * room
+
+  let y = above + 24
+  let body = text(PAD, y, words.timeline, HEADING)
+  if (hasSpans && lanes.some(l => l.runs.some(r => trailOf(r)?.spans.length))) {
+    const legend = drawLegend(W, words, PAD + widthOf(words.timeline, HEADING), y)
+    body += legend.body
+    y = legend.y
+  }
+  if (facts.lanes.length > lanes.length) {
+    y += 18
+    body += text(PAD, y, words.earlier(facts.lanes.length - lanes.length), LABEL)
+  }
+  y += 10
+  const bars: number[] = []
+  const covers: Cover[] = []
+  const track = (delay: number): string => {
+    bars.push(y + BAR_Y)
+    // The border of a dashed bar runs half a pixel out of it.
+    covers.push({ x: x0, y: y + BAR_Y - .6, w: room + .6, h: BAR_H + 1.2, fill: COLOR.tile, delay, isWipe: true })
+    return rect(x0, y + BAR_Y, room, BAR_H, COLOR.tile, ' rx="3"')
+  }
+  const foreseenBar = (from: number, to: number, color: string): string => dashedBar(X(from), y + BAR_Y, Math.max(2, X(to) - X(from)), BAR_H, color)
+
+  lanes.forEach((lane, i) => {
+    const { current } = lane
+    body += (current.state === 'done' ? tick(x0 + 5, y + 11) : `<circle${isOpen(current) ? ' class="wc-now"' : ''} cx="${x0 + 5}" cy="${y + 11}" r="4" fill="${xml(toneOf(current))}"/>`)
+      + text(x0 + 16, y + 15, cut(lane.title, room - 16, LINE), LINE) + track(.25 + i * .2)
+      + lane.runs.map(r => runBars(r, hasSpans ? stretchesOf(r, trailOf(r), now) : [], now, X, y + BAR_Y)).join('')
+      + (estimate && current === run ? foreseenBar(estimate.from, estimate.to, toneOf(run)) : '')
+      + laneLetters(lane.runs, X, x0 + room, y + BAR_Y + 2)
+    y += LANE_H
+  })
+  nexts.forEach((next, i) => {
+    const whyW = Math.min(widthOf(next.why, LABEL), room * .5)
+    const why = cut(next.why, whyW, LABEL)
+    body += `<circle cx="${x0 + 5}" cy="${y + 11}" r="4.500" fill="none" stroke="${COLOR.quiet}" stroke-dasharray="2.500 2"/>`
+      + text(x0 + 16, y + 15, cut(words.next(next.title), room - 16 - (why ? whyW + 10 : 0), LINE), { ...LINE, fill: COLOR.soft }) + text(W - PAD, y + 15, why, { ...LABEL, end: 'end' })
+    if (next.slot) body += track(1.1 + i * .1) + foreseenBar(next.slot.from, next.slot.to, COLOR.quiet)
+    y += next.slot ? LANE_H : 20
+  })
+
+  // The present crosses the bars alone, never a title.
+  if (isNowShown) body += `<path class="wc-present" d="${bars.map(top => `M${num(X(now))} ${num(top - 3)}v${BAR_H + 6}`).join('')}" stroke="#fff" stroke-width="1.500"/>`
+  const small = { size: 10, fill: COLOR.quiet }
+  const last = foreseen > now ? `${clock(end)} ${words.estimate}` : isNowShown ? '' : clock(end)
+  const lastX = W - PAD - widthOf(last, small)
+  let firstEnd = lastX - 6
+  if (isNowShown) {
+    const w = pillWidth(words.now)
+    const x = Math.max(EDGE, Math.min(X(now) - w / 2, (last ? lastX - 4 : W - EDGE) - w))
+    body += pill(x, y - 4, w, words.now)
+    firstEnd = x - 4
+  }
+  body += text(W - PAD, y + 7, last, { ...small, end: 'end' })
+  if (PAD + widthOf(clock(start), small) <= firstEnd) body += text(PAD, y + 7, clock(start), small)
+  let bottom = y + 11
+  const left = facts.nexts.length - nexts.length
+  const closing = left ? words.more(left) : !nexts.length && isOpen(run) && facts.isHolder ? words.free : ''
+  for (const line of wrapped(closing, room, 2)) {
+    bottom += 16
+    body += text(PAD, bottom, line, { fill: COLOR.quiet })
+  }
+  return { body, bottom, covers }
+}
+
+const TILE_MIN = 74
+const FILE_ROWS = 3
+type Tile = { name: string; weight: number; reads: number; edits: number; isRest?: boolean }
+
+/** The files in rows, the most touched first; each row holds about its share of the work. */
+const tileRows = (tiles: Tile[], across: number): Tile[][] => {
+  const count = Math.min(FILE_ROWS, tiles.length, Math.max(2, Math.ceil(tiles.length / across)))
+  const sum = tiles.reduce((n, t) => n + t.weight, 0)
+  const rows: Tile[][] = []
+  let [taken, i] = [0, 0]
+  for (let r = 0; r < count; r++) {
+    const row: Tile[] = []
+    const below = count - r - 1
+    while (i < tiles.length && row.length < across) {
+      const isShareDone = row.length > 0 && taken >= (sum * (r + 1)) / count
+      const left = tiles.length - i
+      if (left <= below || (isShareDone && left <= below * across)) break
+      const tile = tiles[i++]!
+      row.push(tile)
+      taken += tile.weight
+    }
+    rows.push(row)
+  }
+  return rows
+}
+
+const drawFiles = ({ W, look: { words } }: Sheet, above: number, files: TrailFile[], otherFiles: number): Section => {
+  if (!files.length) return null
+  const room = W - 2 * PAD
+  const across = Math.max(1, Math.floor(room / TILE_MIN))
+  const isAll = files.length <= across * FILE_ROWS && !otherFiles
+  const kept = isAll ? files : files.slice(0, across * FILE_ROWS - 1)
+  const rest = files.length - kept.length + otherFiles
+  const tiles: Tile[] = [...kept.map(f => ({ name: f.path, weight: touched(f), reads: f.reads, edits: f.edits })),
+    ...(rest ? [{ name: words.others(rest), weight: Math.min(...kept.map(touched)), reads: 0, edits: 0, isRest: true }] : [])]
+  let y = above + 24
+  let body = text(PAD, y, words.files, HEADING)
+  const nameEnd = PAD + widthOf(words.files, HEADING)
+  if (nameEnd + 10 + widthOf(words.biggerIs, LABEL) <= W - PAD) body += text(W - PAD, y, words.biggerIs, { ...LABEL, end: 'end' })
+  y += 10
+  const NAME = { size: 10.5, isBold: true }
+  const covers: Cover[] = []
+  tileRows(tiles, across).forEach((row, r) => {
+    const height = r ? 40 : 50
+    const weight = row.reduce((n, t) => n + t.weight, 0)
+    const least = Math.min(TILE_MIN, room / row.length)
+    let x = PAD
+    for (const t of row) {
+      const w = least + (room - row.length * least) * (weight ? t.weight / weight : 1 / row.length)
+      const [inner, bar] = [w - 4 - 12, w - 16]
+      const name = widthOf(t.name, NAME) <= inner ? t.name : t.isRest ? `+${rest}` : t.name.split('/').at(-1) ?? t.name
+      const read = t.weight ? t.reads / (t.reads + t.edits || 1) : 0
+      const details = [[t.edits ? words.edits(t.edits) : '', t.reads ? words.reads(t.reads) : ''].filter(Boolean).join(' · '), t.edits ? words.edits(t.edits) : '']
+      covers.push({ x: x - 1, y: y - 1, w: w - 2, h: height + 2, fill: COLOR.board, delay: .5 + covers.length * .08 })
+      body += rect(x, y, w - 4, height, t.isRest ? COLOR.tile : t.edits ? '#12382c' : '#14294a', ` rx="5" stroke="${t.isRest ? COLOR.frame : t.edits ? KIND_COLOR.edit : KIND_COLOR.read}"`)
+        + (t.isRest ? '' : (read ? rect(x + 6, y + height - 9, bar * read, 4, KIND_COLOR.read, ' rx="2"') : '') + (read < 1 ? rect(x + 6 + bar * read, y + height - 9, bar * (1 - read), 4, KIND_COLOR.edit, ' rx="2"') : ''))
+        + text(x + 7, y + 15, cut(name, inner, NAME), { ...NAME, fill: t.isRest ? COLOR.soft : COLOR.strong })
+      if (!r) body += text(x + 7, y + 29, details.find(d => widthOf(d, { size: 9.5 }) <= inner) ?? '', { size: 9.5, fill: COLOR.soft })
+      x += w
+    }
+    y += height + 4
+  })
+  return { body, bottom: y - 4, covers }
+}
+
+const COMMANDS_SHOWN = 12
+
+const drawCommands = ({ W }: Sheet, above: number, commands: TrailCommand[]): Section => {
+  const shown = commands.filter(c => c.outcomes.length).slice(-COMMANDS_SHOWN)
+  if (!shown.length) return null
+  const names = { size: 11, isMono: true }
+  const x0 = Math.min(180, Math.round(W * .45))
+  const most = Math.floor((W - PAD - x0 + 11) / 16)
+  let y = above + 2
+  let body = ''
+  for (const c of shown) {
+    y += 18
+    body += text(PAD, y, cut(`$ ${c.name}`, x0 - 12 - PAD, names), { ...names, fill: COLOR.gold })
+    c.outcomes.slice(-most).forEach((outcome, i) => {
+      const [x, cy] = [x0 + i * 16, y - 4]
+      if (outcome === 'open') body += `<circle class="wc-now" cx="${x}" cy="${cy}" r="5" fill="${COLOR.gold}"/>`
+      else body += `<circle cx="${x}" cy="${cy}" r="5" fill="${outcome === 'ok' ? COLOR.done : COLOR.failed}"/><path d="${outcome === 'ok' ? `M${x - 2.5} ${cy}l2 2 3.200-3.800` : `M${x - 2} ${cy - 2}l4 4m0-4l-4 4`}" fill="none" stroke="${COLOR.ink}" stroke-width="1.400"/>`
+    })
+  }
+  return { body, bottom: y + 2 }
+}
+
+// The circuit's own messages, of this worker alone.
+const drawMessages = ({ W, look: { words }, facts: { own, letter } }: Sheet, above: number, tasks: CircuitTask[]): Section => {
+  const { mail } = boardOf(tasks, own, words)
+  if (!mail.length) return null
+  let y = above + 24
+  let body = text(PAD, y, words.messages, HEADING)
+  const x = PAD + widthOf(`${words.lead} → ${letter}`, { isBold: true }) + 10
+  for (const m of mail) {
+    y += 18
+    body += text(PAD, y, m.isReply ? `${letter} → ${words.lead}` : `${words.lead} → ${letter}`, { isBold: true, fill: m.isReply ? COLOR.gold : COLOR.model }) + text(x, y, cut(m.text, W - PAD - x), { fill: COLOR.soft })
+  }
+  return { body, bottom: y + 2 }
+}
+
+// The pulse of what is under way is not a movement: it says which bar or dot it is, below with them.
+const PULSE_CSS = '.wc-now{animation:wc-now 1.6s ease-in-out infinite}@keyframes wc-now{50%{opacity:.45}}'
+const MOTION_CSS = '.wc-bob{animation:wc-bob 1.1s ease-in-out infinite}@keyframes wc-bob{50%{transform:translateY(-3px)}}'
+  + '.wc-scan{animation:wc-scan 4.5s ease-in-out infinite}@keyframes wc-scan{50%{transform:translateY(66px)}}'
+  + '.wc-cursor{animation:wc-cursor 1s steps(2) infinite}@keyframes wc-cursor{50%{opacity:0}}'
+  + '.wc-spark{animation:wc-spark 1.5s linear infinite both}@keyframes wc-spark{0%{opacity:0}20%{opacity:.9}100%{opacity:0;transform:translate(26px,-8px)}}'
+const ENTRANCE_CSS = '.wc-in{animation:wc-in .7s cubic-bezier(.2,.8,.3,1) backwards}@keyframes wc-in{from{transform:translate(var(--wc-x),var(--wc-y)) scale(.3)}}'
+const STILL_CSS = '@media (prefers-reduced-motion:reduce){*{animation:none!important}.wc-spark{display:none}}'
+
+type Detail = { hasFigure: boolean; hasSpans: boolean }
+const WHOLE: Detail = { hasFigure: true, hasSpans: true }
+// What goes first when the source is too long.
+const LESS: Detail[] = [{ hasFigure: false, hasSpans: true }, { hasFigure: false, hasSpans: false }]
+
+const draw = (input: CardInput, facts: Facts, W: number, look: CardLook, { hasFigure, hasSpans }: Detail): Layers => {
+  const { run, own, letter, title } = facts
+  const { words } = look
+  const sheet: Sheet = { W, look, facts }
+  const did = mergedTrail([...new Set(own.flatMap(r => input.trailOf(r) ?? []))])
+  const head = drawHead(sheet, input.openedFrom)
+  let { body, bottom } = head
+  const covers = [...head.covers]
+  const sections: ((above: number) => Section)[] = [
+    above => drawSteps(sheet, above),
+    above => drawNumbers(sheet, above, input.numbers),
+    above => drawLinks(sheet, above),
+    above => drawTimeline(sheet, above, input.trailOf, hasSpans),
+    above => drawFiles(sheet, above, did.files, did.otherFiles),
+    above => drawCommands(sheet, above, did.commands),
+    above => drawMessages(sheet, above, input.tasks),
+  ]
+  for (const section of sections) {
+    const drawn = section(bottom)
+    if (!drawn) continue
+    body += drawn.body
+    bottom = drawn.bottom
+    covers.push(...(drawn.covers ?? []))
+  }
+  const height = Math.ceil(bottom + 16)
+  const svgOf = (css: string, inner: string, h = height): string =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${h}" viewBox="0 0 ${W} ${h}" font-family="${FONT}">${css}${inner}</svg>`
+  const source = svgOf(`<style>${PULSE_CSS}${STILL_CSS}</style>`, `${rect(0, 0, W, height, COLOR.board, ' rx="8"')}${body}`)
+  const actorsAt = (gone: number): Actors => {
+    const entrance = entranceOf(gone)
+    // Past the entrance only the head moves: a new file or command below, which makes the card longer, leaves it be.
+    const h = entrance.isOn ? height : head.bottom
+    return { height: h, source: svgOf(`${look.css}<style>${MOTION_CSS}${entrance.isOn ? ENTRANCE_CSS : ''}${STILL_CSS}</style>`, coversMarkup(covers, entrance, 'wc-') + head.actorsAt(entrance, hasFigure), h) }
+  }
+  const state = { running: words.atWork, waiting: words.parked, done: words.delivered, failed: words.failed }[run.state]
+  return { source, actorsAt, height, alt: [letter, title, state, run.count].filter(Boolean).join(' · ') }
+}
+
+/** A worker's card `W` wide; null for a worker that has no run. Too long, it drops the figure and then the
+ * kinds of the timeline, never the whole. */
+export const workerCard = (input: CardInput, W: number, look: CardLook, at: number): Layers | null => {
+  const facts = factsOf(input, look, at)
+  if (!facts) return null
+  let drawn = draw(input, facts, W, look, WHOLE)
+  for (const detail of LESS) {
+    if (isWithinLimit(drawn)) break
+    drawn = draw(input, facts, W, look, detail)
+  }
+  return drawn
+}

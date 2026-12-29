@@ -129,3 +129,70 @@ to the next, letters travel both ways, and dots run along the wires that feed wo
 - [x] **Trips and dots.** `boardOf`, `circuit`, the tick; tests first.
 - [x] **Look.** In a browser: a trip at every quarter of its way, the redraw in the middle of it, reduced motion, CPU
   (15 s a run, with trips and dots: 2.5 s against the list's 2.1 in classic, 3.3 against 6.5 in christmas).
+
+## P3b Smooth movement and the egg
+
+Seen in the real panel on 2026-12-28: letters and walkers jump, and a figure at its chip jumps too. The drawing is one image. Each
+second a new source replaces it, so every animation starts again: a trip from the second the clock gives, a figure from its first step.
+
+**Two layers.** The board (chips, texts, bars, wires, messages) keeps changing with the clock and holds nothing that moves. Over it, in an
+absolute Box at the same corner, a second drawing of the same size and no background holds all that moves: figures with their letters,
+trips, the dots on busy wires. Its source changes only when a run starts, ends or changes its state, never with the clock.
+
+- The newest trip starts from its beginning when the drawing appears. Others still under way at that moment go on from where they were.
+- A trip ends in its place and stays there: the figure that arrived is the figure at the chip, with no redraw at the landing.
+- A trip leaves the source once it is 30 s old, or at the next event after its end: a pane opened later does not replay it.
+- No tick is needed for a trip to land.
+
+**The egg.** A **new** worker comes out of the orchestrator inside an egg in its tier's color. The egg rolls along the line (1.6 s, easing out),
+rocks at the chip while a crack grows (0.6 s), then opens: the two halves fall aside and fade, and the figure comes up with a small bounce
+(0.6 s). A worker **sent again** to a new task is already born: it walks, as today. In the christmas costume the egg is a tree ball.
+With reduced motion the figure is simply at its chip.
+
+- [ ] Two layers, trips from their beginning
+- [ ] The egg
+- [ ] Frame by frame in a browser: no step backwards, no jump, over ten seconds of redraws
+
+## P6 Worker card and Gantt
+
+Ahead of P4 at the owner's word (2026-12-28). The approved look is [mockup/card.html](mockup/card.html): press the
+orchestrator or a worker. Its data is invented; the layout, the colours and the order of the sections are the spec.
+
+**What opens what**
+
+- A press on a worker's chip opens its **card**, a press on the orchestrator opens the **Gantt**, a press on a Gantt row
+  opens that worker's card. **Back** returns to where the press was. The list's rows open the same card.
+- The press zone is a plain `Button` in a `position: "absolute"` Box over the chip. Its offsets are in character cells, so
+  the first step is to prove, in the desktop app, that a cell has a fixed size in pixels. If it does not, a row of
+  buttons with the workers' letters goes under the drawing.
+- A worker that ended keeps its card. A task nobody has taken has none.
+
+**What the panel has to remember** (`hooks/trail.ts`, pure; one trail per run, in an atom of its own that only an open card
+or Gantt reads, so the list and the circuit are not redrawn by it)
+
+- Spans of time by kind: reads, edits, commands. A gap of 3 s or more is drawn as thinking. Neighbours of one kind closer
+  than that are one span. At most 120: over that, the shortest gaps close first.
+- Files: the last two parts of the path, reads and edits counted. At most 40, the least touched go in one "others".
+- Commands: the program and its subcommand only, never its arguments (they can hold a secret), with the last 12 outcomes.
+  At most 12 commands.
+- The last five actions, for the screen in the card.
+- How long a finished task took, by tier: the last 20 of each, kept across sessions.
+- For a Codex relay, the files and commands Codex itself reports in its log, through the status file its relay writes.
+
+**The forecast** (`hooks/forecast.ts`, pure)
+
+- A task takes the median of its tier; with none, the median of all; with none at all there are no times: the Gantt draws
+  the order alone and says so.
+- What is left of a running task: from its steps when at least two are closed, otherwise the median less the time spent,
+  and never less than a tenth of the median.
+- A waiting task starts when the last task it waits for ends. A failed one is estimated as done again from now.
+- The chain that decides the end is the one with no slack; it is drawn in gold, and named in one line.
+- Every estimate is dashed and says "estimate". A file a worker will touch is never guessed.
+
+**Drawings**: `hooks/card.ts` and `hooks/gantt.ts`, pure like `circuit.ts`, same limits (131,072 characters, 240 to 900 px,
+both languages, reduced motion). Class and keyframe names carry a prefix of their own: the figures already use the short ones.
+
+- [ ] **Remember.** Trails and durations.
+- [ ] **Foresee and draw.** Forecast, card, Gantt.
+- [ ] **Open.** Presses, Back, the atom of what is open.
+- [ ] **Look.** In a browser at 340 and 900 px, then in the real panel.

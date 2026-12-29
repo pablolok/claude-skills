@@ -360,7 +360,13 @@ class TestModels(unittest.TestCase):
         self.assertIn("declare it in the bar (the task's `effort`, `model`), never in the title", self.text)
         self.assertIn("A worker already running keeps what it started with", self.text)
         self.assertIn("A Codex task takes it in its brief", self.text)
-        self.assertIn("plus `effort`, `model` and `agent` where section \"Models\" says so, repeated every time", self.text)
+        self.assertIn("plus `effort`, `model` and `agent` where section \"Models\" says so, and `check`, all repeated every time", self.text)
+
+    def test_a_code_task_carries_the_check_its_report_waits_for(self) -> None:
+        self.assertIn("`check`: on a task that changes code, the one command that proves it", self.text)
+        self.assertIn("sends the worker's report back until it has passed after the last change", self.text)
+        self.assertIn("Leave it out when no command proves the task", self.text)
+        self.assertIn("one not verified is a defect, unless the report explains it", self.text)
 
     def test_an_agent_the_project_requires_is_a_task_of_the_plan_and_of_the_bar(self) -> None:
         self.assertIn("**An agent the project requires** (its own reviewer, its auditor) runs as that type", self.text)
@@ -371,7 +377,8 @@ class TestModels(unittest.TestCase):
         self.assertIn("never sent to a generic agent", self.text)
 
     def test_codex_is_optional_marked_in_the_plan_and_reviewed(self) -> None:
-        self.assertIn("one shell call at the start, `codex login status`", self.text)
+        self.assertIn("one shell call at the start, `codex login status; codex --version;", self.text)
+        self.assertIn("`codex update` runs on their yes, never while a Codex job runs on the machine", self.text)
         self.assertIn("A Codex task is marked as such in the plan you present before it is delegated, with its intensity.", self.text)
         self.assertIn("Its work gets the same adversarial review as any other tier.", self.text)
 

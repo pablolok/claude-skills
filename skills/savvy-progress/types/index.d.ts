@@ -1,3 +1,47 @@
+// What a worker did, as its card and the Gantt read it. Times are epoch milliseconds.
+
+export type ActionKind = 'read' | 'edit' | 'cmd'
+
+/** A stretch of actions of one kind; no `to` while it is still going. */
+export type TrailSpan = { kind: ActionKind; from: number; to?: number }
+
+export type TrailFile = { path: string; reads: number; edits: number }
+
+export type CommandOutcome = 'ok' | 'fail' | 'open'
+
+/** `name` is the program and its subcommand, never its arguments: they can hold a secret. */
+export type TrailCommand = { name: string; outcomes: CommandOutcome[] }
+
+export type TrailAction = { kind: ActionKind; what: string; failed?: boolean }
+
+export type Trail = {
+  spans: TrailSpan[]
+  files: TrailFile[]
+  /** How many more files were touched than the ones listed. */
+  otherFiles?: number
+  commands: TrailCommand[]
+  /** The last actions, oldest first. */
+  last: TrailAction[]
+  /** For a relay, how far each of its Codex sessions is read, by status file: an action is counted once. */
+  relayed?: Record<string, RelayMark>
+}
+
+/** An action still going, as its end finds it in the trail. */
+export type OpenAction = { span: TrailSpan; kind: ActionKind; what: string; outcomeIndex?: number }
+
+export type RelayMark = { seq: number; open: { seq: number; action: OpenAction }[] }
+
+/** An action Codex reports; `seq` counts them within a session. */
+export type RelayAction = { seq: number; kind: 'cmd' | 'edit'; what: string; paths: string[]; from: number; to?: number; failed?: boolean }
+
+/** How long a task took over all its rounds, and what it cost. No title, path or project name is in it. */
+export type RunSample = { at: number; ms: number; usd: number; model: string; rounds: number; sentBack: number }
+export type Runs = Record<string, RunSample[]>
+/** A task already in the store: its sample there, to find it again, and the runs counted in it. */
+export type RecordedTask = { tier: string; sample: RunSample; runs: string[] }
+/** What the session has recorded, by task title; `codexUsd` is what was counted of each Codex session, whose total only grows. */
+export type Recorded = { tasks: Record<string, RecordedTask>; codexUsd: Record<string, number> }
+
 export type Phase = 'plan' | 'design' | 'delegate' | 'review' | 'close'
 
 export type PlannedTask = {
@@ -11,6 +55,7 @@ export type PlannedTask = {
   model?: string
   /** For tier `other`: the agent type the task runs as. */
   agent?: string
+  check?: string
 }
 
 export type Flow = {
@@ -43,6 +88,11 @@ export type AgentRun = {
   pendingCompletion?: boolean
   /** The worker delivered its report (SubagentHandback): its run is over, whatever it left in the background. */
   isHandedBack?: boolean
+  /** Observed check state for this task; changes advance at both ends of a write. */
+  checkPassedAt?: number
+  checkOutOfSight?: boolean
+  checkChanges?: number
+  checkRefusals?: number
   /** At its report the roster still held background work the worker owns: the row says it was left running. */
   leftBackground?: boolean
   /** The tool call the worker is in now, the call's id and when it began; cleared when the call returns. */
@@ -166,6 +216,8 @@ export type CodexStatus = {
   action: string
   totalTokenUsage: CodexTokens
   rateLimits?: PlanUsage
+  /** The last actions Codex reported, oldest first. */
+  actions?: RelayAction[]
   updatedAt: number
 }
 export type UsageReadings = {
@@ -193,6 +245,17 @@ export type UsageReadings = {
   cacheReadAt?: number
 }
 
+/**
+ * What the panel shows in place of its list or circuit. `at` is when it was opened, 0 for one that was gone back to, which
+ * does not come in again. `origin` is the middle of the pressed chip on its drawing.
+ */
+export type Opened =
+  | { kind: 'gantt'; at: number }
+  | { kind: 'worker'; worker: string; from: null | 'gantt'; at: number; origin?: { x: number; y: number } }
+
+/** What an open card or Gantt needs beyond the rows: the trail of the card's worker, and how long each tier's tasks took. */
+export type OpenedData = { trail?: Trail; durations: Record<string, number[]> }
+
 // What the agents panel shows, copied from the live values once a second: the
 // panel redraws on this alone, so the copy can wait while its theme picker is open.
 export type PaneView = {
@@ -207,11 +270,17 @@ export type PaneView = {
   now: number
   models?: ModelHints
   usage?: UsageReadings
+  /** Only while something is open. */
+  opened?: { what: Opened; data: OpenedData }
 }
 
 declare module 'claude-code' {
   interface PluginState {
     'savvy-progress': {
+      trails: Record<string, Trail>
+      runs: Runs
+      /** The runs of this session already in `runs`: a further round replaces its task's sample, also after a reload. */
+      recorded: Recorded
       flow: Flow | null
       agents: AgentRun[]
       /** What resumed workers did before, oldest first; no gate, estimate or running count reads it. */
@@ -226,6 +295,10 @@ declare module 'claude-code' {
       lead: Lead | null
       /** The `view` option's value as last picked. */
       view: PanelView
+      /** The card or the Gantt that is open; null for the list or the circuit. */
+      opened: Opened | null
+      /** When the circuit was last put on the screen again, or in another theme: the trips from before are over. */
+      remountedAt: number
       panel: Panel
       now: number
       models: ModelHints

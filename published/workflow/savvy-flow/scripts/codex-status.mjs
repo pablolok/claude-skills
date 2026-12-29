@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url'
 
 export const STATUS_MAX_BYTES = 16 * 1024
 export const ROLLOUT_TAIL_BYTES = 512 * 1024
+const ACTIONS_MAX = 40, COMMAND_MAX = 300, PATHS_MAX = 10, PATH_MAX = 300
 export const validName = name => typeof name === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(name)
 const finite = value => typeof value === 'number' && Number.isFinite(value) && value >= 0
 export const shortAction = value => [...String(value ?? '').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/[\x00-\x1f\x7f\s]+/g, ' ').trim()].slice(0, 60).join('')
@@ -39,7 +40,15 @@ export function addUsage(a, b) {
       ? null : a.reasoning_output_tokens + b.reasoning_output_tokens }
 }
 
-export function commandAction(command) {
+// The one shell word `text` is, without its quotes and escapes; any other text as it is.
+function unquoted(text) {
+  const parts = [...text.matchAll(/'([^']*)'|"([^"\\]*(?:\\[\s\S][^"\\]*)*)"|\\([\s\S])|([^\s'"\\]+)/g)]
+  if (!/^['"]/.test(text) || parts.reduce((length, part) => length + part[0].length, 0) !== text.length) return text
+  return parts.map(([, single, double, escaped, bare]) =>
+    single ?? double?.replace(/\\([\\"$`])/g, '$1') ?? escaped ?? bare).join('')
+}
+
+function unwrapCommand(command) {
   let inner = String(command ?? '').trim()
   // Display only: unwrap known shells without evaluating or tokenizing commands.
   for (let depth = 0; depth < 4; depth++) {
@@ -51,12 +60,11 @@ export function commandAction(command) {
       : name === 'cmd' ? /(?:^|\s)\/c\s+([\s\S]+)$/i.exec(args)
       : /^(?:bash|sh|zsh)$/.test(name) ? /(?:^|\s)-(?:lc|cl|c)\s+([\s\S]+)$/.exec(args) : null
     if (!match) break
-    inner = match[1].trim()
-    const quote = inner[0]
-    if ((quote === '"' || quote === "'") && inner.endsWith(quote)) inner = inner.slice(1, -1)
+    inner = unquoted(match[1].trim())
   }
-  return shortAction(inner)
+  return inner
 }
+export function commandAction(command) { return shortAction(unwrapCommand(command)) }
 
 export function rolloutTailFrom(text) {
   let model = null, limits = null
@@ -139,9 +147,34 @@ export function actionOf(item) {
   }
 }
 
-export function applyEvent(previous, event) {
+// What Codex reports it did, as it says it: a command, or the paths of a patch. Who reads the file names and counts them.
+function reportedAction(item) {
+  if (item?.type === 'command_execution') return { kind: 'cmd', what: bounded(unwrapCommand(item.command), COMMAND_MAX) }
+  if (item?.type !== 'file_change') return null
+  const paths = (Array.isArray(item.changes) ? item.changes : []).map(change => change?.path).filter(path => typeof path === 'string')
+  // The end of a path is the part that names the file.
+  return { kind: 'edit', what: paths.slice(0, PATHS_MAX).map(path => [...path].slice(-PATH_MAX).join('')) }
+}
+
+function withAction(actions, event, at) {
+  const reported = ['item.started', 'item.completed'].includes(event.type) ? reportedAction(event.item) : null
+  if (!reported) return actions
+  const isSame = action => action.to === undefined && action.kind === reported.kind && JSON.stringify(action.what) === JSON.stringify(reported.what)
+  const isStart = event.type === 'item.started'
+  // An end whose start was never reported is an action of its own.
+  const open = isStart ? undefined : actions.find(isSame)
+  const { item } = event
+  const failed = ['failed', 'declined'].includes(item.status) || Number.isInteger(item.exit_code) && item.exit_code !== 0
+  const action = { ...(open ?? { seq: (actions.at(-1)?.seq ?? 0) + 1, ...reported, from: at }),
+    ...(isStart ? {} : { to: at, ...(failed ? { failed } : {}) }) }
+  return open ? actions.map(other => other === open ? action : other) : [...actions, action].slice(-ACTIONS_MAX)
+}
+
+export function applyEvent(previous, event, at = Date.now()) {
   if (!event || typeof event !== 'object') return previous
   const next = { ...previous }
+  const actions = withAction(previous.actions ?? [], event, at)
+  if (actions.length) next.actions = actions
   if (typeof event.model === 'string') next.model = bounded(event.model, 120)
   // exec versions may omit rate_limits altogether. Never infer plan usage.
   const limits = rateLimits(event.rate_limits)
@@ -184,7 +217,12 @@ export async function previousSession(directory, sessionId, ownName) {
 }
 
 export async function atomicStatus(path, status) {
-  const text = JSON.stringify(status) + '\n'
+  let text = JSON.stringify(status) + '\n'
+  // The oldest actions give way; everything else in a snapshot is small.
+  for (let kept = status.actions?.length ?? 0; kept > 0 && Buffer.byteLength(text) > STATUS_MAX_BYTES;) {
+    kept--
+    text = JSON.stringify({ ...status, actions: status.actions.slice(status.actions.length - kept) }) + '\n'
+  }
   if (Buffer.byteLength(text) > STATUS_MAX_BYTES) throw new Error('status snapshot exceeds 16 KiB')
   const temporary = `${path}.${process.pid}.tmp`
   try {

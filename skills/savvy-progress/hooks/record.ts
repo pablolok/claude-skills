@@ -1,0 +1,171 @@
+import { commandName } from './shell'
+import type { Recorded, RecordedTask, Runs, RunSample } from '../types'
+import type { ActionKind, OpenAction, RelayAction, RelayMark, Trail, TrailFile, TrailSpan } from './trail'
+
+export { commandName } from './shell'
+
+const SAMPLES_KEPT = 20
+
+export const durationsOf = (runs: Runs): Record<string, number[]> =>
+  Object.fromEntries(Object.entries(runs).map(([tier, samples]) => [tier, samples.map(sample => sample.ms)]))
+
+/** `durationsOf` with the finished runs of this flow that are not recorded yet, one duration for each task. */
+export const flowDurations = (runs: Runs, recorded: Recorded['tasks'], finished: readonly { title: string; tier: string; ms: number }[]): Record<string, number[]> => {
+  const own = new Map<string, { tier: string; ms: number }>()
+  for (const { title, tier, ms } of finished) if (!Object.hasOwn(recorded, title)) own.set(title, { tier, ms: (own.get(title)?.ms ?? 0) + ms })
+  const all = durationsOf(runs)
+  for (const { tier, ms } of own.values()) all[tier] = [...(all[tier] ?? []), ms]
+  return all
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
+const isTime = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0
+
+const isSample = (value: unknown): value is RunSample => isObject(value) && typeof value.model === 'string' &&
+  [value.at, value.ms, value.usd, value.rounds, value.sentBack].every(isTime)
+
+/** The store's value read as runs; what is no sample is left out. */
+export const runsFrom = (value: unknown): Runs => isObject(value)
+  ? Object.fromEntries(Object.entries(value).map(([tier, samples]) => [tier, Array.isArray(samples) ? samples.filter(isSample) : []])) : {}
+
+const isSameSample = (a: RunSample, b: RunSample): boolean => a.at === b.at && a.ms === b.ms && a.usd === b.usd &&
+  a.model === b.model && a.rounds === b.rounds && a.sentBack === b.sentBack
+
+/** The runs with a task's sample in, in place of the one its earlier rounds left. */
+export const withSample = (runs: Runs, tier: string, sample: RunSample, earlier?: Pick<RecordedTask, 'tier' | 'sample'>): Runs => {
+  const kept = earlier ? { ...runs, [earlier.tier]: (runs[earlier.tier] ?? []).filter(s => !isSameSample(s, earlier.sample)) } : runs
+  return { ...kept, [tier]: [...(kept[tier] ?? []), sample].slice(-SAMPLES_KEPT) }
+}
+
+export type Token = OpenAction | undefined
+export const EMPTY_TRAIL: Trail = { spans: [], files: [], commands: [], last: [] }
+
+const kindOf = (tool: string): ActionKind | undefined =>
+  ['Read', 'Grep', 'Glob', 'NotebookRead'].includes(tool) ? 'read' :
+  ['Edit', 'Write', 'NotebookEdit'].includes(tool) ? 'edit' :
+  ['Bash', 'PowerShell'].includes(tool) ? 'cmd' : undefined
+
+const shortPath = (path: string): string => path.split(/[\\/]/).filter(Boolean).slice(-2).join('/')
+
+function boundedSpans(input: TrailSpan[]): TrailSpan[] {
+  // A relay's actions are read after they happened, so they do not come in order of time.
+  const spans = input.slice().sort((a, b) => a.from - b.from)
+  for (let i = 1; i < spans.length; i++) {
+    const left = spans[i - 1], right = spans[i]
+    if (left && right && left.kind === right.kind && left.to !== undefined && right.to !== undefined && right.from - left.to < 3000) {
+      spans.splice(i - 1, 2, { kind: left.kind, from: left.from, to: Math.max(left.to, right.to) }); i--
+    }
+  }
+  while (spans.length > 120) {
+    let best = -1, gap = Infinity
+    for (let i = 1; i < spans.length; i++) {
+      const left = spans[i - 1], right = spans[i]
+      if (left && right && left.to !== undefined && right.to !== undefined && right.from - left.to < gap) { best = i; gap = right.from - left.to }
+    }
+    if (best < 0) { spans.shift(); continue }
+    const left = spans[best - 1], right = spans[best]
+    if (!left || !right || left.to === undefined || right.to === undefined) break
+    spans.splice(best - 1, 2, { kind: left.kind, from: left.from, to: Math.max(left.to, right.to) })
+  }
+  return spans
+}
+
+const withFile = (trail: Trail, kind: ActionKind, path: string): Pick<Trail, 'files' | 'otherFiles'> => {
+  const count: TrailFile = trail.files.find(f => f.path === path) ?? { path, reads: 0, edits: 0 }
+  const touched = kind === 'read' ? { ...count, reads: count.reads + 1 } : { ...count, edits: count.edits + 1 }
+  const files = trail.files.includes(count) ? trail.files.map(f => (f === count ? touched : f)) : [...trail.files, touched]
+  if (files.length <= 40) return { files }
+  const least = files.reduce((a, b) => (b.reads + b.edits < a.reads + a.edits ? b : a))
+  return { files: files.filter(f => f !== least), otherFiles: (trail.otherFiles ?? 0) + 1 }
+}
+
+function opened(trail: Trail, { kind, what, paths }: Pick<OpenAction, 'kind' | 'what'> & { paths: string[] }, at: number): { trail: Trail; token: OpenAction } {
+  const span: TrailSpan = { kind, from: at }
+  const next = paths.reduce((seen, path) => ({ ...seen, ...withFile(seen, kind, path) }), trail)
+  let commands = trail.commands
+  let outcomeIndex: number | undefined
+  if (kind === 'cmd' && what) {
+    const existing = commands.find(item => item.name === what)
+    const outcomes = [...(existing?.outcomes ?? []), 'open' as const].slice(-12)
+    outcomeIndex = outcomes.length - 1
+    commands = [...commands.filter(item => item.name !== what), { name: what, outcomes }].slice(-12)
+  }
+  return { trail: { ...next, spans: boundedSpans([...trail.spans, span]), commands, last: [...trail.last, { kind, what }].slice(-5) },
+    token: { span, kind, what, ...(outcomeIndex === undefined ? {} : { outcomeIndex }) } }
+}
+
+export function began(trail: Trail, tool: string, input: Record<string, unknown>, at: number): { trail: Trail; token: Token } {
+  const kind = kindOf(tool)
+  if (!kind) return { trail, token: undefined }
+  const value = input.file_path ?? input.notebook_path
+  const path = ['Read', 'Edit', 'Write', 'NotebookEdit'].includes(tool) && typeof value === 'string' ? shortPath(value) : ''
+  const what = kind === 'cmd' && typeof input.command === 'string' ? commandName(input.command) : path || tool
+  return opened(trail, { kind, what, paths: path ? [path] : [] }, at)
+}
+
+export function ended(trail: Trail, token: Token, at: number, failed: boolean): Trail {
+  if (!token) return trail
+  const index = trail.spans.findIndex(span => span.kind === token.span.kind && span.from === token.span.from && span.to === undefined)
+  if (index < 0) return trail
+  const spans = trail.spans.slice()
+  spans[index] = { ...token.span, to: at }
+  const commands = trail.commands.map(item => {
+    if (token.kind !== 'cmd' || item.name !== token.what) return item
+    const outcomes = item.outcomes.slice(), open = token.outcomeIndex !== undefined && outcomes[token.outcomeIndex] === 'open'
+      ? token.outcomeIndex : outcomes.indexOf('open')
+    if (open >= 0) outcomes[open] = failed ? 'fail' : 'ok'
+    return { ...item, outcomes }
+  })
+  const last = trail.last.slice()
+  if (failed) {
+    const action = last.findLastIndex(item => item.kind === token.kind && item.what === token.what && !item.failed)
+    const found = last[action]
+    if (found) last[action] = { ...found, failed: true }
+  }
+  return { ...trail, spans: boundedSpans(spans), commands, last }
+}
+
+// The writer cuts a command here: the last word of one this long can be half a word.
+const REPORTED_LENGTH = 300
+const whole = (command: string): string => ([...command].length < REPORTED_LENGTH ? command : command.replace(/\S+$/, ''))
+
+/** An action of a relay's status file, its command named and its paths cut at once: nothing else of them is kept. */
+export const relayActionFrom = (value: unknown): RelayAction | undefined => {
+  if (!isObject(value)) return undefined
+  const { seq, kind, what, from, to, failed } = value
+  if (!isTime(seq) || !isTime(from) || !(to === undefined || isTime(to) && to >= from) || !(failed === undefined || typeof failed === 'boolean')) return undefined
+  const times = { seq, from, ...(to === undefined ? {} : { to }), ...(failed ? { failed } : {}) }
+  if (kind === 'cmd' && typeof what === 'string') return { ...times, kind, what: commandName(whole(what)), paths: [] }
+  if (kind !== 'edit' || !Array.isArray(what) || !what.every((path): path is string => typeof path === 'string' && !/[\x00-\x1f\x7f]/.test(path))) return undefined
+  const paths = [...new Set(what.map(shortPath).filter(Boolean))]
+  return { ...times, kind, what: paths[0] ?? 'Edit', paths }
+}
+
+const NOT_READ: RelayMark = { seq: 0, open: [] }
+
+/** A relay's trail with the actions of one Codex session it does not hold yet; the same trail when there are none. */
+export function relayed(trail: Trail, session: string, status: { state: string; updatedAt: number; actions?: RelayAction[] }): Trail {
+  const mark = trail.relayed?.[session] ?? NOT_READ
+  const actions = status.actions ?? []
+  let next = trail
+  let { seq, open } = mark
+  const close = (closed: RelayMark['open'][number], at: number, failed: boolean): void => {
+    next = ended(next, closed.action, Math.max(at, closed.action.span.from), failed)
+    open = open.filter(o => o !== closed)
+  }
+  for (const action of actions) {
+    if (action.seq > seq) {
+      const start = opened(next, action, action.from)
+      seq = action.seq
+      next = start.trail
+      open = [...open, { seq, action: start.token }]
+    }
+    const started = open.find(o => o.seq === action.seq)
+    if (started && action.to !== undefined) close(started, action.to, action.failed === true)
+  }
+  // The end of these will never be read: the file no longer lists them, or the session is over.
+  const oldest = actions[0]
+  if (oldest) for (const lost of open.filter(o => o.seq < oldest.seq)) close(lost, oldest.from, false)
+  if (status.state !== 'running') for (const left of open) close(left, status.updatedAt, status.state === 'failed')
+  return seq === mark.seq && open === mark.open ? trail : { ...next, relayed: { ...next.relayed, [session]: { seq, open } } }
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.6.0] - 2026-12-29
+- Tasks can carry a check the worker must pass before reporting; the Codex CLI version is checked at the start; the Codex status reports its last actions
+
+
 ## [2.5.0] - 2026-12-23
 - with one heavy job at a time the turn on the machine is what workers share: every heavy job has a time limit that kills its process group, workers group their runs and test only what changed, deliberate faults take one short turn each, and the orchestrator runs the full suite in chunks and stops redundant checks
 

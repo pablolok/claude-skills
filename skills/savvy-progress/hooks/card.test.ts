@@ -1,0 +1,283 @@
+import { expect, test } from 'claude-code/testing'
+
+import { CARD_WORDS, mergedTrail, stretchesOf, workerCard } from './card'
+import type { CardInput, CardLook } from './card'
+import type { CircuitRun } from './circuit'
+import { AT, CIRCUIT_WORDS, dashedOf, done, face, isNear, labelsOf, longPlan, MIN, PLAIN, run, strangers, task, textsOf, trail, troubles, WIDTHS } from './drawings.fixture'
+import { figureCss, figureSvg } from './register'
+import { SOURCE_LIMIT } from './sketch'
+import { DRESSES } from './themes'
+import type { Trail } from './trail'
+
+const LOOK: CardLook = { ...PLAIN, words: { ...CIRCUIT_WORDS.en, ...CARD_WORDS.en } }
+const LOOKS = { en: LOOK, it: { ...PLAIN, words: { ...CIRCUIT_WORDS.it, ...CARD_WORDS.it } } }
+
+const PLAN = [task('Orders'), task('Stock', [], 'medium'), task('Check', [1], 'heavy'), task('End', [2, 3])]
+const FIRST = run('a', 'Orders', { ...done(-15, -5), isLive: false })
+const NOW = run('a', 'Check', { ...face('heavy'), count: '1/3', note: 'reading the diff' })
+const OTHER = run('b', 'Stock', { startedAt: AT - 9 * MIN })
+const WORK = trail({
+  spans: [{ kind: 'read', from: AT - 4 * MIN, to: AT - 3 * MIN }, { kind: 'edit', from: AT - 2 * MIN, to: AT - MIN }, { kind: 'cmd', from: AT - MIN }],
+  files: [{ path: 'orders/model.ts', reads: 5, edits: 7 }, { path: 'docs/orders.md', reads: 4, edits: 0 }],
+  commands: [{ name: 'bun test', outcomes: ['fail', 'ok', 'open'] }],
+  last: [{ kind: 'read', what: 'orders/model.ts' }, { kind: 'cmd', what: 'git diff', failed: true }, { kind: 'edit', what: 'orders/rows.ts' }, { kind: 'cmd', what: 'bun test' }],
+})
+const input = (over: Partial<CardInput> = {}): CardInput => ({ worker: 'a', tasks: PLAN, runs: [FIRST, OTHER, NOW], durations: { careful: [10 * MIN] }, trailOf: r => (r === NOW ? WORK : undefined),
+  numbers: { tokens: '182k', cost: '2.10 $', context: '31%' }, ...over })
+const sourceOf = (over: Partial<CardInput> = {}, W = 430, look = LOOK, at = AT) => workerCard(input(over), W, look, at)!.source
+/** What moves over it, put on the screen `gone` milliseconds after the opening. */
+const actorsOf = (over: Partial<CardInput> = {}, gone = 0, look = LOOK, at = AT) => workerCard(input(over), 430, look, at)!.actorsAt(gone).source
+/** The card of a worker with one run on Orders. */
+const only = (over: Partial<CircuitRun>, more: Partial<CardInput> = {}) => sourceOf({ tasks: PLAN.slice(0, 1), runs: [run('a', 'Orders', over)], trailOf: () => undefined, ...more })
+
+test('the header says who, on what, on which model, what it is doing and for how long', () => {
+  const texts = textsOf(sourceOf())
+  for (const said of ['3 · heavy', 'Check', 'Opus 5.6 · high', 'A is running a command', 'for 1 min']) expect(texts).toContain(said)
+  expect(textsOf(actorsOf())).toEqual(['A'])
+})
+
+test('the screen shows the last five actions, each as what it is, a failed one marked', () => {
+  const texts = textsOf(sourceOf())
+  for (const line of ['reads orders/model.ts', '✗ $ git diff', 'writes orders/rows.ts', '$ bun test']) expect(texts).toContain(line)
+  const many = trail({ last: Array.from({ length: 9 }, (_, i) => ({ kind: 'read' as const, what: `f${i}` })) })
+  expect(textsOf(sourceOf({ trailOf: () => many })).filter(t => /^reads f/.test(t))).toEqual([4, 5, 6, 7, 8].map(i => `reads f${i}`))
+})
+
+test('steps, numbers and links are said, and what is missing is left out', () => {
+  const texts = textsOf(sourceOf())
+  for (const said of ['1/3 · reading the diff', 'Time', '4 min', '182k', '2.10 $', '31%', 'Uses the work of', '1 · Orders', 'Is needed by', '4 · End']) expect(texts).toContain(said)
+  const bare = textsOf(only({}, { numbers: {} }))
+  for (const title of ['Steps', 'Tokens', 'Cost', 'Context', 'Links', 'What it worked on']) expect(bare).not.toContain(title)
+  for (const title of ['Time', 'Timeline', 'Messages']) expect(bare).toContain(title)
+})
+
+test('a run is cut in what it did, with thinking in the gaps of three seconds or more', () => {
+  const second = (n: number) => NOW.startedAt + n * 1000
+  const did = trail({ spans: [{ kind: 'read', from: second(1), to: second(10) }, { kind: 'edit', from: second(12), to: second(20) }, { kind: 'cmd', from: second(23), to: second(30) }] })
+  const cuts = (r: CircuitRun, t: Trail | undefined, until: number) => stretchesOf(r, t, second(until)).map(s => [s.kind, (s.from - NOW.startedAt) / 1000, (s.to - NOW.startedAt) / 1000])
+  expect(cuts(NOW, did, 32)).toEqual([['read', 0, 12], ['edit', 12, 20], ['think', 20, 23], ['cmd', 23, 32]])
+  expect(cuts(NOW, did, 40).at(-1)).toEqual(['think', 30, 40])
+  expect(cuts({ ...NOW, state: 'done', endedAt: second(25) }, did, 99).at(-1)).toEqual(['cmd', 23, 25])
+  expect(cuts(NOW, trail({ spans: [{ kind: 'read', from: second(0), to: second(9) }, { kind: 'cmd', from: second(4) }] }), 20)).toEqual([['read', 0, 9], ['cmd', 9, 20]])
+  expect(cuts(NOW, undefined, 20)).toEqual([])
+})
+
+test('the timeline has a lane per task of the worker, its estimate, and the task that waits for it', () => {
+  const source = sourceOf()
+  const texts = textsOf(source)
+  const lanes = labelsOf(source).filter(l => l.x > 30 && l.x < 34 && l.y > 330).map(l => l.text)
+  expect(lanes).toEqual(['Orders', 'Check', 'after this: End'])
+  expect(texts).toContain('also waits for 2')
+  // Check ends at +6, End ten minutes later.
+  expect(texts).toContain('08:16 estimate')
+  expect(texts).toContain('07:45')
+  const [rest, next] = dashedOf(source)
+  expect(isNear(rest!.x + rest!.w, next!.x)).toBe(true)
+  expect(isNear(next!.w, rest!.w * 10 / 6)).toBe(true)
+})
+
+test('every kind of the timeline is named, at any width', () => {
+  for (const W of WIDTHS) for (const look of Object.values(LOOKS)) {
+    const texts = textsOf(sourceOf({}, W, look))
+    for (const kind of Object.values(look.words.kinds)) expect(texts).toContain(kind)
+  }
+})
+
+const present = (source: string) => [...(/class="wc-present" d="([^"]*)"/.exec(source)?.[1] ?? '').matchAll(/M([\d.]+) ([\d.]+)v(\d+)/g)].map(([, x, y, h]) => ({ x: Number(x), top: Number(y), bottom: Number(y) + Number(h) }))
+
+test('the now line crosses each bar and no title', () => {
+  for (const W of WIDTHS) {
+    const source = sourceOf({}, W)
+    expect(present(source)).toHaveLength(3)
+    const crossed = labelsOf(source).filter(l => l.text !== 'now' && present(source).some(p => l.x < p.x && l.r > p.x && l.top < p.bottom && l.bottom > p.top))
+    expect(crossed).toEqual([])
+  }
+})
+
+test('letters stand at the start of each run and at its end', () => {
+  const xs = [...sourceOf().matchAll(/<g transform="translate\(([\d.]+),[\d.]+\)"><rect x="0" y="0" width="13" height="10" fill="(#\w+)"/g)].map(([, x, fill]) => [Number(x), fill])
+  // 15 minutes behind and 16 ahead over 398 px.
+  const x = (minute: number) => 16 + (minute + 15) / 31 * 398
+  expect(xs.map(([, fill]) => fill)).toEqual(['#f2f4f8', '#4fd69c', '#f2f4f8'])
+  for (const [i, minute] of [-15, -5, -4].entries()) expect(isNear(xs[i]![0] as number, x(minute))).toBe(true)
+})
+
+test('rounds of one task share a lane, and a failed one is estimated again from now', () => {
+  const source = sourceOf({ tasks: PLAN.slice(0, 1), runs: [run('a', 'Orders', { ...done(-15, -9), isLive: false }), run('a', 'Orders', { ...done(-6, -2), state: 'failed', round: 2 })], trailOf: () => undefined })
+  expect(textsOf(source).filter(t => t === 'Orders')).toHaveLength(2)
+  expect(isNear(dashedOf(source)[0]!.x, present(source)[0]!.x)).toBe(true)
+})
+
+test('a worker that runs with nobody waiting for it is free after', () => {
+  expect(textsOf(only({}))).toContain('Then it is free to take another task')
+  expect(textsOf(sourceOf())).not.toContain('Then it is free to take another task')
+})
+
+test('a finished worker reads as such: no now, no estimate, and its end as the time it was', () => {
+  const texts = textsOf(only({ ...done(-15, -5), count: '3/3' }))
+  for (const said of ['A has delivered', '5 min ago', '10 min', '07:45', '07:55']) expect(texts).toContain(said)
+  expect(texts).not.toContain('now')
+  expect(texts.join(' ')).not.toContain('estimate')
+  const still = actorsOf({ tasks: PLAN.slice(0, 1), runs: [FIRST] })
+  for (const moving of ['wc-bob"', 'wc-spark"', 'wc-cursor"']) {
+    expect(still).not.toContain(moving)
+    expect(actorsOf()).toContain(moving)
+  }
+})
+
+test('a finished worker shows the task it set free, until somebody takes it', () => {
+  const tasks = [task('Orders'), task('Export', [1])]
+  const mine = run('a', 'Orders', done(-15, -5))
+  expect(textsOf(sourceOf({ tasks, runs: [mine] }))).toContain('after this: Export')
+  expect(textsOf(sourceOf({ tasks, runs: [mine, run('b', 'Export')] }))).not.toContain('after this: Export')
+})
+
+test('a failed worker reads as such, and what waits for it starts once it succeeds', () => {
+  const texts = textsOf(sourceOf({ tasks: [task('Orders'), task('Export', [1])], runs: [run('a', 'Orders', { ...done(-4, -1), state: 'failed', note: 'the file is missing' })], trailOf: () => undefined }))
+  for (const said of ['A has stopped', '1 min ago', 'after this: Export', 'starts once 1 succeeds', 'A → Orchestrator', 'error: Orders']) expect(texts).toContain(said)
+  expect(texts.some(t => t.startsWith('the file is'))).toBe(true)
+})
+
+test('a task another worker took over is no longer foreseen on this card', () => {
+  const runs = [run('a', 'Orders', { ...done(-9, -5), state: 'failed' }), run('b', 'Orders')]
+  expect(dashedOf(sourceOf({ tasks: PLAN.slice(0, 1), runs, trailOf: () => undefined }))).toEqual([])
+})
+
+test('a parked worker reads as such', () => {
+  expect(textsOf(only({ state: 'waiting' }))).toContain('A in background')
+})
+
+test('a worker with no trail says so, one in Codex says where its work is, and both keep their time', () => {
+  expect(textsOf(only({})).join(' ')).toContain('No record of what it did')
+  const codex = only({ figure: 'codex-sol', tag: 'codex-sol' })
+  expect(textsOf(codex).join(' ')).toContain('It works in Codex')
+  expect(textsOf(codex)).toContain('A at work')
+  expect(textsOf(codex)).toContain('1 · codex-sol')
+  expect(textsOf(codex)).not.toContain('reads')
+})
+
+test('with no past durations nothing is foreseen: the task after is named, with no bar', () => {
+  const source = sourceOf({ durations: {} })
+  expect(textsOf(source)).toContain('after this: End')
+  expect(dashedOf(source)).toEqual([])
+  expect(textsOf(source).join(' ')).not.toContain('estimate')
+})
+
+test('files and commands add up over the runs of a worker, the most touched first', () => {
+  const both = mergedTrail([
+    trail({ files: [{ path: 'a.ts', reads: 1, edits: 0 }, { path: 'b.ts', reads: 2, edits: 0 }], otherFiles: 3, commands: [{ name: 'bun test', outcomes: Array(10).fill('fail') }] }),
+    trail({ files: [{ path: 'a.ts', reads: 1, edits: 4 }], commands: [{ name: 'bun test', outcomes: ['ok', 'ok', 'open'] }] })])
+  expect(both.files).toEqual([{ path: 'a.ts', reads: 2, edits: 4 }, { path: 'b.ts', reads: 2, edits: 0 }])
+  expect(both.otherFiles).toBe(3)
+  expect(both.commands).toEqual([{ name: 'bun test', outcomes: [...Array(9).fill('fail'), 'ok', 'ok', 'open'] }])
+})
+
+const tilesOf = (source: string) => [...source.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="(40|50)" fill="#\w+" rx="5"/g)].map(([, x, y, w, h]) => ({ x: Number(x), y: Number(y), w: Number(w), h: Number(h) }))
+
+test('a file is as large as the work on it, with its reads and edits', () => {
+  const source = sourceOf({ trailOf: r => (r === NOW ? trail({ files: [{ path: 'big.ts', reads: 1, edits: 9 }, { path: 'mid.ts', reads: 4, edits: 1 }, { path: 'tiny.ts', reads: 1, edits: 0 }] }) : undefined) })
+  const [big, mid, tiny] = tilesOf(source)
+  expect(big!.w * big!.h).toBeGreaterThan(mid!.w * mid!.h)
+  expect(mid!.w * mid!.h).toBeGreaterThan(tiny!.w * tiny!.h)
+  expect(textsOf(source)).toContain('9 edits · 1 read')
+})
+
+const FILES = Array.from({ length: 40 }, (_, i) => ({ path: `warehouse/component-number-${i}.ts`, reads: 40 - i, edits: i % 3 }))
+for (const W of WIDTHS) test(`forty files at ${W} px: no tile over another, and those left out are counted`, () => {
+  const source = sourceOf({ trailOf: r => (r === NOW ? trail({ files: FILES, otherFiles: 5 }) : undefined) }, W)
+  const tiles = tilesOf(source)
+  expect(tiles.length).toBeGreaterThan(3)
+  for (const [i, a] of tiles.entries()) {
+    expect(a.x >= 0 && a.x + a.w <= W).toBe(true)
+    for (const b of tiles.slice(i + 1)) expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y).toBe(true)
+  }
+  const rest = 45 - (tiles.length - 1)
+  expect(textsOf(source).some(t => t === `${rest} more files` || t === `+${rest}`)).toBe(true)
+})
+
+const SPANS = Array.from({ length: 120 }, (_, i) => ({ kind: (['read', 'edit', 'cmd'] as const)[i % 3]!, from: AT - (240 - i * 2) * 1000, to: AT - (239 - i * 2) * 1000 }))
+const FULL = trail({ spans: SPANS, files: FILES, otherFiles: 9, commands: Array.from({ length: 12 }, (_, i) => ({ name: `bun run check:number-${i}`, outcomes: Array(12).fill('ok') })),
+  last: Array.from({ length: 5 }, () => ({ kind: 'edit' as const, what: 'warehouse/a-component-with-a-long-name.ts' })) })
+const LONG = longPlan(48)
+const BUSY = LONG.slice(0, 9).map((t, i) => run('a', t.title, { ...face('heavy'), model: 'Sonnet 5.6 · medium', note: 'READING EVERY MODULE THAT MAKES A MOVEMENT', count: '3/12', ...(i < 8 ? { ...done(i * 9 - 90, i * 9 - 82), isLive: false } : {}) }))
+
+for (const lang of ['en', 'it'] as const) for (const W of WIDTHS) test(`${lang} at ${W} px: every text inside, none over another`, () => {
+  const failed: Partial<CircuitRun> = { ...done(-4, -1), state: 'failed', note: 'the file of the prices is missing' }
+  for (const over of [{}, { durations: {} }, { tasks: LONG, runs: BUSY, trailOf: () => FULL }, { worker: 'b' }, { runs: [run('a', 'Check', failed)] }, { runs: [run('a', 'Orders', done(-200, -5))] },
+    { runs: [run('a', 'Orders', { startedAt: AT - 1000, count: '0/40', figure: 'codex-sol', tag: 'codex-sol' })] }, { tasks: [], runs: [run('a', LONG[0]!.title, { state: 'waiting' })] },
+    { numbers: { tokens: '1,234.5k', cost: '1.234,56 $', context: '100%' }, runs: [run('a', 'Orders', { startedAt: AT - 1439 * MIN })] }]) {
+    const source = sourceOf(over, W, LOOKS[lang])
+    expect(labelsOf(source).length).toBeGreaterThan(8)
+    expect(troubles(source, W)).toEqual([])
+  }
+})
+
+for (const dress of [null, ...Object.values(DRESSES)]) test(`the fullest card fits in ${dress?.prefix ?? 'classic'}, with its figure`, () => {
+  const look = { ...LOOK, css: figureCss(dress), figure: (name: string, isWalking: boolean) => figureSvg(name, dress, isWalking, 1) }
+  for (const figure of ['fable', 'heavy', 'careful', 'medium', 'light', 'tools', 'explore', 'other', 'codex-astra']) {
+    const { source, actorsAt } = workerCard(input({ tasks: LONG, runs: BUSY.map(r => ({ ...r, figure })), trailOf: () => FULL }), 430, look, AT)!
+    expect(Math.max(source.length, actorsAt(0).source.length)).toBeLessThanOrEqual(SOURCE_LIMIT)
+    expect(actorsAt(0).source).toContain('scale(3)')
+  }
+})
+
+test('a figure too heavy is left out, and the card is still there', () => {
+  const heavy = { ...LOOK, figure: () => `<path d="M0 0${'h1'.repeat(70_000)}"/>` }
+  expect(actorsOf({}, 0, heavy).length).toBeLessThanOrEqual(SOURCE_LIMIT)
+  expect(textsOf(sourceOf({}, 430, heavy))).toContain('Check')
+})
+
+test('two runs of one worker share its trail, which counts once', () => {
+  const texts = textsOf(sourceOf({ trailOf: r => (r.worker === 'a' ? WORK : undefined) }))
+  expect(texts.filter(t => /\b5 reads|\b7 /.test(t)).length).toBeGreaterThan(0)
+  expect(texts.join('|')).toBe(textsOf(sourceOf({ trailOf: r => (r === NOW ? WORK : undefined) })).join('|'))
+})
+
+test('a worker that never ran has no card', () => {
+  expect(workerCard(input({ worker: 'nobody' }), 430, LOOK, AT)).toBeNull()
+})
+
+test('the source is the same within a minute, and the next minute moves it; a finished one moves only its age', () => {
+  expect(sourceOf({}, 430, LOOK, AT + 59_999)).toBe(sourceOf())
+  expect(sourceOf({}, 430, LOOK, AT + MIN)).not.toBe(sourceOf())
+  const ended = (at: number) => sourceOf({ tasks: PLAN.slice(0, 1), runs: [FIRST] }, 430, LOOK, at)
+  expect(ended(AT + MIN).replace('6 min ago', '5 min ago')).toBe(ended(AT))
+})
+
+test('what moves follows neither the clock nor a note nor a count', () => {
+  const noted = [FIRST, OTHER, { ...NOW, note: 'writing the answer', count: '2/3', progress: .6 }]
+  const trailOf = (r: CircuitRun) => (r.worker === 'a' ? WORK : undefined)
+  for (const gone of [0, 1000, 5000]) {
+    expect(actorsOf({ trailOf }, gone, LOOK, AT + 7 * MIN)).toBe(actorsOf({ trailOf }, gone))
+    expect(actorsOf({ trailOf, runs: noted }, gone)).toBe(actorsOf({ trailOf }, gone))
+  }
+  const longer = { ...WORK, files: Array.from({ length: 9 }, (_, i) => ({ path: `a/${i}.ts`, reads: 1, edits: 1 })) }
+  expect(actorsOf({ trailOf: () => longer }, 2000)).toBe(actorsOf({ trailOf }, 2000))
+  expect(sourceOf()).not.toMatch(/class="wc-(bob|spark|cursor|scan|in)"/)
+})
+
+test('the entrance starts at the pressed chip, goes on where it was, and is gone after two seconds', () => {
+  const at = (gone: number) => actorsOf({ openedFrom: { x: 200, y: 300 } }, gone)
+  expect(at(0)).toContain('--wc-x:140px;--wc-y:280px')
+  expect(at(0)).toContain('class="wc-in" style="animation-delay:0s"')
+  expect(at(1000)).toContain('class="wc-in" style="animation-delay:-1s"')
+  expect(at(2000)).not.toMatch(/wc-(in|wipe|veil)\b|--wc-x/)
+  expect(at(5000)).toBe(at(2000))
+})
+
+test('its names are its own, and reduced motion stops everything', () => {
+  for (const source of [sourceOf(), actorsOf()]) {
+    expect(strangers(source, 'wc-')).toEqual([])
+    expect(source).toContain('@media (prefers-reduced-motion:reduce){*{animation:none!important}')
+  }
+})
+
+test('what a worker or a plan writes cannot open a tag', () => {
+  const bad = '"><script>&'
+  const did = trail({ files: [{ path: bad, reads: 1, edits: 1 }], commands: [{ name: bad, outcomes: ['ok'] }], last: [{ kind: 'cmd', what: bad }] })
+  const source = sourceOf({ tasks: [task(bad), task(`${bad}2`, [1])], runs: [run('a', bad, { color: bad, model: bad, tag: bad, figure: bad, note: bad, count: '1/2' })], trailOf: () => did,
+    numbers: { tokens: bad, cost: bad, context: bad } })
+  expect(source).not.toContain('<script>')
+  expect(source).toContain('&lt;script&gt;')
+  expect(actorsOf({ tasks: [], runs: [run('a', bad, { color: bad, figure: bad })], trailOf: () => did })).not.toContain('<script>')
+})

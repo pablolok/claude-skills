@@ -1,24 +1,38 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, CommandRunInput, EngineInterface, Register, SessionMessage, SessionRateLimit } from 'claude-code'
 
-import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, Flow, Lead, ModelHints, PaneView, Panel, PanelView, PastRun, Phase, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, TierEstimates, UsageReadings, WindowHistory } from '../types'
-import { boardOf, circuit, isDrawable, lastMoveAt, MOVE_MS } from './circuit'
-import type { CircuitLook, CircuitRun, CircuitTask, CircuitWords } from './circuit'
+import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, Flow, Lead, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RunSample, TierEstimates, Trail, UsageReadings, WindowHistory } from '../types'
+import { boardOf, circuit, isDrawable } from './circuit'
+import { CARD_WORDS, workerCard } from './card'
+import { isChange, isCheckRun } from './check'
+import { EMPTY_TRAIL, began, ended, flowDurations, relayActionFrom, relayed, runsFrom, withSample } from './record'
+import type { Token } from './record'
+import type { CircuitDrawing, CircuitLook, CircuitRun, CircuitTask, CircuitWords } from './circuit'
 import { readsAsRecipe, saysWhyNotTools } from './fit'
+import { gantt, GANTT_WORDS } from './gantt'
+import { ENTRANCE_MS } from './sketch'
+import type { Actors, Layers } from './sketch'
 import { CLAY, INK, codexBadge, codexBody, crabBody, pixels, stamp, withBody } from './sprite'
 import type { Fill } from './sprite'
 import { FONT, fitText, textWidth, xml } from './text'
 import { DRESSES, THEMES, THEME_CSS, THEME_LABEL, THEME_LABEL_IT, costumeIn, themeOf, themeOn } from './themes'
 import type { Dress, Theme } from './themes'
+import { blank as blankSvg, GANTT_LABEL, gridOf } from './zones'
+import type { Zone } from './zones'
 
 export { textWidth } from './text'
 
 const flow = atom({ plugin: 'savvy-progress', key: 'flow' } as const, null)
 const agents = atom({ plugin: 'savvy-progress', key: 'agents' } as const, [])
+const trails = atom({ plugin: 'savvy-progress', key: 'trails' } as const, {})
+const runs = atom({ plugin: 'savvy-progress', key: 'runs' } as const, {})
+const recordedRuns = atom({ plugin: 'savvy-progress', key: 'recorded' } as const, { tasks: {}, codexUsd: {} })
 const past = atom({ plugin: 'savvy-progress', key: 'past' } as const, [])
 const lastPlan = atom({ plugin: 'savvy-progress', key: 'plan' } as const, [])
 const leadModel = atom({ plugin: 'savvy-progress', key: 'lead' } as const, null)
 const pickedView = atom({ plugin: 'savvy-progress', key: 'view' } as const, 'list')
+const opened = atom({ plugin: 'savvy-progress', key: 'opened' } as const, null)
+const remountedAt = atom({ plugin: 'savvy-progress', key: 'remountedAt' } as const, 0)
 const panel = atom({ plugin: 'savvy-progress', key: 'panel' } as const, {
   isCompact: false,
   isDoneCollapsed: false,
@@ -54,7 +68,7 @@ type ProgressInput = {
   done?: number
   phase?: Phase
   finished?: boolean
-  tasks?: { title?: string; tier?: string; after?: number[]; effort?: string; model?: string; agent?: string }[]
+  tasks?: { title?: string; tier?: string; after?: number[]; effort?: string; model?: string; agent?: string; check?: string }[]
   clearFinished?: boolean
 }
 
@@ -124,6 +138,7 @@ const STRINGS = {
     clearFinished: 'Clear finished',
     showCircuit: 'Circuit view',
     showList: 'List view',
+    back: 'Back',
     noCircuit: 'The circuit cannot be drawn here: showing the list.',
     board: {
       lead: 'Orchestrator',
@@ -168,6 +183,12 @@ const STRINGS = {
     closeCount: (done: number, total: number) =>
       `Your step counter on the agents panel still reads ${done}/${total}. Before you stop, call mcp__savvy-progress__step once with done: ${total} and skipped set to the planned steps you left undone (leave skipped out when there are none). ` +
       'Then end with your final report again, in full and unchanged: your last message is what the orchestrator receives.',
+    checkRefusal: (check: string) => `Run exactly \`${check}\` in the foreground after your last change, then call SubagentHandback again. If it cannot pass, say why in the report; after two refusals it is delivered as not verified.`,
+    checkOwed: (check: string) => `Run exactly \`${check}\` in the foreground after your last change, then end with your final report again, in full. If it cannot pass, say why in the report.`,
+    checkPassed: (check: string, time: string) => `Check passed at ${time}: ${check}`,
+    checkUnseen: 'Check outcome not seen (ran in the background)',
+    checkMissing: 'Check NOT verified',
+    checkReturns: (count: number) => `sent back ${count} time(s)`,
     ignoredDecision: "ignored: only the main session records the user's decision",
     badFamily: 'family must be claude or codex',
     badAnswer: "answer must quote the user's own words",
@@ -246,6 +267,7 @@ const STRINGS = {
     clearFinished: 'Svuota finiti',
     showCircuit: 'Vista circuito',
     showList: 'Vista lista',
+    back: 'Indietro',
     noCircuit: 'Il circuito non si può disegnare: mostro la lista.',
     board: {
       lead: 'Direttore',
@@ -290,6 +312,12 @@ const STRINGS = {
     closeCount: (done: number, total: number) =>
       `Il tuo contatore dei passi nel pannello agenti segna ancora ${done}/${total}. Prima di fermarti, chiama una volta mcp__savvy-progress__step con done: ${total} e skipped uguale ai passi pianificati che non hai fatto (omettilo se non ce ne sono). ` +
       "Poi chiudi ripetendo il tuo resoconto finale, completo e invariato: l'orchestratore riceve il tuo ultimo messaggio.",
+    checkRefusal: (check: string) => `Esegui esattamente \`${check}\` in primo piano dopo la tua ultima modifica, poi chiama di nuovo SubagentHandback. Se non riesce, spiega perché nel resoconto; dopo due rifiuti viene consegnato come non verificato.`,
+    checkOwed: (check: string) => `Esegui esattamente \`${check}\` in primo piano dopo la tua ultima modifica, poi chiudi ripetendo il resoconto finale, completo. Se non riesce, spiega perché nel resoconto.`,
+    checkPassed: (check: string, time: string) => `Controllo superato alle ${time}: ${check}`,
+    checkUnseen: 'Esito del controllo non visto (eseguito in background)',
+    checkMissing: 'Controllo NON verificato',
+    checkReturns: (count: number) => `rimandato ${count} volte`,
     ignoredDecision: "ignorato: solo la sessione principale registra la decisione dell'utente",
     badFamily: 'family deve essere claude o codex',
     badAnswer: "answer deve riportare le parole dell'utente",
@@ -445,6 +473,7 @@ async function saveLanguage($: EngineInterface, value: string): Promise<void> {
 // option keeps it across sessions (savvy-flow's chat reads it there). A pick
 // the model did not see happen (the picker, `/config`) is told to it in one line.
 async function pickTheme($: EngineInterface, value: string, isSeen: boolean): Promise<void> {
+  await remounted($)
   await update($, picked, () => value)
   // The atom's readers redraw on the write; the bar and the panel also read the
   // calendar, so ask for both again rather than lean on what they read.
@@ -475,6 +504,33 @@ const VIEW_OPTION = 'savvy-progress.view'
 
 const viewOf = (value: unknown): PanelView => (value === 'circuit' ? 'circuit' : 'list')
 
+// The circuit comes back on the screen, or in another theme: the trips it already showed do not start again. Kept in the
+// state, since the save of a pick reloads the plugin.
+async function remounted($: EngineInterface): Promise<void> {
+  const at = await $.clock.now()
+  await update($, remountedAt, () => at)
+}
+
+async function openInPane($: EngineInterface, what: Opened): Promise<void> {
+  await update($, opened, () => what)
+  await showPanel($, true)
+}
+
+// Back to where the press was.
+async function goBack($: EngineInterface): Promise<void> {
+  const what = await read($, opened)
+  if (what?.kind === 'worker' && what.from === 'gantt') return openInPane($, { kind: 'gantt', at: 0 })
+  await remounted($)
+  await update($, opened, () => null)
+  await showPanel($, true)
+}
+
+async function openedData($: EngineInterface, what: Opened, rows: AgentRun[]): Promise<OpenedData> {
+  const finished = rows.flatMap(a => (a.status === 'done' && a.endedAt !== undefined ? [{ title: norm(a.description), tier: tierOf(a.type), ms: Math.max(0, a.endedAt - a.startedAt) }] : []))
+  const trail = what.kind === 'worker' ? (await read($, trails))[what.worker] : undefined
+  return { ...(trail ? { trail } : {}), durations: flowDurations(await read($, runs), (await read($, recordedRuns)).tasks, finished) }
+}
+
 // The agents panel draws `shown`, a copy of the live values the tick refreshes once
 // a second, never the live values themselves: every redraw sent the theme picker's
 // open list back to where it started, so while the picker has the focus the copy
@@ -490,7 +546,10 @@ async function showPanel($: EngineInterface, isForced = false): Promise<void> {
   const since = await read($, picking)
   if (!isForced && since && (await $.clock.now()) - since < PICK_HOLD_MS) return
   const { cacheReadAt: _, statusMtimes: __, claudeCacheReadAt: ___, ...usage } = await read($, usageReadings)
-  const view = { flow: await read($, flow), agents: await read($, agents), past: await read($, past), plan: await read($, lastPlan), lead: await read($, leadModel), now: hasPlans(usage) ? await $.clock.now() : await read($, now), models: shownModels(await read($, models)), usage }
+  const rows = { agents: await read($, agents), past: await read($, past) }
+  const what = await read($, opened)
+  const view: PaneView = { flow: await read($, flow), ...rows, plan: await read($, lastPlan), lead: await read($, leadModel), now: hasPlans(usage) ? await $.clock.now() : await read($, now), models: shownModels(await read($, models)), usage,
+    ...(what ? { opened: { what, data: await openedData($, what, [...rows.past, ...rows.agents]) } } : {}) }
   const last = await read($, shown)
   if (JSON.stringify(last) !== JSON.stringify(view)) await update($, shown, () => view)
 }
@@ -524,6 +583,7 @@ const cleanTasks = (tasks: ProgressInput['tasks']): PlannedTask[] | undefined =>
       const effort = oneOf(EFFORTS, t.effort)
       const model = oneOf(MODELS, t.model)
       const agent = typeof t.agent === 'string' ? t.agent.trim() : ''
+      const check = typeof t.check === 'string' ? t.check.trim() : ''
       return {
         title: (t.title ?? '').trim(),
         tier: (t.tier ?? '').replace(/^savvy-/, '').trim().toLowerCase(),
@@ -532,6 +592,7 @@ const cleanTasks = (tasks: ProgressInput['tasks']): PlannedTask[] | undefined =>
         ...(effort ? { effort } : {}),
         ...(model ? { model } : {}),
         ...(agent ? { agent } : {}),
+        ...(check ? { check } : {}),
       }
     })
 
@@ -1132,7 +1193,8 @@ export const codexStatusFrom = (text: string): CodexStatus | undefined => {
     return { version: 1, sessionId: value.sessionId, model: value.model, state: value.state, action: value.action,
       totalTokenUsage: { input_tokens: u.input_tokens, cached_input_tokens: u.cached_input_tokens,
         output_tokens: u.output_tokens, reasoning_output_tokens: u.reasoning_output_tokens },
-      rateLimits: codexLimitsFrom(value.rateLimits), updatedAt: value.updatedAt }
+      rateLimits: codexLimitsFrom(value.rateLimits), updatedAt: value.updatedAt,
+      ...(Array.isArray(value.actions) ? { actions: value.actions.flatMap((action: unknown) => relayActionFrom(action) ?? []) } : {}) }
   } catch { return undefined }
 }
 
@@ -1193,6 +1255,20 @@ async function refreshClaudeUsage($: EngineInterface, force = false): Promise<vo
   } catch { /* Keep the last valid observation and its age. */ }
 }
 
+// What Codex did goes in its relay's trail; written only when a status file tells something new.
+async function followRelays($: EngineInterface, statuses: UsageReadings['statuses']): Promise<void> {
+  const rows = [...await read($, past), ...await read($, agents)].filter(a => a.codexStatus && !a.isCleared)
+  const follow = (all: Record<string, Trail>): Record<string, Trail> => rows.reduce((seen, row) => {
+    const worker = row.agentId ?? row.id
+    const before = seen[worker] ?? EMPTY_TRAIL
+    const names = new Set([...Object.keys(before.relayed ?? {}), row.codexStatus ?? ''])
+    const after = [...names].reduce((trail, name) => (statuses[name] ? relayed(trail, name, statuses[name]) : trail), before)
+    return after === before ? seen : { ...seen, [worker]: after }
+  }, all)
+  const current = await read($, trails)
+  if (follow(current) !== current) await update($, trails, follow)
+}
+
 async function refreshCodexUsage($: EngineInterface, force = false): Promise<void> {
   const at = await $.clock.now()
   const previous = await read($, usageReadings)
@@ -1208,6 +1284,8 @@ async function refreshCodexUsage($: EngineInterface, force = false): Promise<voi
         f.name.endsWith('.json') && STATUS_NAME.test(f.name.slice(0, -5)) && f.size <= STATUS_MAX_BYTES)
         .sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name))
       const wanted = new Set([...(await read($, past)), ...(await read($, agents))].map(a => a.codexStatus).filter(Boolean))
+      // The end of a relay's earlier session too, once the relay has declared the next one.
+      for (const trail of Object.values(await read($, trails))) for (const name of Object.keys(trail.relayed ?? {})) wanted.add(name)
       wanted.add('snapshot')
       for (const file of files) {
         const name = file.name.slice(0, -5)
@@ -1238,6 +1316,7 @@ async function refreshCodexUsage($: EngineInterface, force = false): Promise<voi
       ? { ...recordPlanUsage(refreshed, 'codex', latest.rateLimits, latest.updatedAt),
           codexReadAt: latest.updatedAt, codexUpdatedAt: latest.updatedAt, codexSource: latest.source } : refreshed
   })
+  try { await followRelays($, statuses) } catch { /* The relay's status remains usable if recording fails. */ }
   await syncRelayRuns($)
 }
 
@@ -1276,8 +1355,10 @@ const accountText = (a: AgentRun, usage: UsageReadings): string => {
   return [value.tokens === undefined ? '' : fmtTokens(value.tokens), value.cost === undefined ? '' : `≈${fmtCost(value.cost)}`].filter(Boolean).join(' ')
 }
 
+const hasContext = (a: AgentRun): boolean => Boolean(a.contextMax) && (a.steps > 0 || a.contextTokens > 0)
+
 const rowStats = (a: AgentRun, usage: UsageReadings, at: number): string => {
-  const ctx = a.contextMax && (a.steps > 0 || a.contextTokens > 0) ? `${tr().ctx} ${ctxOf(a)}%` : ''
+  const ctx = hasContext(a) ? `${tr().ctx} ${ctxOf(a)}%` : ''
   return [[ctx, accountText(a, usage)].filter(Boolean).join(' · '), fmtTime(elapsed(a, at))].filter(Boolean).join(' ')
 }
 
@@ -1941,34 +2022,64 @@ const circuitRun = (a: PastRun, isLive: boolean, at: number, hints: ModelHints):
   }
 }
 
-const circuitLook = (lead: Lead | null): CircuitLook => {
+const circuitWords = (): CircuitWords => {
   const s = tr()
   const { parked: _, workLeft: _w, ...words } = s.board
-  return {
-    lead: lead ? [modelName(lead.model), lead.effort].filter(Boolean).join(' · ') : '',
-    words: { ...words, round: s.round, failed: s.failed },
-    css: crabCss(),
-    figure: (name, isWalking) => figureSvg(name, dressOf() ?? null, isWalking, 1),
-  }
+  return { ...words, round: s.round, failed: s.failed }
 }
 
-type CircuitDrawing = { source: string; height: number; alt: string }
+const leadName = (lead: Lead | null | undefined): string => (lead ? [modelName(lead.model), lead.effort].filter(Boolean).join(' · ') : '')
+
+// How every drawing of the workers looks.
+const figures = (): Pick<CircuitLook, 'css' | 'figure'> => ({ css: crabCss(), figure: (name, isWalking) => figureSvg(name, dressOf() ?? null, isWalking, 1) })
+
+const circuitTasks = (view: PaneView): CircuitTask[] => boardTasks(view.plan, view.flow).map(p => circuitTask(p, view.models ?? EMPTY_MODELS))
+
+const circuitRuns = (view: PaneView, at: number): CircuitRun[] => {
+  const hints = view.models ?? EMPTY_MODELS
+  return [...(view.past ?? []).map(a => circuitRun(a, false, at, hints)), ...view.agents.map(a => circuitRun(a, true, at, hints))]
+}
 
 // The circuit of what the panel shows, `W` wide: 'empty' with nothing to put on the board, null when it cannot be
 // drawn. A broken drawing must never leave the user without a panel, so an error is a null too: the list is drawn.
-const circuitOf = (view: PaneView, W: number, at: number, moveAt: number): CircuitDrawing | 'empty' | null => {
+const circuitOf = (view: PaneView, W: number, at: number, moveAt: number, since: number): (CircuitDrawing & { alt: string }) | 'empty' | null => {
   try {
     const s = tr()
-    const hints = view.models ?? EMPTY_MODELS
-    const look = circuitLook(view.lead ?? null)
-    const tasks = boardTasks(view.plan, view.flow).map(p => circuitTask(p, hints))
+    const look: CircuitLook = { ...figures(), lead: leadName(view.lead), words: circuitWords(), shell: theme.startsWith('christmas') ? 'ball' : 'egg' }
+    const tasks = circuitTasks(view)
     if (!isDrawable(tasks)) return null
-    const board = boardOf(tasks, [...(view.past ?? []).map(a => circuitRun(a, false, at, hints)), ...view.agents.map(a => circuitRun(a, true, at, hints))], look.words)
+    const board = boardOf(tasks, circuitRuns(view, at), look.words)
     if (!board.chips.length) return 'empty'
-    const drawn = circuit(board, W, look, moveAt)
+    const drawn = circuit(board, W, look, moveAt, since)
     const count = (...states: string[]): number => board.chips.filter(c => states.includes(c.state)).length
     return drawn && { ...drawn,
       alt: `${s.running} · ${count('running', 'waiting')}, ${s.finished} · ${count('done', 'failed')}, ${s.planned} · ${count('planned')}` }
+  } catch {
+    return null
+  }
+}
+
+// The card or the Gantt that is open, `W` wide; null when it cannot be drawn, and the view under it is.
+const openedOf = (what: Opened, data: OpenedData, view: PaneView, W: number, at: number, moveAt: number): (Layers & { zones: Zone[] }) | null => {
+  try {
+    const usage = view.usage ?? EMPTY_USAGE
+    const tasks = circuitTasks(view)
+    if (!isDrawable(tasks)) return null
+    const shared = { tasks, runs: circuitRuns(view, at), durations: data.durations }
+    const look = { ...figures(), clock: (time: number) => new Date(time).toLocaleTimeString(LOCALE[lang], { hour: '2-digit', minute: '2-digit', hour12: false }) }
+    const rows = [...(view.past ?? []), ...view.agents]
+    if (what.kind === 'gantt') {
+      const { claude, codex } = totals(rows, at, usage)
+      const cost = claude.cost === undefined && codex.cost === undefined ? undefined : (claude.cost ?? 0) + (codex.cost ?? 0)
+      return gantt({ ...shared, lead: leadName(view.lead), ...(cost === undefined ? {} : { cost: fmtCost(cost) }) }, W, { ...look, words: { ...circuitWords(), ...GANTT_WORDS[lang] } }, moveAt)
+    }
+    // The run the card is about: the last one its worker started.
+    const row = rows.filter(a => (a.agentId ?? a.id) === what.worker).reduce<AgentRun | undefined>((last, a) => (last && last.startedAt > a.startedAt ? last : a), undefined)
+    const { tokens, cost } = row ? rowAccount(row, usage) : {}
+    const numbers = { ...(tokens === undefined ? {} : { tokens: fmtTokens(tokens) }), ...(cost === undefined ? {} : { cost: fmtCost(cost) }), ...(row && hasContext(row) ? { context: `${ctxOf(row)}%` } : {}) }
+    const card = workerCard({ ...shared, worker: what.worker, trailOf: run => (run.worker === what.worker ? data.trail : undefined), numbers, ...(what.origin ? { openedFrom: what.origin } : {}) },
+      W, { ...look, words: { ...circuitWords(), ...CARD_WORDS[lang] } }, moveAt)
+    return card && { ...card, zones: [] }
   } catch {
     return null
   }
@@ -1987,6 +2098,7 @@ const STATUS_GLYPH: Record<string, string> = { running: '●', done: '✓', fail
 async function togglePane($: EngineInterface): Promise<boolean> {
   const isOpen = (await $.ui.panes()).some(p => p.id === PANE)
   if (isOpen) {
+    await remounted($)
     await $.ui.close({ id: PANE })
     return false
   }
@@ -2162,6 +2274,19 @@ const readTasks = async ($: EngineInterface): Promise<PlannedTask[]> => boardTas
 
 const isTaskOf = (tasks: PlannedTask[], title: string): boolean => tasks.some(t => norm(t.title) === norm(title))
 
+const keptCheck = (a: AgentRun, title: string): Pick<AgentRun, 'checkPassedAt' | 'checkOutOfSight' | 'checkChanges'> =>
+  norm(a.description) === norm(title)
+    ? { ...(a.checkPassedAt !== undefined ? { checkPassedAt: a.checkPassedAt } : {}),
+      ...(a.checkOutOfSight ? { checkOutOfSight: true } : {}),
+      ...(a.checkChanges !== undefined ? { checkChanges: a.checkChanges } : {}) } : {}
+
+// How many times a report is sent back for its check: after that it is delivered as not verified.
+const CHECK_RETURNS_MAX = 2
+
+// The row's task has a check and nothing says it passed, or that it ran where its outcome is not seen.
+const isCheckOwed = (a: AgentRun, title: string): boolean => norm(a.description) === norm(title) &&
+  a.checkPassedAt === undefined && !a.checkOutOfSight && (a.checkRefusals ?? 0) < CHECK_RETURNS_MAX
+
 // What a resumed worker's row becomes under the title it was resumed with. A worker on a
 // task of the plan, sent a title that is no task, does a further round of its task: the row
 // keeps the task's title and the one sent is its note.
@@ -2186,7 +2311,7 @@ async function keepPast($: EngineInterface, replaced: AgentRun | undefined, at: 
 
 // SendMessage can reuse an agent directly, without an agent.spawn event.
 // Consume its title on a new model turn, before requesting the model or usage.
-async function beginQueuedTask($: EngineInterface, agentId: string, turnId: string, index: number): Promise<void> {
+async function beginQueuedTask($: EngineInterface, agentId: string, turnId: string, index: number, recorder: Recorder): Promise<void> {
   const at = await $.clock.now()
   const tasks = await readTasks($)
   // Set on every run of the updater, which may run again on a conflict.
@@ -2198,13 +2323,15 @@ async function beginQueuedTask($: EngineInterface, agentId: string, turnId: stri
       const isNewTurn = (a.relayStatus ?? a.status) !== 'running' || (index === 0 && a.turnId !== turnId)
       if (!a.nextTitle || !isNewTurn) return a.turnId === turnId ? a : { ...a, turnId }
       replaced = a
-      return { id: a.id, agentId: a.agentId, type: a.type, ...nextTask(a, a.nextTitle, tasks),
+      const task = nextTask(a, a.nextTitle, tasks)
+      return { id: a.id, agentId: a.agentId, type: a.type, ...task, ...keptCheck(a, task.description),
         ...(a.name ? { name: a.name } : {}), model: a.model, ...(a.effort ? { effort: a.effort } : {}),
         turnId, status: 'running', startedAt: at, contextMax: a.contextMax, contextTokens: 0, tokens: 0, costUsd: 0, steps: 0,
         ...(a.isWorkflow ? { isWorkflow: true } : {}) }
     })
   })
   if (replaced) {
+    await recordFinished($, recorder, replaced)
     await keepPast($, replaced, at, tasks)
     await update($, now, () => at)
     await syncRunning($)
@@ -2215,6 +2342,18 @@ async function beginQueuedTask($: EngineInterface, agentId: string, turnId: stri
 async function clearDone($: EngineInterface): Promise<void> {
   await update($, agents, list => clearFinished(list))
   await update($, past, rows => clearFinished(rows))
+  await pruneTrails($)
+  const what = await read($, opened)
+  if (what?.kind !== 'worker') return
+  const isKept = [...await read($, agents), ...await read($, past)].some(a => !a.isCleared && (a.agentId ?? a.id) === what.worker)
+  if (!isKept) await update($, opened, () => null)
+}
+
+async function pruneTrails($: EngineInterface): Promise<void> {
+  try {
+    const kept = new Set([...await read($, agents), ...await read($, past)].filter(a => !a.isCleared).map(a => a.agentId ?? a.id))
+    await update($, trails, all => Object.fromEntries(Object.entries(all).filter(([worker]) => kept.has(worker))))
+  } catch { /* Recording must never affect the flow. */ }
 }
 
 async function reconcile($: EngineInterface, stoppingAgentId?: string): Promise<void> {
@@ -2375,9 +2514,62 @@ async function recordDecision($: EngineInterface, e: Record<string, unknown>): P
   return { result: tr().decided(FAMILY_NAME[family], (await read($, usageReadings)).decisions![family]!.until) }
 }
 
+// Only the order of the writes, one after the other: what is recorded is in the state, which a reload keeps.
+type Recorder = { writing: Promise<void> }
+
+const STORE_TRIES = 4
+
+// Its run is over for good: no answer waits for the roster, and no background work of its own holds it.
+const isSettled = (a: AgentRun): a is AgentRun & { endedAt: number } =>
+  a.status === 'done' && a.endedAt !== undefined && !a.pendingCompletion && !a.isWaiting
+
+async function recordRun($: EngineInterface, row: AgentRun & { endedAt: number }): Promise<void> {
+  const { tasks, codexUsd } = await read($, recordedRuns)
+  const id = `${row.agentId ?? row.id}@${row.startedAt}`
+  if (Object.values(tasks).some(task => task.runs.includes(id))) return
+  const title = norm(row.description), tier = tierOf(row.type)
+  const earlier = Object.hasOwn(tasks, title) ? tasks[title] : undefined
+  const status = row.codexStatus ? (await read($, usageReadings)).statuses[row.codexStatus] : undefined
+  const sessionUsd = status ? codexCostOf(status.model || row.codexModel || tier, status.totalTokenUsage) ?? 0 : 0
+  const countedUsd = status?.sessionId ? codexUsd[status.sessionId] ?? 0 : 0
+  const sample: RunSample = { at: earlier?.sample.at ?? row.endedAt, ms: (earlier?.sample.ms ?? 0) + Math.max(0, row.endedAt - row.startedAt),
+    usd: (earlier?.sample.usd ?? 0) + row.costUsd + Math.max(0, sessionUsd - countedUsd),
+    model: status?.model || row.codexModel || row.model, rounds: (earlier?.sample.rounds ?? 0) + 1,
+    sentBack: (earlier?.sample.sentBack ?? 0) + (row.checkRefusals ?? 0) }
+  for (let attempt = 0; attempt < STORE_TRIES; attempt++) {
+    const held = await $.store.get('runs', { isVersioned: true })
+    const next = withSample(runsFrom(held.value), tier, sample, earlier)
+    if (!(await $.store.set('runs', next, { ifVersion: held.version })).isSet) continue
+    await update($, recordedRuns, (prev): Recorded => ({
+      tasks: { ...prev.tasks, [title]: { tier, sample, runs: [...(earlier?.runs ?? []), id] } },
+      codexUsd: status?.sessionId ? { ...prev.codexUsd, [status.sessionId]: Math.max(countedUsd, sessionUsd) } : prev.codexUsd,
+    }))
+    await update($, runs, () => next)
+    return
+  }
+}
+
+// `replaced`: a row about to be retired, which the list no longer holds.
+async function recordFinished($: EngineInterface, recorder: Recorder, replaced?: AgentRun): Promise<void> {
+  recorder.writing = recorder.writing.then(async () => {
+    for (const row of [...(replaced ? [replaced] : []), ...await read($, agents)]) if (isSettled(row)) await recordRun($, row)
+  }).catch(() => undefined)
+  return recorder.writing
+}
+
 export const register: Register = (on, options) => {
+  // An observer failure must not turn a later hand-back into a refusal.
+  const checkErrors = new Map<string, number>()
+  const recorder: Recorder = { writing: Promise.resolve() }
+  // What the panel has on the screen: its width, and since when; what comes in with the card or the Gantt just opened.
+  let width = { W: 0, since: 0 }
+  let entering: { openedAt: number; whole: string; drawn: Actors } | undefined
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    try {
+      const stored = runsFrom((await $.store.get('runs', { isVersioned: true })).value)
+      await update($, runs, () => stored)
+    } catch { /* A host without a store still runs the panel. */ }
     langOption = options.language === 'auto' || isLang(options.language) ? options.language : 'auto'
     lang = await detectLang($, langOption)
     await update($, picked, () => (typeof options.theme === 'string' ? options.theme : 'auto'))
@@ -2433,6 +2625,7 @@ export const register: Register = (on, options) => {
                   description: "Only when the task's Agent call passes a `model`: that model, shown in place of the tier's.",
                 },
                 agent: { type: 'string', description: "For tier `other`: the Agent call's `subagent_type`, shown as the task's tier." },
+                check: { type: 'string', description: "Exact command from the brief proving the task; the report is sent back until it passes after the last change. Omit if none or it takes more than a few minutes." },
               },
               required: ['title', 'tier'],
             },
@@ -2531,7 +2724,7 @@ export const register: Register = (on, options) => {
     }
 
     // Ticks the running agents' clocks and, now and then, checks them against the
-    // engine's list. The Circuit keeps ticking until the last trip lands.
+    // engine's list.
     $.clock.every(1000, () => {
       void (async () => {
         await refreshCodexModels($)
@@ -2542,13 +2735,8 @@ export const register: Register = (on, options) => {
           const at = await $.clock.now()
           await update($, now, () => at)
           if (at - lastListAt >= LIST_EVERY_MS) await reconcile($)
-        } else if ((await read($, pickedView)) === 'circuit') {
-          const rows = [...list, ...await read($, past)]
-          if (rows.length && (await read($, now)) < lastMoveAt(rows) + MOVE_MS) {
-            const at = await $.clock.now()
-            await update($, now, last => Math.max(last, at))
-          }
         }
+        await recordFinished($, recorder)
         await showPanel($)
       })().catch(() => undefined)
     })
@@ -2582,7 +2770,10 @@ export const register: Register = (on, options) => {
 
   on('config.set', { key: VIEW_OPTION }, async ($, e, next) => {
     const result = await next(e)
-    if (!saving.has(VIEW_OPTION) && result.deny === undefined) await update($, pickedView, () => viewOf(result.value))
+    if (!saving.has(VIEW_OPTION) && result.deny === undefined) {
+      await remounted($)
+      await update($, pickedView, () => viewOf(result.value))
+    }
     return result
   })
 
@@ -2601,9 +2792,13 @@ export const register: Register = (on, options) => {
     const sent = cleanTasks(input.tasks) ?? []
     const started = new Set([...await read($, agents), ...await read($, past)].map(a => norm(a.description)))
     if (isAnotherFlow) {
+      await recordFinished($, recorder)
       // A new flow starts with a clean list; agents still running stay.
       await update($, agents, list => list.filter(a => a.status === 'running'))
       await update($, past, () => [])
+      await update($, opened, () => null)
+      await pruneTrails($)
+      await update($, recordedRuns, prev => ({ ...prev, tasks: {} }))
     }
     // One right after the other, every read done, or a call that overlaps this one leaves them on different plans.
     await update($, flow, p => merge(p, input))
@@ -2655,28 +2850,126 @@ export const register: Register = (on, options) => {
   })
 
   // A worker's tool calls feed its row: the call it is in now and since when, so a long
-  // command reads as work under way; SubagentHandback is its report delivered. Every call
-  // goes on to the tool, and a hook here never refuses one.
+  // command reads as work under way; SubagentHandback delivers its report. For a checked
+  // task, observe checks and writes and refuse the hand-back until the check permits it.
   on('tool.call', async ($, e, next) => {
     const agentId = e.agentId
     if (!agentId || e.tool === STEP_TOOL) return next(e)
-    if (!(await read($, agents)).some(a => a.agentId === agentId && a.status === 'running')) return next(e)
+    const worker = (await read($, agents)).find(a => a.agentId === agentId && a.status === 'running')
+    if (!worker) return next(e)
+    let taskCheck: string | undefined
+    const taskTitle = worker.description
+    const taskStartedAt = worker.startedAt
+    const observationFailed = () => { checkErrors.set(agentId, taskStartedAt) }
+    try {
+      taskCheck = (await readTasks($)).find(t => norm(t.title) === norm(taskTitle))?.check
+    } catch { observationFailed() }
     if ((e.tool as string) === HANDBACK_TOOL) {
+      if (taskCheck && checkErrors.get(agentId) !== taskStartedAt) {
+        try {
+          let refused = false
+          await update($, agents, list => {
+            refused = false
+            return list.map(a => {
+              if (a.agentId !== agentId || !isCheckOwed(a, taskTitle)) return a
+              refused = true
+              return { ...a, checkRefusals: (a.checkRefusals ?? 0) + 1 }
+            })
+          })
+          if (refused) return { deny: tr().checkRefusal(taskCheck) }
+        } catch { observationFailed() }
+      }
       const result = await next(e)
-      if (!result.deny) await update($, agents, list => list.map(a => (a.agentId === agentId
+      const delivery = result.result
+      const blocked = typeof delivery === 'object' && delivery !== null && 'success' in delivery && delivery.success === false
+      if (!result.deny && !blocked) await update($, agents, list => list.map(a => (a.agentId === agentId
         ? { ...a, isHandedBack: true, activity: undefined, activityId: undefined, activityAt: undefined } : a)))
       return result
     }
+    let token: Token
+    const workerKey = worker.agentId ?? worker.id
+    try {
+      const at = await $.clock.now()
+      const input = e as unknown as Record<string, unknown>
+      if (began(EMPTY_TRAIL, e.tool, input, at).token) await update($, trails, all => {
+        const result = began(all[workerKey] ?? EMPTY_TRAIL, e.tool, input, at)
+        token = result.token
+        return { ...all, [workerKey]: result.trail }
+      })
+    } catch { /* Recording must never affect the tool. */ }
+    let recordingFailed = true
     const activityId = e.tool_use_id || `${agentId}:${await $.clock.now()}`
     const activityAt = await $.clock.now()
     const activity = activityOf(e as unknown as Record<string, unknown>)
     await update($, agents, list => list.map(a => (a.agentId === agentId ? { ...a, activity, activityId, activityAt } : a)))
+    let checkRun = false
+    let change = false
+    let changesAtStart: number | undefined
     try {
-      return await next(e)
+      const input = e as unknown as Record<string, unknown>
+      checkRun = !!taskCheck && (e.tool === 'Bash' || e.tool === 'PowerShell') && typeof input.command === 'string' && isCheckRun(input.command, taskCheck)
+      change = !!taskCheck && !checkRun && isChange(e.tool, input)
+      if (checkRun || change) await update($, agents, list => {
+        changesAtStart = undefined
+        return list.map(a => {
+          if (a.agentId !== agentId || norm(a.description) !== norm(taskTitle)) return a
+          changesAtStart = a.checkChanges ?? 0
+          return { ...a, ...(change ? { checkChanges: changesAtStart + 1 } : {}), checkPassedAt: undefined, checkOutOfSight: undefined }
+        })
+      })
+    } catch { observationFailed(); checkRun = false; change = false }
+    try {
+      const result = await next(e)
+      recordingFailed = !!result.deny || !!result.isError
+      if (checkRun && changesAtStart !== undefined) {
+        try {
+          const at = await $.clock.now()
+          const output = result.result
+          const background = typeof output === 'object' && output !== null && 'backgroundTaskId' in output && !!output.backgroundTaskId
+          await update($, agents, list => list.map(a => a.agentId !== agentId || norm(a.description) !== norm(taskTitle) ? a : {
+            ...a,
+            checkPassedAt: !result.deny && !result.isError && !background && (a.checkChanges ?? 0) === changesAtStart ? at : undefined,
+            checkOutOfSight: !result.deny && !result.isError && background && (a.checkChanges ?? 0) === changesAtStart ? true : undefined,
+          }))
+        } catch { observationFailed() }
+      }
+      return result
     } finally {
-      await update($, agents, list => list.map(a => (a.agentId === agentId && a.activityId === activityId
-        ? { ...a, activity: undefined, activityId: undefined, activityAt: undefined } : a)))
+      if (token) {
+        try {
+          const at = await $.clock.now()
+          await update($, trails, all => all[workerKey] ? { ...all, [workerKey]: ended(all[workerKey], token, at, recordingFailed) } : all)
+        } catch { /* Recording must never affect the tool. */ }
+      }
+      if (change) {
+        try { await update($, agents, list => list.map(a => a.agentId === agentId && norm(a.description) === norm(taskTitle)
+          ? { ...a, checkChanges: (a.checkChanges ?? 0) + 1, checkPassedAt: undefined, checkOutOfSight: undefined } : a))
+        } catch { observationFailed() }
+      }
+      try {
+        await update($, agents, list => list.map(a => (a.agentId === agentId && a.activityId === activityId
+          ? { ...a, activity: undefined, activityId: undefined, activityAt: undefined } : a)))
+      } catch (error) {
+        if (!taskCheck) throw error
+        observationFailed()
+      }
     }
+  })
+
+  on('agent.report', async ($, e, next) => {
+    const result = await next(e)
+    if (e.status !== 'completed' || result.consumed !== undefined) return result
+    try {
+      const row = (await read($, agents)).find(a => a.agentId === e.agentId)
+      const check = row && (await readTasks($)).find(t => norm(t.title) === norm(row.description))?.check
+      if (!row || !check) return result
+      const words = tr()
+      const status = checkErrors.get(e.agentId) === row.startedAt ? words.checkMissing : row.checkPassedAt !== undefined
+        ? words.checkPassed(check, new Date(row.checkPassedAt).toLocaleTimeString(LOCALE[lang]))
+        : row.checkOutOfSight ? words.checkUnseen : words.checkMissing
+      const returns = row.checkRefusals ? `; ${words.checkReturns(row.checkRefusals)}` : ''
+      return { ...result, text: `${result.text}\n${status}${returns}` }
+    } catch { return result }
   })
 
   on('session.measure', async ($, e, next) => {
@@ -2771,6 +3064,7 @@ export const register: Register = (on, options) => {
     const started = await next(e)
     await debugResume($, 'agent.spawn:result', started)
     if (started.deny !== undefined) return started
+    if (started.agentId) checkErrors.delete(started.agentId)
 
     const at = await $.clock.now()
     await rememberClaudeModels($, [started.model])
@@ -2790,6 +3084,7 @@ export const register: Register = (on, options) => {
         agentId: started.agentId,
         type: e.subagentType,
         ...task,
+        ...(previous ? keptCheck(previous, task.description) : {}),
         ...(e.name ? { name: e.name } : previous?.name ? { name: previous.name } : {}),
         model: started.model,
         ...(effort ? { effort } : {}),
@@ -2804,6 +3099,7 @@ export const register: Register = (on, options) => {
       }
       return [...list.filter(a => a.id !== run.id && (!run.agentId || a.agentId !== run.agentId)), run].slice(-200)
     })
+    await recordFinished($, recorder, replaced)
     await keepPast($, replaced, at, tasks)
     await update($, now, () => at)
     await syncRunning($)
@@ -2819,9 +3115,10 @@ export const register: Register = (on, options) => {
     if (e.agentId) await refreshClaudeUsage($)
     if (e.agentId) {
       const row = (await read($, agents)).find(a => a.agentId === e.agentId)
+      if (row?.nextTitle && ((row.relayStatus ?? row.status) !== 'running' || (e.index === 0 && row.turnId !== e.turnId))) checkErrors.delete(e.agentId)
       if (e.index === 0 || row?.nextTitle) await debugResume($, 'turn.step', e,
         { agentId: row?.agentId, description: row?.description, summary: row?.nextTitle, turnId: row?.turnId })
-      await beginQueuedTask($, e.agentId, e.turnId, e.index)
+      await beginQueuedTask($, e.agentId, e.turnId, e.index, recorder)
     }
     const result = yield* next(e)
     const agentId = e.agentId
@@ -2880,22 +3177,32 @@ export const register: Register = (on, options) => {
   // A worker stopping with its own count still open is asked, once per task, to close it and give its report
   // again. Never when the host is already continuing it from a stop hook (stop_hook_active), so it cannot loop;
   // never after SubagentHandback, whose report is already delivered (the panel says the count was left open).
+  // Where the host gives workers no SubagentHandback (a session run from the command line), the last message is the
+  // report, so a check still owed is asked for here, under the same limit. A stop with other work still in the background may be
+  // a pause and not a report: it is left alone, and the report then says that the check is not verified.
   on('classic.SubagentStop', async ($, e, next) => {
     await debugResume($, 'classic.SubagentStop', e)
     const result = await next(e)
     const agentId = e.agent_id
-    if (!agentId || e.stop_hook_active || result.block !== undefined) return result
+    if (!agentId || result.block !== undefined) return result
+    const row = (await read($, agents)).find(a => a.agentId === agentId)
+    const mayBePause = (e.background_tasks ?? []).some(t => t.id !== agentId)
+    const check = row && !mayBePause && checkErrors.get(agentId) !== row.startedAt
+      ? (await readTasks($)).find(t => norm(t.title) === norm(row.description))?.check : undefined
     // Set on every run of the updater, which may run again on a conflict.
-    let asked: AgentRun | undefined
+    let asked: string[] = []
     await update($, agents, list => {
-      asked = undefined
+      asked = []
       return list.map(a => {
-        if (a.agentId !== agentId || a.isCountNudged || a.isHandedBack || !isCountOpen(a)) return a
-        asked = a
-        return { ...a, isCountNudged: true }
+        if (a.agentId !== agentId || a.isHandedBack) return a
+        const isCheckAsked = check !== undefined && row !== undefined && isCheckOwed(a, row.description)
+        const isCountAsked = !e.stop_hook_active && !a.isCountNudged && isCountOpen(a)
+        asked = [...(isCheckAsked ? [tr().checkOwed(check)] : []), ...(isCountAsked ? [tr().closeCount(a.stepDone ?? 0, a.stepTotal ?? 0)] : [])]
+        return asked.length === 0 ? a : { ...a, ...(isCountAsked ? { isCountNudged: true } : {}),
+          ...(isCheckAsked ? { checkRefusals: (a.checkRefusals ?? 0) + 1 } : {}) }
       })
     })
-    return asked ? { ...result, block: tr().closeCount(asked.stepDone ?? 0, asked.stepTotal ?? 0) } : result
+    return asked.length ? { ...result, block: asked.join('\n') } : result
   })
 
   // The main session read again after a compaction or a resume: the skill's routing rules may be gone from it, the open
@@ -2950,6 +3257,7 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     if (agentId && e.reason === 'answer') {
       try { await reconcile($, agentId) } catch { /* Keep the answer pending; the next tick retries. */ }
+      await recordFinished($, recorder)
       await showPanel($)
     }
     return result
@@ -3047,7 +3355,10 @@ export const register: Register = (on, options) => {
         key="compact"
         label={p.isCompact ? s.expand : s.collapse}
         plain
-        onPress={() => update($, panel, prev => ({ ...prev, isCompact: !prev.isCompact }))}
+        onPress={async () => {
+          await remounted($)
+          await update($, panel, prev => ({ ...prev, isCompact: !prev.isCompact }))
+        }}
       />
     )
     const toggleDone = (
@@ -3076,10 +3387,11 @@ export const register: Register = (on, options) => {
       </Box>
     )
     const isEmpty = list.filter(isShown).length === 0 && planned.length === 0
-    const controls = (viewButton?: typeof toggleCompact) => (
+    const controls = ({ first, more = [] }: { first?: typeof toggleCompact; more?: (typeof toggleCompact)[] } = {}) => (
       <Box flexDirection="row" flexWrap="wrap" alignItems="center" gap={1}>
+        {first}
         {toggleCompact}
-        {viewButton}
+        {more}
         {themePicker}
         {languagePicker}
       </Box>
@@ -3104,6 +3416,56 @@ export const register: Register = (on, options) => {
         )
       }
       const header = <Svg source={headerSvg(W, title, t, at, usage)} alt={title ? `${title}: ${summary}` : summary} width={W} height={headerHeight(title, W, usage)} />
+      const openGantt = async () => openInPane($, { kind: 'gantt', at: await $.clock.now() })
+      const openWorker = async (worker: string, from: null | 'gantt', origin?: { x: number; y: number }) =>
+        openInPane($, { kind: 'worker', worker, from, at: await $.clock.now(), ...(origin ? { origin } : {}) })
+      const spacer = (key: string, across: number, down: number) => <Svg key={key} source={blankSvg(across, down)} alt="" width={across} height={down} />
+      // The board is replaced whenever a word on it changes; what moves lies over it, and is replaced only when the flow
+      // does. Over both, a grid of transparent buttons.
+      const layers = (board: { source: string; alt: string; height: number; zones: Zone[] }, actors: Actors, from: null | 'gantt') => (
+        <Box position="relative">
+          <Svg key="board" source={board.source} alt={board.alt} width={W} height={board.height} />
+          <Box position="absolute" top={0} left={0}>
+            <Svg key="actors" source={actors.source} alt={s.agentsCount} width={W} height={actors.height} />
+          </Box>
+          {board.zones.length > 0 && (
+            <Box position="absolute" top={0} left={0} flexDirection="column" gap={0}>
+              {gridOf(board.zones).flatMap((row, i) => [
+                ...(row.before ? [spacer(`above-${i}`, 1, row.before)] : []),
+                <Box key={`row-${i}`} flexDirection="row" alignItems="flex-start" gap={0} flexShrink={0}>
+                  {row.cells.flatMap(({ zone, ...cell }) => [
+                    ...(cell.before ? [spacer(`before-${zone.key}`, cell.before, 1)] : []),
+                    <Box key={`cell-${zone.key}`} flexDirection="column" gap={0} flexShrink={0}>
+                      {cell.above > 0 && spacer(`over-${zone.key}`, cell.w, cell.above)}
+                      <Button key={`open-${zone.key}`} plain label={zone.label}
+                        onPress={() => (zone.worker === undefined ? openGantt() : openWorker(zone.worker, from, { x: zone.x + zone.w / 2, y: zone.y + zone.h / 2 }))}>
+                        {spacer(`zone-${zone.key}`, cell.w, cell.h)}
+                      </Button>
+                    </Box>,
+                  ])}
+                </Box>,
+              ])}
+            </Box>
+          )}
+        </Box>
+      )
+      const what = await read($, opened)
+      const held = view.opened
+      const inside = what && openedOf(what, held && JSON.stringify(held.what) === JSON.stringify(what) ? held.data : await openedData($, what, everyRun), view, W, at, clockAt)
+      if (what && inside) {
+        // Replaced during the entrance, what moves goes on from there. Past it the entrance leaves the source, so that a
+        // panel the host puts on the screen again does not play it again.
+        const gone = Math.max(0, clockAt - what.at)
+        const { source: whole } = inside.actorsAt(0)
+        if (!entering || entering.openedAt !== what.at || entering.whole !== whole) entering = { openedAt: what.at, whole, drawn: inside.actorsAt(gone) }
+        return (
+          <Box flexDirection="column">
+            {header}
+            {controls({ first: <Button key="back" label={s.back} plain onPress={() => goBack($)} /> })}
+            {layers(inside, gone < ENTRANCE_MS ? entering.drawn : inside.actorsAt(gone), 'gantt')}
+          </Box>
+        )
+      }
       // Read as it is, never from the copy: a press shows the other view at once.
       const isCircuit = (await read($, pickedView)) === 'circuit'
       const toggleView = (
@@ -3113,38 +3475,45 @@ export const register: Register = (on, options) => {
           plain
           onPress={async () => {
             const next = isCircuit ? 'list' : 'circuit'
+            await remounted($)
             await update($, pickedView, () => next)
             // Not kept: the pick still holds until the next load.
             await savePick($, VIEW_OPTION, next)
           }}
         />
       )
+      if (width.W !== W) width = { W, since: width.W ? clockAt : 0 }
       // The panel's copy can lag behind, so a redraw uses the current time for trips.
-      const drawn = isCircuit ? circuitOf(view, W, at, clockAt) : null
+      const drawn = isCircuit ? circuitOf(view, W, at, clockAt, Math.max(width.since, await read($, remountedAt))) : null
       if (drawn) {
         return (
           <Box flexDirection="column">
             {header}
-            {controls(toggleView)}
-            {drawn === 'empty' ? <Text dimColor>{s.empty}</Text> : <Svg source={drawn.source} alt={drawn.alt} width={W} height={drawn.height} />}
+            {controls({ more: [toggleView] })}
+            {drawn === 'empty' ? <Text dimColor>{s.empty}</Text> : layers(drawn, { source: drawn.actors, height: drawn.height }, null)}
           </Box>
+        )
+      }
+      const agentRow = (a: AgentRun, state: string) => {
+        const said = `${a.description}: ${runModel(a, false, hints)}, ${state}`
+        return (
+          // A worker's earlier task is in the list too, under the same id.
+          <Button key={`open-${a.id}@${a.startedAt}`} plain label={said} onPress={() => openWorker(a.agentId ?? a.id, null)}>
+            <Svg key={a.id} source={agentSvg(W, a, at, hints, usage)} alt={said} width={W} height={66} />
+          </Button>
         )
       }
       return (
         <Box flexDirection="column">
           {header}
-          {controls(toggleView)}
+          {controls({ more: [toggleView, <Button key="gantt" label={GANTT_LABEL} plain onPress={openGantt} />] })}
           {isCircuit && <Text dimColor>{s.noCircuit}</Text>}
           {isEmpty && <Text dimColor>{s.empty}</Text>}
           {running.length > 0 && section('h-run', `${s.running} · ${running.length}`)}
-          {running.map(a => (
-            <Svg key={a.id} source={agentSvg(W, a, at, hints, usage)} alt={`${a.description}: ${runModel(a, false, hints)}, ${s.isRunning}`} width={W} height={66} />
-          ))}
+          {running.map(a => agentRow(a, s.isRunning))}
           {finished.length > 0 && doneHeader}
           {!p.isDoneCollapsed &&
-            finished.map(a => (
-              <Svg key={a.id} source={agentSvg(W, a, at, hints, usage)} alt={`${a.description}: ${runModel(a, false, hints)}, ${s.isFinished}`} width={W} height={66} />
-            ))}
+            finished.map(a => agentRow(a, s.isFinished))}
           {planned.length > 0 && section('h-plan', `${s.planned} · ${planned.length}`)}
           {planned.map(pl => (
             <Svg key={`plan-${pl.n}`} source={plannedSvg(W, pl, hints)} alt={`${pl.n}. ${pl.title}: ${s.isPlanned}`} width={W} height={46} />

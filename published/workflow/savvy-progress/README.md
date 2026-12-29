@@ -3,6 +3,10 @@
 A Claude Code mod: a progress bar above the prompt and a live panel of subagents. Made for the savvy-flow plugin, and
 useful with any subagents. It holds no skill: the plugin is its hooks module alone.
 
+The panel remembers bounded worker activity, file counts and command outcomes in session state, including Codex relay
+activity from its status file. Completed task durations and costs are kept by tier in the plugin store across sessions.
+Recorded command names contain only the program and, where applicable, its subcommand; command arguments are never stored there.
+
 Originally by johnnyvizz (github.com/johnnyvizz/claude-kit), MIT; imported from main on 2026-10-11. The licence and
 its copyright notice are in `LICENSE` and stay with every copy of this folder.
 
@@ -72,6 +76,13 @@ the mod needs.
   travel both ways, and dots run along wires feeding work in progress. It shows no times, so it is drawn
   again only when something changes. A plan too long to draw shows the list, with a line saying so. The terminal, the
   editor and the collapsed panel have no circuit.
+- **Card and Gantt**: on the desktop app, a press on a worker, running or finished, opens its card: what it is doing,
+  its steps, tokens, cost and context, the tasks it needs and the ones that need it, its times, the files and commands
+  it worked on, its messages. The orchestrator on the circuit, or the Gantt button of the list, opens the plan over
+  time: what is delivered, what is under way, an estimate of the rest, and the chain of tasks that decides when the
+  plan ends. A press on a Gantt row opens its worker's card, and Back returns to where the press was. The estimates come
+  from how long tasks of the same tier took before; with none to go by, the Gantt shows the order alone and says so. A
+  new flow closes what is open, and so does clearing the worker's finished runs. None of this uses model tokens.
 - **Live tool call**: a running worker's row shows the tool call it has been in for 30 seconds or more, with its
   description (or a file's own name, a pattern, a command's program) and its time, in place of its step note
   (`2/6 · Bash: Run the full test suite · 3:05`); the note comes back when the call returns. A worker parked on its
@@ -153,7 +164,9 @@ the mod needs.
   a unique status name, declares it through `step` without changing its step count, and pipes `codex exec --json`
   through the writer. The writer atomically replaces a snapshot of at most 16 KiB about once a second, including a
   heartbeat during quiet commands, and flushes the terminal state on EOF. It keeps session id, resolved model,
-  running/done/failed state, the last command/file/tool/reasoning action (at most 60 characters), cumulative token
+  running/done/failed state, the last command/file/tool/reasoning action (at most 60 characters), the last 40 commands
+  and patches with their times (`actions`: a command cut at 300 characters, or up to 10 paths; the panel keeps only the
+  command's name and the end of each path), cumulative token
   usage, optional rate limits and updated time. The Node writer finds the session's rollout by id and reads only its
   last 512 KiB with a positioned read at discovery, every 30 seconds while running, and at completion, to fill the model
   and rate limits. The engine never reads that rollout. Shell command actions show the inner command rather than
@@ -223,8 +236,11 @@ the mod needs.
 
 - `mcp__savvy-progress__progress`: the orchestrator reports the plan, the phase and the accepted tasks. A planned
   task waits at its tier's model and effort, or at the `effort` and `model` the plan declares for it (what its Agent
-  call will pass); an agent that is no savvy worker is planned with `tier: "other"` and `agent`, its type. A run
-  shows the effort its Agent call asked for, then the one the engine reports for each request. Its result is a
+  call will pass); an agent that is no savvy worker is planned with `tier: "other"` and `agent`, its type.
+  A task may name `check`, the exact short command from its brief that proves it. The panel observes the worker's
+  foreground run after its last change and sends its report back twice if needed; a third report is delivered as not
+  verified, and a background run is reported as an unseen outcome. The panel never runs the command itself.
+  A run shows the effort its Agent call asked for, then the one the engine reports for each request. Its result is a
   string: `ok: <label>` first, then `budget: <compact JSON>` on the next line. The JSON groups `claude` and `codex`,
   each with observed `fiveHour` and `week` windows. Each window returns `used`, `resetsAt`, `projectedAtReset`, `exhaustsAt`,
   `pace` (`recent` or `average`), `policy`, and `verdict`: `ok` when it fits or has no projection yet, `over` when it
@@ -345,6 +361,11 @@ payload and timing are unconfirmed, and that transition order is a tested race s
 | `hooks/hooks.json` | Names the hooks module. |
 | `hooks/register.tsx` | The module: the four tools, the gates on Agent calls, `/agents-info`, `/savvy-theme`, `/savvy-budget`, usage projections, the bar and the panel with its theme picker. |
 | `hooks/circuit.ts` | The circuit view: rows to chips, wires and messages, their layout, the drawing; its tests are in `circuit.test.ts`. |
+| `hooks/card.ts`, `gantt.ts` | A worker's card and the plan over time, each with its tests beside it. |
+| `hooks/zones.ts` | The pressable parts of a drawing, and the grid that lays a button over each. |
+| `hooks/sketch.ts` | What the drawings share: shapes, measured text, the two layers, the entrance. |
+| `hooks/crew.ts`, `forecast.ts` | Who worked on what, and when the rest should end. |
+| `hooks/egg.ts` | The shell a new worker arrives in on the circuit: an egg, or a tree ball at Christmas; its tests are in `egg.test.ts`. |
 | `hooks/text.ts` | Text in the drawings: the font, its rough measure, cutting to a width, escaping. |
 | `hooks/fit.ts` | The fit gate's rule: does a brief read as a ready run through a connected tool. |
 | `hooks/sprite.ts` | The pixel crab every figure is drawn on. |
