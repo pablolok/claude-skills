@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PassThrough, Readable } from 'node:stream'
 import { setImmediate as immediate, setTimeout as delay } from 'node:timers/promises'
+import { OUTCOME_CASES, SEARCH_CASES } from './outcome-cases.fixture.mjs'
 import { ROLLOUT_TAIL_BYTES, STATUS_MAX_BYTES, actionOf, applyEvent, atomicStatus, findRollout, initialStatus, main,
   readRolloutTail, rolloutReader, rolloutTailFrom, runStatus as runStatusWithRollouts, shortAction, snapshotStatus, statusWriter, validName } from './codex-status.mjs'
 
@@ -93,7 +94,7 @@ test('a top-level error before turn.started does not become an action', () => {
   assert.equal(applyEvent(initialStatus(), { type: 'error', message: 'MCP error' }).action, 'starting Codex')
 })
 test('a patch action names the file', () => {
-  assert.equal(actionOf({ type: 'file_change', changes: [{ path: 'CreatureProbe.cs' }] }), 'patching CreatureProbe.cs')
+  assert.equal(actionOf({ type: 'file_change', changes: [{ path: 'C:\\work\\src\\CreatureProbe.cs' }] }), 'patching CreatureProbe.cs')
 })
 test('a tool action names its server and tool', () => {
   assert.equal(actionOf({ type: 'mcp_tool_call', server: 'unity', tool: 'run_tests' }), 'calling unity.run_tests')
@@ -384,6 +385,30 @@ test('the --snapshot entry point never accesses stdin', async t => {
 
 const command = (type, text, over = {}) => ({ type, item: { type: 'command_execution', command: text, ...over } })
 const after = events => events.reduce((status, [event, at]) => applyEvent(status, event, at), initialStatus())
+
+for (const { name, command: text, output, red } of OUTCOME_CASES) {
+  test(`command summary: ${name}`, () => {
+    const action = after([[command('item.completed', text, { aggregated_output: output, exit_code: 0 }), 100]]).actions[0]
+    assert.deepEqual(action, { seq: 1, kind: 'cmd', what: text, from: 100, to: 100, ...(red === undefined ? {} : { red }) })
+  })
+}
+
+for (const { name, command: text, output, code, passed } of SEARCH_CASES) {
+  test(`search exit: ${name}`, () => {
+    const action = after([[command('item.completed', text, { aggregated_output: output, exit_code: code }), 100]]).actions[0]
+    assert.equal(action.failed, passed ? undefined : true)
+  })
+}
+
+test('a completed command with red tests carries its count on a nonzero exit', () => {
+  const action = after([[command('item.completed', 'bun test', { aggregated_output: '3 fail', exit_code: 1 }), 100]]).actions[0]
+  assert.deepEqual(action, { seq: 1, kind: 'cmd', what: 'bun test', from: 100, to: 100, red: 3 })
+})
+
+test('a declined command keeps its failure even with summary output', () => {
+  const action = after([[command('item.completed', 'bun test', { aggregated_output: '3 fail', status: 'declined' }), 100]]).actions[0]
+  assert.deepEqual(action, { seq: 1, kind: 'cmd', what: 'bun test', from: 100, to: 100, failed: true })
+})
 
 test('a command is reported with its times once it ends', () => {
   const status = after([[command('item.started', 'bun test a.ts'), 100], [command('item.completed', 'bun test a.ts', { exit_code: 0 }), 200]])

@@ -34,6 +34,14 @@ test('overlapping identical commands keep their own outcomes in start order', ()
   expect(d.commands).toEqual([{ name: 'bun test', outcomes: ['ok', 'fail'] }])
 })
 
+test('red tests are recorded on the matching command when two have the same name', () => {
+  const a = began(empty(), 'Bash', { command: 'bun test a' }, 100)
+  const b = began(a.trail, 'Bash', { command: 'bun test b' }, 200)
+  const closed = ended(b.trail, a.token, 300, 3)
+  expect(closed.commands).toEqual([{ name: 'bun test', outcomes: [3, 'open'] }])
+  expect(closed.last).toEqual([{ kind: 'cmd', what: 'bun test', red: 3 }, { kind: 'cmd', what: 'bun test' }])
+})
+
 test('shell syntax inside arguments cannot become a recorded command name', () => {
   expect(commandName('echo one\\; secret')).toBe('echo')
   expect(commandName('echo $(printf hidden; secret)')).toBe('echo')
@@ -63,6 +71,25 @@ test('spans read late take their place in time and join only what was close', ()
 
 const cmd = (seq: number, what: string, over: Partial<RelayAction> = {}): RelayAction => ({ seq, kind: 'cmd', what, paths: [], from: seq * 10_000, ...over })
 const live = (...actions: RelayAction[]) => ({ state: 'running', updatedAt: 900_000, actions })
+
+test('a relayed end with red tests closes with the count instead of an error', () => {
+  const open = relayed(empty(), 'one', live(cmd(1, 'bun test')))
+  const closed = relayed(open, 'one', live(cmd(1, 'bun test', { to: 11_000, failed: true, red: 3 })))
+  expect(closed.commands).toEqual([{ name: 'bun test', outcomes: [3] }])
+  expect(closed.last).toEqual([{ kind: 'cmd', what: 'bun test', red: 3 }])
+})
+
+test('a reported red count takes precedence over the old failure field', () => {
+  const command = { seq: 1, kind: 'cmd', what: 'bun test', from: 5, to: 9 }
+  expect(relayActionFrom({ ...command, failed: true, red: 3 })).toEqual({ ...command, paths: [], red: 3 })
+})
+
+for (const red of [0, -1, 1.5, '3', null, Infinity]) {
+  test(`an invalid relay count (${red}) leaves the legacy action readable`, () => {
+    const command = { seq: 1, kind: 'cmd', what: 'bun test', from: 5, to: 9, failed: true }
+    expect(relayActionFrom({ ...command, red })).toEqual({ ...command, paths: [] })
+  })
+}
 
 test('the actions of a Codex session are counted once, however often its file is read', () => {
   const file = live(cmd(1, 'git status', { to: 11_000 }), { seq: 2, kind: 'edit', what: 'src/a.ts', paths: ['src/a.ts', 'src/b.ts'], from: 20_000, to: 20_000 })

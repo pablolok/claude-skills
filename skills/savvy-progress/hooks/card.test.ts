@@ -44,6 +44,49 @@ test('the screen shows the last five actions, each as what it is, a failed one m
   expect(textsOf(sourceOf({ trailOf: () => many })).filter(t => /^reads f/.test(t))).toEqual([4, 5, 6, 7, 8].map(i => `reads f${i}`))
 })
 
+const MARK_LEGEND = {
+  en: ['red tests, how many', 'error: failed to start or halted'],
+  it: ['test rossi, quanti', 'errore: non partito o interrotto'],
+} as const
+
+test('a command row has the mock’s orange rings and caps their number labels at 9+', () => {
+  const did = trail({ commands: [{ name: 'bun test', outcomes: [3, 12] }] })
+  const source = sourceOf({ trailOf: () => did })
+  expect(source.match(/r="6" fill="none" stroke="#ff9f5a" stroke-width="1.500"/g)).toHaveLength(3)
+  expect(labelsOf(source).filter(l => l.fill === '#ff9f5a').map(l => l.text)).toEqual(['3', '9+', 'n'])
+})
+
+for (const [lang, singular, plural] of [['en', '1 red test', '12 red tests'], ['it', '1 test rosso', '12 test rossi']] as const) {
+  for (const W of WIDTHS) {
+    test(`${lang} at ${W} px: screen commands leave room for their entire red count`, () => {
+      const did = trail({ last: [{ kind: 'cmd', what: 'bun test', red: 1 }, { kind: 'cmd', what: 'npm run ' + 'long-script-name'.repeat(10), red: 12 }] })
+      const source = sourceOf({ trailOf: () => did }, W, LOOKS[lang])
+      const orange = labelsOf(source).filter(l => l.fill === '#ff9f5a')
+      expect(orange.map(l => l.text.split(' · ').at(-1))).toEqual([singular, plural])
+      expect(orange[0]?.text).toBe(`$ bun test · ${singular}`)
+      expect(orange[1]?.text).toContain('…')
+      expect(troubles(source, W)).toEqual([])
+    })
+
+    test(`${lang} at ${W} px: the command legend fits by wrapping when needed`, () => {
+      const did = trail({ commands: [{ name: 'bun test', outcomes: [3, 'fail'] }] })
+      const source = sourceOf({ trailOf: () => did }, W, LOOKS[lang])
+      const legend = labelsOf(source).filter(l => MARK_LEGEND[lang].some(word => l.text === word))
+      expect(legend.map(l => l.text)).toEqual([...MARK_LEGEND[lang]])
+      const [red, error] = legend
+      expect(red?.y === error?.y).toBe(W > 240)
+      expect(legend.every(l => l.r <= W - 16)).toBe(true)
+      expect(troubles(source, W)).toEqual([])
+    })
+  }
+}
+
+test('the command legend describes only marks that are visible after cropping the row', () => {
+  const did = trail({ commands: [{ name: 'bun test', outcomes: [3, ...Array<'ok'>(10).fill('ok'), 'fail'] }] })
+  const source = sourceOf({ trailOf: () => did }, 240)
+  expect(textsOf(source).filter(t => MARK_LEGEND.en.some(word => t === word))).toEqual([MARK_LEGEND.en[1]])
+})
+
 test('steps, numbers and links are said, and what is missing is left out', () => {
   const texts = textsOf(sourceOf())
   for (const said of ['1/3 · reading the diff', 'Time', '4 min', '182k', '2.10 $', '31%', 'Uses the work of', '1 · Orders', 'Is needed by', '4 · End']) expect(texts).toContain(said)
@@ -65,9 +108,9 @@ const stepLabels = (source: string) => {
 }
 
 test('the steps show the closed, unnamed and current rows, and what is still ahead', () => {
-  const source = stepsCard({ stepSkipped: '1 skipped' })
+  const source = stepsCard({ stepSkipped: 1 })
   expect(stepLabels(source)).toEqual([
-    'Steps', '2 of 5 · 1 skipped', 'Read the orders', '3 min', 'Step 2', 'Check the totals', 'for 2 min', 'now: comparing the export', '2 more steps',
+    'Steps', '2 of 5', 'Read the orders', '3 min', 'Step 2', 'Check the totals', 'for 2 min', 'now: comparing the export', '1 more step', '1 step skipped',
   ])
   expect(source).toMatch(/<circle cx="23"[^>]*fill="#3aa97c"\/><path[^>]+l2\.2/)
   expect(source).toMatch(/<path d="M23 \d+V\d+" stroke="#3aa97c"[^>]*\/><path d="M23 \d+V\d+"[^>]*stroke-dasharray="3 3"/)
@@ -83,8 +126,8 @@ test('one step left is said in the singular', () => {
 })
 
 test('a waiting step keeps its place and uses the Italian singular for one step left', () => {
-  const source = stepsCard({ state: 'waiting', count: '2/4', stepSkipped: '1 saltato', stepLog: [{ index: 2, name: 'Prova', startedAt: stepAt(2), note: 'Prova' }] }, 340, LOOKS.it)
-  expect(stepLabels(source)).toEqual(['Passi', '2 di 4 · 1 saltato', 'Passo 1', 'Passo 2', 'Prova', 'da 2 min', 'ancora 1 passo'])
+  const source = stepsCard({ state: 'waiting', count: '2/4', stepSkipped: 1, stepLog: [{ index: 2, name: 'Prova', startedAt: stepAt(2), note: 'Prova' }] }, 340, LOOKS.it)
+  expect(stepLabels(source)).toEqual(['Passi', '2 di 4', 'Passo 1', 'Passo 2', 'Prova', 'da 2 min', '1 passo saltato'])
 })
 
 test('a failed run marks the interrupted step and freezes its time at the stop', () => {
@@ -92,6 +135,12 @@ test('a failed run marks the interrupted step and freezes its time at the stop',
   expect(stepLabels(source)).toEqual(['Steps', '2 of 5', 'Read the orders', '3 min', 'Step 2', 'Check the totals', '1 min', '2 steps not done'])
   expect(source).toMatch(/<circle cx="23"[^>]*fill="#ff7d72"\/><path[^>]+[mM][^>]+[mM]/)
   expect(source).not.toContain('<circle class="wc-now" cx="23"')
+})
+
+test('steps left undone get one row with no tick, on a delivered run too', () => {
+  const source = stepsCard({ state: 'done', endedAt: stepAt(1), count: '1/4', stepSkipped: 3, stepLog: STEP_ROWS.slice(0, 1) })
+  expect(stepLabels(source)).toEqual(['Steps', '1 of 4', 'Read the orders', '3 min', '3 steps skipped'])
+  expect(source.match(/<circle cx="23"[^>]*fill="#3aa97c"/g)).toHaveLength(1)
 })
 
 test('delivery closes the last step even when the worker left its count open', () => {
@@ -145,7 +194,9 @@ test('a run is cut in what it did, with thinking in the gaps of three seconds or
 test('the timeline has a lane per task of the worker, its estimate, and the task that waits for it', () => {
   const source = sourceOf()
   const texts = textsOf(source)
-  const lanes = labelsOf(source).filter(l => l.x > 30 && l.x < 34 && l.y > 330).map(l => l.text)
+  const labels = labelsOf(source)
+  const files = labels.find(l => l.text === LOOK.words.files)?.y ?? 0
+  const lanes = labels.filter(l => l.x > 30 && l.x < 34 && l.y > 330 && l.y < files).map(l => l.text)
   expect(lanes).toEqual(['Orders', 'Check', 'after this: End'])
   expect(texts).toContain('also waits for 2')
   // Check ends at +6; End starts five minutes after and takes ten.

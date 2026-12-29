@@ -8,7 +8,7 @@ import { fitText, textWidth, xml } from './text'
 export const COLOR = {
   board: '#08201c', panel: '#0c1220', screen: '#05080f', screenBar: '#161e33', frame: '#2b3550', tile: '#101829', track: '#26304a',
   strong: '#ffffff', text: '#e8eaf0', soft: '#b9c3de', quiet: '#8d97b5', model: '#8fc4ff', ink: '#0c1220', letter: '#f2f4f8', dashed: '#6f7f86', planned: '#93a29f',
-  done: '#4fd69c', delivered: '#3aa97c', failed: '#ff7d72', gold: '#f0b849', verify: '#b79cff', read: '#5b9bea', think: '#4a5573',
+  done: '#4fd69c', delivered: '#3aa97c', failed: '#ff7d72', redTests: '#ff9f5a', gold: '#f0b849', verify: '#b79cff', read: '#5b9bea', think: '#4a5573',
 } as const
 
 /** The colors of the circuit's board, which the lines on it share. */

@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.11.0] - 2026-12-29
+- A Codex relay's status says how many tests were red in a run, also when piped, and names the file being patched
+
+
 ## [2.10.0] - 2026-12-29
 - At the start of a flow, a script reads the project's own transcripts and lists the connected servers it never or hardly uses; the orchestrator asks once whether to block them in that project only. Workers no longer call the advisor unless their brief asks for it.
 

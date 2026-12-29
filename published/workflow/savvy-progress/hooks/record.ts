@@ -123,24 +123,33 @@ export function began(trail: Trail, tool: string, input: Record<string, unknown>
   return opened(trail, { kind, what, paths: path ? [path] : [] }, at)
 }
 
-export function ended(trail: Trail, token: Token, at: number, failed: boolean): Trail {
+export function ended(trail: Trail, token: Token, at: number, outcome: boolean | number): Trail {
   if (!token) return trail
   const index = trail.spans.findIndex(span => span.kind === token.span.kind && span.from === token.span.from && span.to === undefined)
   if (index < 0) return trail
   const spans = trail.spans.slice()
   spans[index] = { ...token.span, to: at }
+  const mark = typeof outcome === 'number' ? outcome : outcome ? 'fail' : 'ok'
+  let occurrences = 0
   const commands = trail.commands.map(item => {
     if (token.kind !== 'cmd' || item.name !== token.what) return item
     const outcomes = item.outcomes.slice(), open = token.outcomeIndex !== undefined && outcomes[token.outcomeIndex] === 'open'
       ? token.outcomeIndex : outcomes.indexOf('open')
-    if (open >= 0) outcomes[open] = failed ? 'fail' : 'ok'
+    if (open >= 0) {
+      outcomes[open] = mark
+      occurrences = outcomes.length - open
+    }
     return { ...item, outcomes }
   })
   const last = trail.last.slice()
-  if (failed) {
-    const action = last.findLastIndex(item => item.kind === token.kind && item.what === token.what && !item.failed)
+  if (mark !== 'ok') {
+    // Both rows are in start order. Count back from the same command outcome, even if a newer call has already ended.
+    const action = last.findLastIndex(item => {
+      if (item.kind !== token.kind || item.what !== token.what) return false
+      return typeof mark === 'number' && token.what ? --occurrences === 0 : !item.failed && item.red === undefined
+    })
     const found = last[action]
-    if (found) last[action] = { ...found, failed: true }
+    if (found) last[action] = typeof mark === 'number' ? { kind: found.kind, what: found.what, red: mark } : { ...found, failed: true }
   }
   return { ...trail, spans: boundedSpans(spans), commands, last }
 }
@@ -152,9 +161,10 @@ const whole = (command: string): string => ([...command].length < REPORTED_LENGT
 /** An action of a relay's status file, its command named and its paths cut at once: nothing else of them is kept. */
 export const relayActionFrom = (value: unknown): RelayAction | undefined => {
   if (!isObject(value)) return undefined
-  const { seq, kind, what, from, to, failed } = value
+  const { seq, kind, what, from, to, failed, red } = value
   if (!isTime(seq) || !isTime(from) || !(to === undefined || isTime(to) && to >= from) || !(failed === undefined || typeof failed === 'boolean')) return undefined
-  const times = { seq, from, ...(to === undefined ? {} : { to }), ...(failed ? { failed } : {}) }
+  const mark = kind === 'cmd' && typeof red === 'number' && Number.isInteger(red) && red > 0 ? { red } : failed ? { failed } : {}
+  const times = { seq, from, ...(to === undefined ? {} : { to }), ...mark }
   if (kind === 'cmd' && typeof what === 'string') return { ...times, kind, what: commandName(whole(what)), paths: [] }
   if (kind !== 'edit' || !Array.isArray(what) || !what.every((path): path is string => typeof path === 'string' && !/[\x00-\x1f\x7f]/.test(path))) return undefined
   const paths = [...new Set(what.map(shortPath).filter(Boolean))]
@@ -169,8 +179,8 @@ export function relayed(trail: Trail, session: string, status: { state: string; 
   const actions = status.actions ?? []
   let next = trail
   let { seq, open } = mark
-  const close = (closed: RelayMark['open'][number], at: number, failed: boolean): void => {
-    next = ended(next, closed.action, Math.max(at, closed.action.span.from), failed)
+  const close = (closed: RelayMark['open'][number], at: number, outcome: boolean | number): void => {
+    next = ended(next, closed.action, Math.max(at, closed.action.span.from), outcome)
     open = open.filter(o => o !== closed)
   }
   for (const action of actions) {
@@ -181,7 +191,7 @@ export function relayed(trail: Trail, session: string, status: { state: string; 
       open = [...open, { seq, action: start.token }]
     }
     const started = open.find(o => o.seq === action.seq)
-    if (started && action.to !== undefined) close(started, action.to, action.failed === true)
+    if (started && action.to !== undefined) close(started, action.to, action.red ?? (action.failed === true))
   }
   // The end of these will never be read: the file no longer lists them, or the session is over.
   const oldest = actions[0]

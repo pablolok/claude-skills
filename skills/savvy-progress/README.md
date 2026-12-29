@@ -87,8 +87,10 @@ the mod needs.
   lines, and what is opened in one view is open in the others.
 - **Card and Gantt**: on the desktop app, a press on a worker, running or finished, opens its card: what it is doing,
   its steps, tokens, cost and context, the tasks it needs and the ones that need it, its times, the files and commands
-  it worked on, its messages. The orchestrator on the circuit, or the Gantt button of the list, opens the plan over
-  time: what is delivered, what is under way, an estimate of the rest, and the chain of tasks that decides when the
+  it worked on, its messages. The command rows show a green tick for a pass, an orange ring with the count for a run
+  with red tests, and a red cross for a command error. The screen gives the full red-test count, and the ring says
+  `9+` above nine. An empty search counts as a pass. The orchestrator on the circuit, or the Gantt button of the list,
+  opens the plan over time: what is delivered, what is under way, an estimate of the rest, and the chain of tasks that decides when the
   plan ends. A press on a Gantt row opens its worker's card, and Back returns to where the press was. The Gantt row and
   card lane show the same end for a task. On the worker's current lane the card also shows how much time is left.
   Estimates use past durations, the last ones of this flow counting more, and, once two steps are closed, the worker's

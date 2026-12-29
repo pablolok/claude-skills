@@ -12,7 +12,7 @@ import type { EntryPath } from './phases'
 import { COLOR, coversMarkup, cut, dashedBar, endingOf, entranceOf, eventsOf, forecastAt, isWithinLimit, joinPixels, lasted, MINUTE_MS, num, pill, pillWidth, rect, shownAt, text, tick, TIME_WORDS, widthOf, wrapped } from './sketch'
 import type { Actors, Cover, Entrance, Layers, SketchLook, TextLook, TimeWords } from './sketch'
 import { FONT, plainText, xml } from './text'
-import type { ActionKind, Trail, TrailAction, TrailCommand, TrailFile } from './trail'
+import type { ActionKind, CommandOutcome, Trail, TrailAction, TrailCommand, TrailFile } from './trail'
 
 export type CardWords = TimeWords & {
   /** What the worker is doing, after its letter. */
@@ -34,6 +34,7 @@ export type CardWords = TimeWords & {
   stepsBefore: (count: number) => string
   stepsLeft: (count: number) => string
   stepsUndone: (count: number) => string
+  stepsSkipped: (count: number) => string
   time: string
   tokens: string
   context: string
@@ -51,6 +52,9 @@ export type CardWords = TimeWords & {
   edits: (count: number) => string
   reads: (count: number) => string
   others: (count: number) => string
+  redTests: (count: number) => string
+  testMark: string
+  errorMark: string
 }
 
 const listed = (items: string[], and: string): string => (items.length > 1 ? `${items.slice(0, -1).join(', ')} ${and} ${items[items.length - 1]}` : items.join(''))
@@ -63,11 +67,12 @@ export const CARD_WORDS: Readonly<Record<'en' | 'it', CardWords>> = {
     noTrail: 'No record of what it did', codex: 'It works in Codex: what it does there is not seen here',
     phase: 'Phase', place: (place, all) => `${place} of ${all}`, steps: 'Steps', time: 'Time', tokens: 'Tokens', context: 'Context', links: 'Links', uses: 'Uses the work of', serves: 'Is needed by',
     stepName: n => `Step ${n}`, stepNow: note => `now: ${note}`, stepsBefore: n => `${n} steps before`,
-    stepsLeft: n => `${n} more ${n === 1 ? 'step' : 'steps'}`, stepsUndone: n => `${n} ${n === 1 ? 'step' : 'steps'} not done`,
+    stepsLeft: n => `${n} more ${n === 1 ? 'step' : 'steps'}`, stepsUndone: n => `${n} ${n === 1 ? 'step' : 'steps'} not done`, stepsSkipped: n => `${n} ${n === 1 ? 'step' : 'steps'} skipped`,
     timeline: 'Timeline', earlier: n => `${n} earlier ${n === 1 ? 'task' : 'tasks'}`, next: title => `after this: ${title}`,
     alsoWaits: tasks => `also waits for ${listed(tasks, 'and')}`, startsAfter: n => `starts once ${n} succeeds`, free: 'Then it is free to take another task',
     files: 'What it worked on', biggerIs: 'bigger = worked on it more', edits: n => `${n} ${n === 1 ? 'edit' : 'edits'}`, reads: n => `${n} ${n === 1 ? 'read' : 'reads'}`,
     others: n => `${n} more ${n === 1 ? 'file' : 'files'}`,
+    redTests: n => `${n} ${n === 1 ? 'red test' : 'red tests'}`, testMark: 'red tests, how many', errorMark: 'error: failed to start or halted',
   },
   it: {
     ...TIME_WORDS.it, doing: { read: 'legge un file', edit: 'scrive un file', cmd: 'esegue un comando' }, stopped: 'si è fermato', finished: 'ha consegnato',
@@ -75,11 +80,12 @@ export const CARD_WORDS: Readonly<Record<'en' | 'it', CardWords>> = {
     noTrail: 'Non c\'è traccia di quello che ha fatto', codex: 'Lavora in Codex: da qui non si vede cosa fa',
     phase: 'Fase', place: (place, all) => `${place} di ${all}`, steps: 'Passi', time: 'Tempo', tokens: 'Token', context: 'Contesto', links: 'Collegamenti', uses: 'Usa il lavoro di', serves: 'Serve a',
     stepName: n => `Passo ${n}`, stepNow: note => `ora: ${note}`, stepsBefore: n => `${n} passi prima`,
-    stepsLeft: n => `ancora ${n} ${n === 1 ? 'passo' : 'passi'}`, stepsUndone: n => `${n} ${n === 1 ? 'passo non fatto' : 'passi non fatti'}`,
+    stepsLeft: n => `ancora ${n} ${n === 1 ? 'passo' : 'passi'}`, stepsUndone: n => `${n} ${n === 1 ? 'passo non fatto' : 'passi non fatti'}`, stepsSkipped: n => `${n} ${n === 1 ? 'passo saltato' : 'passi saltati'}`,
     timeline: 'Linea del tempo', earlier: n => `${n} ${n === 1 ? 'compito' : 'compiti'} prima`, next: title => `dopo di lui: ${title}`,
     alsoWaits: tasks => `aspetta anche ${listed(tasks, 'e')}`, startsAfter: n => `parte quando il ${n} riesce`, free: 'Poi è libero: può prendere un altro compito',
     files: 'Su cosa ha lavorato', biggerIs: 'più grande = ci ha lavorato di più', edits: n => `${n} ${n === 1 ? 'modifica' : 'modifiche'}`, reads: n => `${n} ${n === 1 ? 'lettura' : 'letture'}`,
     others: n => `${n === 1 ? 'un altro file' : `altri ${n} file`}`,
+    redTests: n => `${n} ${n === 1 ? 'test rosso' : 'test rossi'}`, testMark: 'test rossi, quanti', errorMark: 'errore: non partito o interrotto',
   },
 }
 
@@ -230,10 +236,17 @@ const toneOf = (run: CircuitRun): string => (run.state === 'failed' ? COLOR.fail
 const KIND_COLOR: Record<Stretch['kind'], string> = { read: COLOR.read, edit: COLOR.done, cmd: COLOR.gold, think: COLOR.think }
 const LINES_SHOWN = 5
 
-const screenLine = (a: TrailAction, words: CardWords): { line: string; fill: string } => {
+const screenLine = (a: TrailAction, words: CardWords, room: number): { line: string; face: TextLook } => {
   const line = a.kind === 'cmd' ? `$ ${a.what}` : `${words.kinds[a.kind]} ${a.what}`
-  if (a.failed) return { line: `✗ ${line}`, fill: COLOR.failed }
-  return { line, fill: a.kind === 'cmd' ? COLOR.gold : a.kind === 'edit' ? COLOR.done : COLOR.soft }
+  if (a.red !== undefined) {
+    const count = words.redTests(a.red)
+    const suffix = ` · ${count}`
+    const face = { ...CODE, size: CODE.size * Math.min(1, room / widthOf(count, CODE)), fill: COLOR.redTests }
+    const command = cut(line, room - widthOf(suffix, face), face)
+    return { line: command ? command + suffix : count, face }
+  }
+  if (a.failed) return { line: cut(`✗ ${line}`, room, CODE), face: { ...CODE, fill: COLOR.failed } }
+  return { line: cut(line, room, CODE), face: { ...CODE, fill: a.kind === 'cmd' ? COLOR.gold : a.kind === 'edit' ? COLOR.done : COLOR.soft } }
 }
 
 /** The screen with the last actions; `actors` is what moves on it. */
@@ -246,8 +259,8 @@ const drawScreen = ({ look: { words }, facts: { run, trail } }: Sheet, x: number
     + text(x + 36, y + 11.5, cut(subject, w - 42, { size: 9, isMono: true }), { size: 9, isMono: true, fill: COLOR.quiet })
     + rect(x + w / 2 - 7, y + 116, 14, 10, COLOR.frame) + rect(x + w / 2 - 29, y + 125, 58, 4, COLOR.frame, ' rx="2"')
   actions.forEach((a, i) => {
-    const { line, fill } = screenLine(a, words)
-    body += text(x + 10, y + 34 + i * 16, cut(line, w - 18, CODE), { ...CODE, fill })
+    const { line, face } = screenLine(a, words, w - 18)
+    body += text(x + 10, y + 34 + i * 16, line, face)
   })
   const covers = actions.map((_, i): Cover => ({ x: x + 4, y: y + 23 + i * 16, w: w - 8, h: 16, fill: COLOR.screen, delay: .3 + i * .25 }))
   if (!trail) wrapped(isCodex(run) ? words.codex : words.noTrail, w - 20, 5, LABEL).forEach((line, i) => { body += text(x + 10, y + 36 + i * 16, line, LABEL) })
@@ -366,7 +379,9 @@ const stepRows = ({ look: { words }, facts: { run, now } }: Sheet, closed: numbe
   const log = run.stepLog ?? []
   const byIndex = new Map(log.map(step => [step.index, step]))
   const open = isOpen(run)
-  const hasLast = closed < total
+  const skipped = Math.min(run.stepSkipped ?? 0, total - closed)
+  const planned = total - skipped
+  const hasLast = closed < planned
   const last = hasLast ? byIndex.get(closed) : undefined
   const delivered = hasLast && run.state === 'done'
   const closedRows = closed + Number(delivered)
@@ -388,8 +403,9 @@ const stepRows = ({ look: { words }, facts: { run, now } }: Sheet, closed: numbe
     rows.push({ mark: open ? 'current' : 'failed', name: last?.name ?? words.stepName(closed + 1),
       time: open && time ? words.since(time) : time, note: open && last?.note !== last?.name ? last?.note : undefined })
   }
-  const left = total - closed - Number(hasLast)
+  const left = planned - closed - Number(hasLast)
   if (left) rows.push({ mark: 'left', name: open ? words.stepsLeft(left) : words.stepsUndone(left) })
+  if (skipped) rows.push({ mark: 'left', name: words.stepsSkipped(skipped) })
   return rows
 }
 
@@ -420,10 +436,9 @@ const drawSteps = (sheet: Sheet, above: number): Section => {
   if (!steps) return null
   const { closed, total } = steps
   const countX = PAD + widthOf(words.steps, HEADING) + 12
-  const count = [words.place(closed, total), run.stepSkipped].filter(Boolean).join(' · ')
   const countFace = { size: 12, fill: COLOR.soft }
   let y = above + 26
-  let body = text(PAD, y, words.steps, HEADING) + text(countX, y, cut(count, W - PAD - countX, countFace), countFace)
+  let body = text(PAD, y, words.steps, HEADING) + text(countX, y, cut(words.place(closed, total), W - PAD - countX, countFace), countFace)
   y += 20
   const dotX = PAD + 7, nameX = PAD + 24, right = W - PAD
   let links = '', marks = '', previousY: number | undefined
@@ -709,7 +724,18 @@ const drawFiles = ({ W, look: { words } }: Sheet, above: number, files: TrailFil
 
 const COMMANDS_SHOWN = 12
 
-const drawCommands = ({ W }: Sheet, above: number, commands: TrailCommand[]): Section => {
+const testRing = (x: number, y: number, label: string): string =>
+  `<circle cx="${x}" cy="${y}" r="6" fill="none" stroke="${COLOR.redTests}" stroke-width="1.500"/>`
+  + text(x, y + 3, label, { size: label.length > 1 ? 6.5 : 8.5, isBold: true, fill: COLOR.redTests, end: 'middle' })
+
+const commandMark = (x: number, cy: number, outcome: CommandOutcome): string => {
+  if (outcome === 'open') return `<circle class="wc-now" cx="${x}" cy="${cy}" r="5" fill="${COLOR.gold}"/>`
+  if (typeof outcome === 'number') return testRing(x, cy, outcome > 9 ? '9+' : String(outcome))
+  const ok = outcome === 'ok'
+  return `<circle cx="${x}" cy="${cy}" r="5" fill="${ok ? COLOR.done : COLOR.failed}"/><path d="${ok ? `M${x - 2.5} ${cy}l2 2 3.200-3.800` : `M${x - 2} ${cy - 2}l4 4m0-4l-4 4`}" fill="none" stroke="${COLOR.ink}" stroke-width="1.400"/>`
+}
+
+const drawCommands = ({ W, look: { words } }: Sheet, above: number, commands: TrailCommand[]): Section => {
   const shown = commands.filter(c => c.outcomes.length).slice(-COMMANDS_SHOWN)
   if (!shown.length) return null
   const names = { size: 11, isMono: true }
@@ -717,14 +743,33 @@ const drawCommands = ({ W }: Sheet, above: number, commands: TrailCommand[]): Se
   const most = Math.floor((W - PAD - x0 + 11) / 16)
   let y = above + 2
   let body = ''
+  let hasRed = false, hasError = false
   for (const c of shown) {
     y += 18
     body += text(PAD, y, cut(`$ ${c.name}`, x0 - 12 - PAD, names), { ...names, fill: COLOR.gold })
     c.outcomes.slice(-most).forEach((outcome, i) => {
-      const [x, cy] = [x0 + i * 16, y - 4]
-      if (outcome === 'open') body += `<circle class="wc-now" cx="${x}" cy="${cy}" r="5" fill="${COLOR.gold}"/>`
-      else body += `<circle cx="${x}" cy="${cy}" r="5" fill="${outcome === 'ok' ? COLOR.done : COLOR.failed}"/><path d="${outcome === 'ok' ? `M${x - 2.5} ${cy}l2 2 3.200-3.800` : `M${x - 2} ${cy - 2}l4 4m0-4l-4 4`}" fill="none" stroke="${COLOR.ink}" stroke-width="1.400"/>`
+      body += commandMark(x0 + i * 16, y - 4, outcome)
+      hasRed ||= typeof outcome === 'number'
+      hasError ||= outcome === 'fail'
     })
+  }
+  if (hasRed || hasError) {
+    const legend = { size: 10, fill: COLOR.quiet }
+    const left = PAD + 6
+    const labelOffset = 11
+    let x = left
+    y += 20
+    if (hasRed) {
+      body += testRing(x, y - 4, 'n') + text(x + labelOffset, y, words.testMark, legend)
+      x += labelOffset + widthOf(words.testMark, legend) + 20
+    }
+    if (hasError) {
+      if (x + labelOffset + widthOf(words.errorMark, legend) > W - PAD) {
+        x = left
+        y += 16
+      }
+      body += commandMark(x, y - 4, 'fail') + text(x + labelOffset, y, words.errorMark, legend)
+    }
   }
   return { body, bottom: y + 2 }
 }

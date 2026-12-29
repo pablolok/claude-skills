@@ -7,12 +7,13 @@ export type TrailSpan = { kind: ActionKind; from: number; to?: number }
 
 export type TrailFile = { path: string; reads: number; edits: number }
 
-export type CommandOutcome = 'ok' | 'fail' | 'open'
+/** An open command, an exit-code mark, or the positive number of red tests. */
+export type CommandOutcome = 'ok' | 'fail' | 'open' | number
 
 /** `name` is the program and its subcommand, never its arguments: they can hold a secret. */
 export type TrailCommand = { name: string; outcomes: CommandOutcome[] }
 
-export type TrailAction = { kind: ActionKind; what: string; failed?: boolean }
+export type TrailAction = { kind: ActionKind; what: string; failed?: boolean; red?: number }
 
 export type Trail = {
   spans: TrailSpan[]
@@ -32,7 +33,7 @@ export type OpenAction = { span: TrailSpan; kind: ActionKind; what: string; outc
 export type RelayMark = { seq: number; open: { seq: number; action: OpenAction }[] }
 
 /** An action Codex reports; `seq` counts them within a session. */
-export type RelayAction = { seq: number; kind: 'cmd' | 'edit'; what: string; paths: string[]; from: number; to?: number; failed?: boolean }
+export type RelayAction = { seq: number; kind: 'cmd' | 'edit'; what: string; paths: string[]; from: number; to?: number; failed?: boolean; red?: number }
 
 /** How much work a task holds, not how hard it is (its tier). */
 export type Size = 'S' | 'M' | 'L' | 'XL'

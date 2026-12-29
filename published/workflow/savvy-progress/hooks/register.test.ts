@@ -1448,10 +1448,10 @@ test('a worker that closes its count with steps skipped shows how many, beside t
   // A worker that skipped nothing keeps the row it always had.
   expect('stepSkipped' in (byId(state.agents(), 'w2') ?? {})).toBe(false)
   const { rows, terminal } = await panelOf($)
-  expect(rows.find(r => r.includes('>w1<'))).toContain('>6/6 · 1 skipped · report<')
+  expect(rows.find(r => r.includes('>w1<'))).toContain('>5/6 · 1 skipped · report<')
   expect(rows.find(r => r.includes('>w2<'))).toContain('>6/6<')
   expect(rows.find(r => r.includes('>w2<'))).not.toContain('skipped')
-  expect(terminal).toContain('6/6 · 1 skipped · report · ')
+  expect(terminal).toContain('5/6 · 1 skipped · report · ')
 })
 
 test('the skipped count holds until the worker says otherwise, and never exceeds its steps', async ($, on) => {
@@ -1478,8 +1478,8 @@ test('with the language option on it, the bar and the panel speak Italian', { op
 
   expect(await bar($)).toBe('Fix bug: Compiti 0/2 · 2 in corso, 0%')
   const { rows, terminal } = await panelOf($)
-  expect(rows.find(r => r.includes('>w1<'))).toContain('>6/6 · 1 saltato<')
-  expect(rows.find(r => r.includes('>w2<'))).toContain('>6/6 · 2 saltati<')
+  expect(rows.find(r => r.includes('>w1<'))).toContain('>5/6 · 1 saltato<')
+  expect(rows.find(r => r.includes('>w2<'))).toContain('>4/6 · 2 saltati<')
   expect(rows.find(r => r.includes('later'))).toContain('Fable · xhigh  ·  dopo 1')
   expect(terminal).toContain('"In corso"')
   expect(terminal).toContain('"Pianificati"')
@@ -4195,6 +4195,29 @@ test('no ask while the host continues from a stop hook, with the count closed or
   expect((await stopping($, 'open')).block).toContain('3/5')
 })
 
+test('a worker waiting on a command in the background keeps its count, and other workers beside it excuse nothing', async ($, on) => {
+  const { state } = engine(on, { infos: [] }, 0)
+  on('classic.SubagentStop', () => ({}))
+  await start($)
+  await spawn($, 'w1', 'savvy-flow:savvy-codex-sol')
+  await stepped($, 'w1', { done: 1, total: 4 })
+
+  const command = { id: 'shell-1', type: 'shell', status: 'running', description: 'codex exec' }
+  const neighbour = { id: 'w2', type: 'subagent', status: 'running', description: 'Task' }
+  expect((await stopping($, 'w1', { background_tasks: [neighbour, command] })).block).toBeUndefined()
+  expect(byId(state.agents(), 'w1')?.isCountNudged).toBeUndefined()
+  expect((await stopping($, 'w1', { background_tasks: [neighbour] })).block).toContain('1/4')
+})
+
+test('a count that names every step left undone is closed', async ($, on) => {
+  engine(on, { infos: [] }, 0)
+  on('classic.SubagentStop', () => ({}))
+  await start($)
+  await spawn($, 'w1', 'savvy-flow:savvy-medium')
+  await stepped($, 'w1', { done: 1, total: 4, skipped: 3 })
+  expect((await stopping($, 'w1')).block).toBeUndefined()
+})
+
 test("another hook's block stands as it is and spends no ask", async ($, on) => {
   const { state } = engine(on, { infos: [] }, 0)
   on('classic.SubagentStop', () => ({ block: 'theirs' }))
@@ -4255,7 +4278,7 @@ test('the open count label speaks Italian, and a closing step clears it', { opti
   expect((await panelOf($)).rows.find(r => r.includes('>w1<'))).toContain('>3/5 · contatore non chiuso<')
   await stepped($, 'w1', { done: 5, skipped: 1 })
   const row = (await panelOf($)).rows.find(r => r.includes('>w1<'))!
-  expect(row).toContain('>5/5 · 1 saltato<')
+  expect(row).toContain('>4/5 · 1 saltato<')
   expect(row).not.toContain('contatore non chiuso')
 })
 
@@ -5520,9 +5543,20 @@ test('the step tool names a previously unnamed step and uses the list wording fo
   await pressed($, 'open-w2@6000')
 
   const { board } = await screenOf($)
-  for (const label of ['3 di 3 · 2 saltati', 'Controllo ordini', 'Passo 2', 'Passo 3']) expect(board).toContain(`>${label}<`)
+  for (const label of ['1 di 3', 'Controllo ordini', '2 passi saltati']) expect(board).toContain(`>${label}<`)
+  expect(board).not.toContain('Passo 2')
   expect(board).not.toContain('ora: Rapporto')
   expect(board).not.toContain('ancora 1 passo')
+})
+
+test('the open step of a relay says what Codex is doing now, and the note of the launch comes back when it ends', async ($, on) => {
+  const open = [{ index: 1, name: 'run Codex', note: 'waiting for the run', startedAt: 0 }]
+  const { state, clock } = await working($, on, { rows: [run('w2', { type: 'savvy-flow:savvy-codex-sol', codexStatus: 'run-one', codexState: 'running', stepDone: 1, stepTotal: 4, stepNote: 'patching orders.ts', stepLog: open })] })
+  await pressed($, 'open-w2@0')
+  expect((await screenOf($)).board).toContain('>now: patching orders.ts<')
+  state.seed(AGENTS, state.agents().map(a => ({ ...a, codexState: 'done' as const })))
+  await clock.advance(1000)
+  expect((await screenOf($)).board).toContain('>now: waiting for the run<')
 })
 
 test('changing only the plan size keeps the card history, and a lower done starts it afresh', async ($, on) => {
@@ -5840,6 +5874,42 @@ test('a worker tool call records its command without arguments', async ($, on) =
   const trail = state.trails().worker
   expect(trail?.commands).toEqual([{ name: 'bun test', outcomes: ['ok'] }])
   expect(JSON.stringify(trail)).not.toContain('private.ts')
+})
+
+const recordedCommand = async ($: Engine, on: On, tool: 'Bash' | 'PowerShell', command: string, outcome: ToolCallResult) => {
+  const { state } = engine(on, { infos: [info('worker', 'running')] }, 1000)
+  state.seed(AGENTS, [run('worker')])
+  on('tool.call', (_, e, next) => e.tool === tool ? outcome : next(e))
+  await start($)
+  const result = await $.tool.call({ tool, agentId: 'worker', command })
+  return { result, trail: state.trails().worker }
+}
+
+test('red tests from a successful pipe are recorded without changing the tool result', async ($, on) => {
+  const outcome = { result: { stdout: '3 fail', stderr: '', interrupted: false } }
+  const { result, trail } = await recordedCommand($, on, 'Bash', 'bun test | tail', outcome)
+  expect(result).toEqual(outcome)
+  expect(trail?.commands).toEqual([{ name: 'bun test', outcomes: [3] }])
+})
+
+test('red tests in shell error text take precedence over a nonzero exit', async ($, on) => {
+  const { trail } = await recordedCommand($, on, 'Bash', 'bun test', { result: 'Exit code 1', text: 'Exit code 1\n3 fail', isError: true })
+  expect(trail?.last).toEqual([{ kind: 'cmd', what: 'bun test', red: 3 }])
+})
+
+test('an empty PowerShell search is recorded as passed', async ($, on) => {
+  const { trail } = await recordedCommand($, on, 'PowerShell', 'rg pattern .', { result: 'Error: Exit code 1', isError: true })
+  expect(trail?.commands).toEqual([{ name: 'rg', outcomes: ['ok'] }])
+})
+
+test('a shell denial stays an error even when it quotes a test summary', async ($, on) => {
+  const { trail } = await recordedCommand($, on, 'Bash', 'bun test', { deny: 'Refused\n3 fail' })
+  expect(trail?.last).toEqual([{ kind: 'cmd', what: 'bun test', failed: true }])
+})
+
+test('a background command has no recorded test result yet', async ($, on) => {
+  const { trail } = await recordedCommand($, on, 'Bash', 'bun test', { result: { backgroundTaskId: 'job', stdout: '3 fail' } })
+  expect(trail?.commands).toEqual([{ name: 'bun test', outcomes: ['ok'] }])
 })
 
 const relayStatus = (actions: unknown, over: Record<string, unknown> = {}) => JSON.stringify({ ...STATUS_ONE, state: 'running', actions, ...over })

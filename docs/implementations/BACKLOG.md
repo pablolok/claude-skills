@@ -25,6 +25,8 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
   opens from an empty circuit; in a project with no register it is as before
 - **Real panel**: [[BKLG-004]] P2b — a press on a phase opens its popup and a second one closes it; the worker's card names the phase and
   lists the steps with their times, the one under way changing as the worker reports
+- **Real panel**: [[BKLG-005]] P1 — a worker's red test run shows the orange ring with its number, also when piped, for Claude and for Codex;
+  while a relay waits for Codex its steps stay open and the open one says what Codex is doing; steps skipped have one row with no tick
 - **Real panel**: [[BKLG-006]] P1 — in a flow with rounds a press opens and closes a line, what was opened stays open, the round that ends
   folds into its line once, and a look-up after the end goes under "Outside the flow"
 - **Real panel**: [[BKLG-006]] P3 — a round opened in one view is open in the list and in the Gantt too; the Gantt's times cover the open
@@ -137,18 +139,17 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 ## BKLG-005 — savvy-flow and savvy-progress: failed commands told right, and fewer of them
 
-- **Status**: open — wanted by the owner on 2026-12-29, after P2 of [[BKLG-004]]
+- **Status**: in-progress — measured and designed on 2026-12-29: 98% of the Claude workers' red test runs show as passed, while commands fail in 2.3% of cases; P1, the three marks, is shipped in savvy-progress 1.42.0 and savvy-flow 2.11.0, with a worker's steps told right (a waiting worker keeps its count, a skipped step is never drawn as done), to see in the real panel; P2, the generic rules, is dropped: measured, nothing to gain; it is also the trial of [[BKLG-004]]
 - **Priority**: medium
 - **Size**: M
 - **Added**: 2026-12-29
 - **Manual**: yes (look at the marks on a worker's card)
 - **Architecture**: —
-- **Doc**: —
+- **Doc**: [spec.md](features/failed-commands/spec.md)
+- **Spent**: 18 min · $10.5
 - **Summary**: a worker's card marks a command by its exit code alone, so a Claude worker that pipes its test run shows green over red
   tests, while Codex passes the exit code on and shows a cross. Three marks for both families, read from the output with no tokens:
-  passed, ran with red tests, did not run. Then at most five generic rules in the workers' definitions, the same for both (check that a
-  path exists, never run a failed command unchanged, stop after the same failure twice, do not work around the environment,
-  group fixes before a slow run), never one rule per error seen; failures and tokens measured before and after.
+  passed, ran with red tests and how many, error.
 
 ## BKLG-004 — savvy-flow and savvy-progress: work from the project's backlog, when it has one
 

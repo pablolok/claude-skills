@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.42.0] - 2026-12-29
+- A worker's card tells passed commands, red tests with their number, and errors apart; a worker waiting on a background command keeps its step count, and skipped steps are never drawn as done
+
+
 ## [1.41.0] - 2026-12-29
 - The Gantt's times follow the real flow: as many tasks at once as it has been running, its usual pause between two, its own durations counting more, a late worker keeps an end, and the plan's end is a range. A task may have a size, shown in the Gantt and on the card and weighing a little in the times; the sizes of a backlog entry and its phases show too. A check whose command cannot start is told at once with the reason, not asked for again. A lean worker counts as its tier
 

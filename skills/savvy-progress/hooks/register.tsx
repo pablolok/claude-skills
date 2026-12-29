@@ -1,10 +1,11 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, CommandRunInput, EngineInterface, Register, SessionMessage, SessionRateLimit } from 'claude-code'
 
-import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, EntryLog, EntryPanel, Flow, FlowCourse, Lead, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PhasePress, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RunSample, Size, TierEstimates, Trail, UsageReadings, WindowHistory } from '../types'
+import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, EntryLog, EntryPanel, Flow, FlowCourse, Lead, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PhasePress, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RunSample, Size, TierEstimates, Trail, UsageReadings, WindowHistory, RunStep } from '../types'
 import { boardOf, circuit, isDrawable } from './circuit'
 import { CARD_WORDS, workerCard } from './card'
 import { isChange, isCheckRun, startFailure } from './check'
+import { observedShellOutcome } from './outcome'
 import { EMPTY_TRAIL, began, ended, flowDurations, relayActionFrom, relayed, runsFrom, withSample } from './record'
 import type { Token } from './record'
 import type { CircuitDrawing, CircuitLook, CircuitRun, CircuitTask, CircuitWords } from './circuit'
@@ -1922,16 +1923,20 @@ const headerHeight = (title: string, W: number, usage: UsageReadings): number =>
 const skippedSteps = (count: number): string => `${count} ${count === 1 ? tr().skippedOne : tr().skipped}`
 
 // The task's own progress when the worker reports steps; a finished run is full.
+// The steps a worker completed: one that closes its count with some left undone may count them in `done`.
+const completedSteps = (a: AgentRun): number =>
+  Math.min(a.stepDone ?? 0, Math.max(0, (a.stepTotal ?? 0) - (a.stepSkipped ?? 0)))
+
 // A worker's own count as its row reads it: the steps it left undone stand beside
-// the count, so 6/6 with one skipped is not taken for 6/6.
+// the count and never in it, so 6 closed with one skipped reads 5/6.
 const stepCount = (a: AgentRun): string =>
   a.stepTotal ? `${stepShare(a)}${a.stepSkipped ? ` · ${skippedSteps(a.stepSkipped)}` : ''}` : ''
 
 // Its share alone, where the steps left undone have no room.
-const stepShare = (a: AgentRun): string => (a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}` : '')
+const stepShare = (a: AgentRun): string => (a.stepTotal ? `${completedSteps(a)}/${a.stepTotal}` : '')
 
-// A worker whose own count is still open: it declared steps and has not closed them (done below total).
-const isCountOpen = (a: AgentRun): boolean => !!a.stepTotal && (a.stepDone ?? 0) < a.stepTotal
+// A worker whose own count is still open: it declared steps, and some are neither completed nor said to be skipped.
+const isCountOpen = (a: AgentRun): boolean => !!a.stepTotal && completedSteps(a) + (a.stepSkipped ?? 0) < a.stepTotal
 
 // A finished run whose worker never closed its count: neither work under way nor work missing, so the row
 // says the count was left open, in a neutral colour, instead of a stale note of a step in progress.
@@ -1978,7 +1983,7 @@ const stepLine = (a: AgentRun, at: number): string => {
 
 export const progressOf = (a: AgentRun): number | null => {
   const waiting = a.codexState === 'running' || a.isWaiting || a.pendingCompletion
-  if (a.stepTotal) return Math.min(waiting ? RUNNING_CAP : 1, (a.stepDone ?? 0) / a.stepTotal)
+  if (a.stepTotal) return Math.min(waiting ? RUNNING_CAP : 1, isCountOpen(a) ? (a.stepDone ?? 0) / a.stepTotal : 1)
   if (waiting) return 0
   return a.status === 'done' ? 1 : null
 }
@@ -2078,6 +2083,10 @@ const chipNote = (a: AgentRun, at: number): string => {
   return (isInLongCall(a, at) ? a.activity : a.stepNote) ?? ''
 }
 
+// While Codex works, its relay's open step says what Codex is doing, not what the relay wrote at the launch.
+const liveSteps = (a: PastRun): readonly RunStep[] | undefined =>
+  a.codexState === 'running' && a.stepNote ? a.stepLog?.map(step => step.endedAt === undefined ? { ...step, note: a.stepNote } : step) : a.stepLog
+
 const circuitTask = (p: PlannedTask, hints: ModelHints): CircuitTask => ({
   key: norm(p.title), title: p.title, after: p.after,
   tag: plannedName(p), color: colorOf(plannedTier(p)), model: plannedModel(p, hints), figure: plannedTier(p),
@@ -2092,7 +2101,7 @@ const circuitRun = (a: PastRun, isLive: boolean, at: number, hints: ModelHints):
     state: isParked(a) ? 'waiting' : a.status, startedAt: a.startedAt, endedAt: a.endedAt, round: a.round,
     tag: tier === 'other' ? a.type : tier, color: colorOf(tier), model: runModel(a, true, hints), figure: costumeOf(a.type),
     note: chipNote(a, at), count: stepShare(a), progress: progressOf(a),
-    ...(a.stepLog ? { stepLog: a.stepLog, ...(a.stepSkipped ? { stepSkipped: skippedSteps(a.stepSkipped) } : {}) } : {}),
+    ...(a.stepLog ? { stepLog: liveSteps(a), ...(a.stepSkipped ? { stepSkipped: a.stepSkipped } : {}) } : {}),
   }
 }
 
@@ -3180,7 +3189,7 @@ export const register: Register = (on, options) => {
         return { ...all, [workerKey]: result.trail }
       })
     } catch { /* Recording must never affect the tool. */ }
-    let recordingFailed = true
+    let recordingOutcome: boolean | number = true
     const activityId = e.tool_use_id || `${agentId}:${await $.clock.now()}`
     const activityAt = await $.clock.now()
     const activity = activityOf(e as unknown as Record<string, unknown>)
@@ -3203,7 +3212,12 @@ export const register: Register = (on, options) => {
     } catch { observationFailed(); checkRun = false; change = false }
     try {
       const result = await next(e)
-      recordingFailed = !!result.deny || !!result.isError
+      recordingOutcome = !!result.deny || !!result.isError
+      try {
+        if (token?.kind === 'cmd' && 'command' in e && typeof e.command === 'string') {
+          recordingOutcome = observedShellOutcome(e.command, result, recordingOutcome)
+        }
+      } catch { /* Recording must never affect the tool. */ }
       if (checkRun && changesAtStart !== undefined) {
         try {
           const at = await $.clock.now()
@@ -3225,7 +3239,7 @@ export const register: Register = (on, options) => {
       if (token) {
         try {
           const at = await $.clock.now()
-          await update($, trails, all => all[workerKey] ? { ...all, [workerKey]: ended(all[workerKey], token, at, recordingFailed) } : all)
+          await update($, trails, all => all[workerKey] ? { ...all, [workerKey]: ended(all[workerKey], token, at, recordingOutcome) } : all)
         } catch { /* Recording must never affect the tool. */ }
       }
       if (change) {
@@ -3468,14 +3482,18 @@ export const register: Register = (on, options) => {
   // never after SubagentHandback, whose report is already delivered (the panel says the count was left open).
   // Where the host gives workers no SubagentHandback (a session run from the command line), the last message is the
   // report, so a check still owed is asked for here, under the same limit. A stop with other work still in the background may be
-  // a pause and not a report: it is left alone, and the report then says that the check is not verified.
+  // a pause and not a report: it is left alone, and the report then says that the check is not verified. The count is
+  // not asked for either while a command runs in the background: a relay waiting for Codex would close steps still to do.
+  // Other workers running beside it are no reason to skip that question.
   on('classic.SubagentStop', async ($, e, next) => {
     await debugResume($, 'classic.SubagentStop', e)
     const result = await next(e)
     const agentId = e.agent_id
     if (!agentId || result.block !== undefined) return result
     const row = (await read($, agents)).find(a => a.agentId === agentId)
-    const mayBePause = (e.background_tasks ?? []).some(t => t.id !== agentId)
+    const others = (e.background_tasks ?? []).filter(t => t.id !== agentId)
+    const mayBePause = others.length > 0
+    const mayAwaitCommand = others.some(t => t.type !== 'subagent')
     const check = row && !mayBePause && checkErrors.get(agentId) !== row.startedAt
       ? (await readTasks($)).find(t => norm(t.title) === norm(row.description))?.check : undefined
     // Set on every run of the updater, which may run again on a conflict.
@@ -3485,7 +3503,7 @@ export const register: Register = (on, options) => {
       return list.map(a => {
         if (a.agentId !== agentId || a.isHandedBack) return a
         const isCheckAsked = check !== undefined && row !== undefined && isCheckOwed(a, row.description, check)
-        const isCountAsked = !e.stop_hook_active && !a.isCountNudged && isCountOpen(a)
+        const isCountAsked = !mayAwaitCommand && !e.stop_hook_active && !a.isCountNudged && isCountOpen(a)
         asked = [...(isCheckAsked ? [tr().checkOwed(check)] : []), ...(isCountAsked ? [tr().closeCount(a.stepDone ?? 0, a.stepTotal ?? 0)] : [])]
         return asked.length === 0 ? a : { ...a, ...(isCountAsked ? { isCountNudged: true } : {}),
           ...(isCheckAsked ? { checkRefusals: (a.checkRefusals ?? 0) + 1 } : {}) }

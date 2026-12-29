@@ -2,12 +2,12 @@
 const normal = (text: string): string => text.trim().replace(/\s+/g, ' ')
 
 // Keep operators outside quotes while masking quoted comparisons and separators.
-const unquoted = (text: string): string => {
+const quoteMask = (text: string, maskEscapes: boolean): { plain: string; closed: boolean } => {
   let quote = ''
   let escaped = false
-  return text.split('').map(char => {
-    if (escaped) { escaped = false; return quote ? ' ' : char }
-    if (char === '\\' && quote !== "'") { escaped = true; return quote ? ' ' : char }
+  const plain = text.split('').map(char => {
+    if (escaped) { escaped = false; return quote || maskEscapes ? ' ' : char }
+    if (char === '\\' && quote !== "'" || maskEscapes && char === '`') { escaped = true; return quote || maskEscapes ? ' ' : char }
     if (quote) {
       if (char === quote) quote = ''
       return ' '
@@ -15,6 +15,23 @@ const unquoted = (text: string): string => {
     if (char === "'" || char === '"') { quote = char; return ' ' }
     return char
   }).join('')
+  return { plain, closed: !quote }
+}
+
+const unquoted = (text: string): string => quoteMask(text, false).plain
+
+/** Raw commands and the operators between them, with quoted separators and redirects left in their command. */
+export const shellParts = (command: string): string[] => {
+  const { plain, closed } = quoteMask(command, true)
+  if (!closed) return []
+  const parts: string[] = []
+  let start = 0
+  for (const { 0: operator, index } of plain.matchAll(/&&|\|\||[;|&\n]/g)) {
+    if (operator === '&' && (plain[index - 1] === '>' || plain[index + 1] === '>')) continue
+    parts.push(command.slice(start, index).trim(), operator)
+    start = index + operator.length
+  }
+  return [...parts, command.slice(start).trim()]
 }
 
 const withoutRedirects = (command: string): string => {

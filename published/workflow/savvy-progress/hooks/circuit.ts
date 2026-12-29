@@ -48,7 +48,8 @@ export type CircuitRun = Face & {
   count: string
   /** Optional detail for the worker's card. */
   stepLog?: readonly RunStep[]
-  stepSkipped?: string
+  /** How many steps the worker left undone; `count` never holds them. */
+  stepSkipped?: number
   /** 0 to 1, null when the worker reports no steps. */
   progress: number | null
 }
