@@ -39,13 +39,14 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 - **Real panel**: [[BKLG-010]] P2 — a task planned with a size shows it in the Gantt and on the card, in a project with a backlog and in one without
 - **Dashboard**: [[BKLG-010]] P3 — sizes show in the pane and on the web page; in another project, after its update, the gate names the entries with none
 - **Desktop session**: [[BKLG-007]] — a check that cannot start reaches the orchestrator at once, with the reason
+- **Dashboard**: [[BKLG-011]] — with the session in a subfolder of a project, `/backlog-dashboard` shows that project's entries
 - **Real flows**: [[BKLG-009]] P1 — returns and defects of the lean Careful and Heavy are no more than before, and their cost is lower
 
 ## Open
 
 ## BKLG-011 — backlog: the dashboard pane finds the register from a subfolder
 
-- **Status**: open — cause found and reproduced on 2026-12-29 with 1.17.0; not started
+- **Status**: in-progress — cause found on 2026-12-29 with 1.17.0; fixed, tested and published the same day, to see in the pane
 - **Priority**: medium
 - **Size**: S — one place, a known cause, one check
 - **Added**: 2026-12-29

@@ -231,6 +231,20 @@ export function loadConfig(root) {
   return parseConfig(existsSync(file) ? readFileSync(file, "utf8") : null);
 }
 
+/**
+ * The project a session's folder belongs to, for a caller that knows only that folder: the nearest one, going up from
+ * `folder`, with a register or a config of its own. A git work tree is never left: with nothing found, its top is the
+ * project, and outside git `folder` itself.
+ */
+export function projectAbove(folder) {
+  const start = path.resolve(folder);
+  for (let dir = start; ; dir = path.dirname(dir)) {
+    const isProject = [CONFIG_FILE, `${DEFAULTS.docsDir}/BACKLOG.md`, ".git"].some((rel) => existsSync(path.join(dir, rel)));
+    if (isProject) return dir;
+    if (path.dirname(dir) === dir) return start;
+  }
+}
+
 /** Root, config and the register's paths in one place, so no script restates them. */
 export function project(env = process.env, cwd = process.cwd()) {
   const root = projectRoot(env, cwd);

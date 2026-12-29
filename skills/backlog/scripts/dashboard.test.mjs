@@ -50,6 +50,50 @@ function write(root, rel, text) {
   writeFileSync(path.join(root, rel), text);
 }
 
+const registerWith = (id) =>
+  `# Backlog\n\n## Open\n\n## ${id} — Import\n- **Status**: open\n- **Priority**: low\n- **Added**: 2026-10-01\n- **Summary**: Import.\n`;
+
+/** What `--json` answers with the session's folder at `rel` under `root`. */
+function askFrom(root, rel) {
+  mkdirSync(path.join(root, rel), { recursive: true });
+  const result = run(["--json", "--root", path.join(root, rel)]);
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+test("from a subfolder the pane reads the register of the project above it", () => {
+  inEmptyProject((root) => {
+    write(root, "docs/implementations/BACKLOG.md", registerWith("BKLG-001"));
+    const answer = askFrom(root, "client/src/app");
+    assert.equal(answer.root, root);
+    assert.equal(answer.board.totals.open, 1);
+  });
+});
+
+test("from a subfolder a register in the project's own folder is found through its config", () => {
+  inEmptyProject((root) => {
+    write(root, ".claude/backlog.json", JSON.stringify({ docsDir: "handbook" }));
+    write(root, "handbook/BACKLOG.md", registerWith("BKLG-001"));
+    assert.equal(askFrom(root, "client/src").board.totals.open, 1);
+  });
+});
+
+test("the nearest register wins over one further up", () => {
+  inEmptyProject((root) => {
+    write(root, "docs/implementations/BACKLOG.md", registerWith("BKLG-001"));
+    write(root, "packages/app/docs/implementations/BACKLOG.md", registerWith("BKLG-002"));
+    assert.equal(askFrom(root, "packages/app/src").root, path.join(root, "packages", "app"));
+  });
+});
+
+test("a repository with no register never shows the one of the folder it sits in, and names its own root", () => {
+  inEmptyProject((root) => {
+    write(root, "docs/implementations/BACKLOG.md", registerWith("BKLG-001"));
+    mkdirSync(path.join(root, "other", ".git"), { recursive: true });
+    assert.deepEqual(askFrom(root, "other/src"), { root: path.join(root, "other"), missing: "docs/implementations/BACKLOG.md" });
+  });
+});
+
 /** Commits everything under `root` as it is, apart from the machine's git config (identity, signing, hooks). */
 function commitAll(root, message, date) {
   const env = {

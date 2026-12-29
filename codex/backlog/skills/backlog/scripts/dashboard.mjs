@@ -21,7 +21,7 @@ import { buildBoard, docsToRead } from "./dashboard-board.mjs";
 import { docTree, mediaType, servablePath } from "./dashboard-docs.mjs";
 import { createHandler, listen } from "./dashboard-server.mjs";
 import { allFiles } from "./docIndex.mjs";
-import { project } from "./project.mjs";
+import { project, projectAbove } from "./project.mjs";
 import { isEntryPoint } from "./entry-point.mjs";
 
 /** The port tried first: fixed, so a bookmark keeps working. */
@@ -86,7 +86,7 @@ function openBrowser(url) {
 
 const USAGE = "usage: dashboard.mjs [--port N] [--no-open] | --json [--root DIR]";
 
-/** `--port N`, `--no-open`; or `--json` (print the board and the documents tree once, for the mod), `--root DIR`. */
+/** `--port N`, `--no-open`; or `--json` (print the board and the documents tree once, for the mod), `--root DIR` (the project, or a folder in it). */
 export function parseArgs(argv) {
   const options = { port: DEFAULT_PORT, open: true, json: false, root: null };
   for (let i = 0; i < argv.length; i++) {
@@ -109,7 +109,7 @@ const readTree = ({ root, config }) => docTree(allFiles(root, config), config);
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
-  const where = project(options.root ? { ...process.env, CLAUDE_PROJECT_DIR: options.root } : process.env);
+  const where = project(options.root ? { ...process.env, CLAUDE_PROJECT_DIR: projectAbove(options.root) } : process.env);
   if (!existsSync(path.join(where.root, where.backlog))) {
     if (options.json) {
       // A project with no register yet is a state, not a failure: the pane says where one would start.

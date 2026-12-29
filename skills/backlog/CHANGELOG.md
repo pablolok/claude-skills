@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.17.1] - 2026-12-29
+- The dashboard pane finds the register when the session is in a subfolder: it goes up to the nearest project with one, never out of the git work tree.
+
+
 ## [1.17.0] - 2026-12-29
 - Entries and phases have a size (S, M, L, XL, or ? when not known): the dashboard shows it, and backlog-coherence fails while an entry in progress has none and lists the others. The dashboard recognises the entry of a commit from the documents it touched when its subject names none
 
