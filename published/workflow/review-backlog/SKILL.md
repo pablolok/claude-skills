@@ -32,7 +32,7 @@ exit code** — `node gate.mjs | tail` reports `tail`'s status, and `| head` is 
 | `check-doc-refs.mjs` | links, `file:line`, backticked paths, `[[BKLG-NNN]]` citations, orphan activity folders |
 | `backlog-anchor.mjs --all` | what an entry DECLARES it changed cites it back, defect markers both ways |
 | `architecture-shape.mjs` | every stable doc has its two canonical sections and an owner cell per defect |
-| `backlog-coherence.mjs` | an entry lives in one place: never open and closed at once, never twice in one register |
+| `backlog-coherence.mjs` | each entry appears once, in either the open register or the history. In-progress entries need a valid Size. Other open entries needing a Size are advisory |
 | `closed-defects.mjs` | a defect whose closing entry is closed is no longer listed open |
 | `phase-tables.mjs` | an entry in progress with three or more numbered steps has a phase table the dashboard reads (entries not started: listed, not red) |
 

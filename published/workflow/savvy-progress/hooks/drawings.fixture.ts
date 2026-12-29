@@ -22,7 +22,8 @@ export const run = (worker: string, title: string, over: Partial<CircuitRun> = {
   ...face('careful'), key: title.toLowerCase(), title, worker, isLive: true, state: 'running', startedAt: AT - 4 * MIN, round: 1, note: '', count: '', progress: null, ...over })
 export const done = (from: number, to: number): Partial<CircuitRun> => ({ state: 'done', startedAt: AT + from * MIN, endedAt: AT + to * MIN, note: 'delivered' })
 
-export const PLAIN = { css: '', figure: () => '<path d="M0 0h20v20z" fill="#D97757"/>', clock: (at: number) => new Date(at).toISOString().slice(11, 16) }
+export const PLAIN = { css: '', figure: () => '<path d="M0 0h20v20z" fill="#D97757"/>', clock: (at: number) => new Date(at).toISOString().slice(11, 16),
+  day: (at: number) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(at).getUTCDay()] ?? '' }
 
 export const trail = (over: Partial<Trail> = {}): Trail => ({ spans: [], files: [], commands: [], last: [], ...over })
 

@@ -112,6 +112,69 @@ test("a leading 🔎 reads as a phase to verify, with its note", () => {
   ]);
 });
 
+test("a phase's final size is separate from its label on the board", () => {
+  const backlog = "## Open\n\n## BKLG-001 — Import\n\n| **P2** Read the numbers (L) | 📋 |\n";
+  const [entry] = buildBoard({ backlog, history: "" }).entries;
+  assert.deepEqual(entry.phases, [{ name: "P2", label: "Read the numbers", size: "L", state: "planned", note: "" }]);
+});
+
+test("a size inside the bold phase name leaves the label from the later cells", () => {
+  assert.deepEqual(phasesIn("| **P2 (L)** | the contract | ✅ |"), [
+    { name: "P2", label: "the contract", state: "done", note: "", size: "L" },
+  ]);
+});
+
+test("a size alone after the bold phase name leaves the label from the later cells", () => {
+  assert.deepEqual(phasesIn("| **P2** (L) | the contract | ✅ |"), [
+    { name: "P2", label: "the contract", state: "done", note: "", size: "L" },
+  ]);
+});
+
+test("a parenthetical in the bold phase name stays unless it is a size", () => {
+  for (const name of ["P2 (M4)", "P2 (all)"]) {
+    assert.deepEqual(phasesIn(`| **${name}** | the contract | ✅ |`), [
+      { name, label: "the contract", state: "done", note: "" },
+    ], name);
+  }
+});
+
+test("the board gives the browser the size grouping order", () => {
+  const { sizeOrder } = buildBoard({ backlog: "", history: "" });
+  assert.deepEqual(sizeOrder, ["S", "M", "L", "XL", "?"]);
+});
+
+test("a phase without a size retains its existing shape", () => {
+  assert.deepEqual(phasesIn("| **P2** Read the numbers | 📋 |"), [
+    { name: "P2", label: "Read the numbers", state: "planned", note: "" },
+  ]);
+});
+
+test("a phase keeps parentheses that are not a final size in its label", () => {
+  for (const label of ["Read the numbers (M4)", "Read the numbers (all)", "Read (M) again", "Read [the link](M)"]) {
+    assert.deepEqual(phasesIn(`| **P2** ${label} | 📋 |`), [
+      { name: "P2", label, state: "planned", note: "" },
+    ], label);
+  }
+});
+
+test("a phase can declare an unknown size", () => {
+  const [phase] = phasesIn("| **P2** Read the numbers (?) | 📋 |");
+  assert.equal(phase.size, "?");
+});
+
+test("an entry carries the canonical size alongside its written field", () => {
+  const backlog = "## Open\n\n## BKLG-001 — Import\n- **Size**: m — two files\n";
+  const [entry] = buildBoard({ backlog, history: "" }).entries;
+  assert.equal(entry.size, "M");
+  assert.equal(entry.fields.Size, "m — two files");
+});
+
+test("an entry without a size has no size property on the board", () => {
+  const backlog = "## Open\n\n## BKLG-001 — Import\n";
+  const [entry] = buildBoard({ backlog, history: "" }).entries;
+  assert.equal(Object.hasOwn(entry, "size"), false);
+});
+
 test("an entry's phases come from its card and its own docs, each name once, never from an archived doc", () => {
   const e = entry("BKLG-002");
   assert.deepEqual(e.phases.map((p) => p.name), ["P1", "P2", "P3", "P4", "P5"]);
@@ -227,6 +290,71 @@ test("the last commit naming an entry is its last touch", () => {
   assert.equal(entry("BKLG-002").last.sha, "c2");
   assert.equal(entry("BKLG-001").last, null);
   assert.deepEqual(board.activity.map((c) => c.sha), ["c2", "c1"]);
+});
+
+/** The ids a commit with no id in its subject gets on the board, from the files it changed. */
+const idsFromFiles = (files, backlog = REGISTER, own = config) => {
+  const commits = [{ sha: "c9", date: "2026-10-09T10:00:00Z", subject: "tidy", ids: [], mentions: [], files }];
+  return buildBoard({ backlog, history: HISTORY, config: own, commits }).activity[0].ids;
+};
+const DOCS = "docs/implementations";
+const openEntry = (id, doc) => `## ${id} — Entry\n- **Status**: open\n- **Doc**: ${doc}\n\n`;
+
+test("⭐ a commit whose subject names no entry touches the one whose own document it changed, and leaves no file list", () => {
+  const commits = [
+    { sha: "c3", date: "2026-10-09T10:00:00Z", subject: "the spec again", ids: [], mentions: [], files: [`${DOCS}/features/import/spec.md`, "src/import.js"] },
+    { sha: "c2", date: "2026-10-08T10:00:00Z", subject: "BKLG-002 P2", ids: ["BKLG-002"], mentions: [], files: ["src/import.js"] },
+  ];
+  const active = buildBoard({ backlog: REGISTER, history: HISTORY, config, commits });
+  assert.equal(active.entries.find((e) => e.id === "BKLG-002").last.sha, "c3");
+  assert.deepEqual(active.activity.map((c) => [c.sha, c.ids]), [["c3", ["BKLG-002"]], ["c2", ["BKLG-002"]]]);
+  assert.equal(JSON.stringify(active).includes("src/import.js"), false);
+});
+
+test("a file in the work folder of an own document counts; one in another folder does not", () => {
+  assert.deepEqual(idsFromFiles([`${DOCS}/features/import/plan.md`]), ["BKLG-002"]);
+  assert.deepEqual(idsFromFiles([`${DOCS}/features/import/shots/1.png`]), ["BKLG-002"]);
+  assert.deepEqual(idsFromFiles([`${DOCS}/features/import-old/plan.md`]), []);
+});
+
+test("a link to the work folder itself owns what is in it; one to the folder of all work owns nothing", () => {
+  const folders = `## Open\n\n${openEntry("BKLG-003", "[c](features/)")}${openEntry("BKLG-002", "[b](bugs/b)")}${openEntry("BKLG-001", "[a](features/a/)")}`;
+  assert.deepEqual(idsFromFiles([`${DOCS}/features/a/spec.md`], folders), ["BKLG-001"]);
+  assert.deepEqual(idsFromFiles([`${DOCS}/bugs/b/plan.md`], folders), ["BKLG-002"]);
+  assert.deepEqual(idsFromFiles([`${DOCS}/features/z/spec.md`], folders), []);
+});
+
+test("an archived document is not the entry's own", () => {
+  assert.deepEqual(idsFromFiles([`${DOCS}/archive/old/report.md`]), []);
+  assert.deepEqual(idsFromFiles([`${DOCS}/archive/old/report.md`, `${DOCS}/bugs/retry/plan.md`]), ["BKLG-003"]);
+});
+
+test("the registers never count, not even linked by an entry", () => {
+  const linked = `## Open\n\n${openEntry("BKLG-001", "[a](BACKLOG.md#open) · [b](BACKLOG-HISTORY.md)")}`;
+  assert.deepEqual(idsFromFiles([`${DOCS}/BACKLOG.md`, `${DOCS}/BACKLOG-HISTORY.md`], linked), []);
+  assert.deepEqual(idsFromFiles([`${DOCS}/BACKLOG.md`, `${DOCS}/bugs/retry/plan.md`]), ["BKLG-003"], "beside a document they take nothing away");
+});
+
+test("documents of two entries: no entry", () => {
+  assert.deepEqual(idsFromFiles([`${DOCS}/features/import/spec.md`, `${DOCS}/bugs/retry/plan.md`]), []);
+});
+
+test("a document outside the work folders is its entry's, the files beside it are not", () => {
+  const loose = `## Open\n\n${openEntry("BKLG-001", "[a](notes.md) · [b](../releases/1.0.md) · [c](features/loose.md) · [d](guides/import/how.md)")}`;
+  for (const own of [`${DOCS}/notes.md`, "docs/releases/1.0.md", `${DOCS}/features/loose.md`, `${DOCS}/guides/import/how.md`]) assert.deepEqual(idsFromFiles([own], loose), ["BKLG-001"], own);
+  for (const beside of [`${DOCS}/other.md`, "docs/releases/2.0.md", `${DOCS}/features/x/spec.md`, `${DOCS}/guides/import/why.md`]) assert.deepEqual(idsFromFiles([beside], loose), [], beside);
+});
+
+test("two entries in one work folder: each document is its own entry's, a file beside them is of both, so of none", () => {
+  const shared = `## Open\n\n${openEntry("BKLG-002", "[b](features/x/plan-b.md)")}${openEntry("BKLG-001", "[a](features/x/spec.md)")}`;
+  assert.deepEqual(idsFromFiles([`${DOCS}/features/x/spec.md`], shared), ["BKLG-001"]);
+  assert.deepEqual(idsFromFiles([`${DOCS}/features/x/notes.md`], shared), []);
+});
+
+test("a link percent-encodes its path, git does not: they are the same document; a bare % is left as written", () => {
+  const encoded = `## Open\n\n${openEntry("BKLG-002", "[b](features/caff%C3%A8%20nero/spec.md)")}${openEntry("BKLG-001", "[a](features/100%/spec.md)")}`;
+  assert.deepEqual(idsFromFiles([`${DOCS}/features/caffè nero/spec.md`], encoded), ["BKLG-002"]);
+  assert.deepEqual(idsFromFiles([`${DOCS}/features/100%/spec.md`], encoded), ["BKLG-001"]);
 });
 
 test("pending ledgers: one item per list line, wrapped lines joined, ids cited", () => {

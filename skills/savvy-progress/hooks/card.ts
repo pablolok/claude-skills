@@ -1,11 +1,12 @@
 // The worker's card: what it is doing now, how its time went and what comes next, the files, the commands and the
 // messages. Pure, as the circuit: the panel hands it rows already put into words, colors and figures, what the worker
 // did, and the time.
+import type { Size } from '../types'
 import { boardOf } from './circuit'
 import type { CircuitRun, CircuitTask, CircuitWords } from './circuit'
 import { currentOf, inOrder, isOpen, lettersOf, linksOf, stepsOf } from './crew'
 import { forecast } from './forecast'
-import type { Durations, Slot } from './forecast'
+import type { Durations, SizeDurations, Slot } from './forecast'
 import { nameOf, PHASE_NAME, smallStops } from './phases'
 import type { EntryPath } from './phases'
 import { COLOR, coversMarkup, cut, dashedBar, endingOf, entranceOf, eventsOf, forecastAt, isWithinLimit, joinPixels, lasted, MINUTE_MS, num, pill, pillWidth, rect, shownAt, text, tick, TIME_WORDS, widthOf, wrapped } from './sketch'
@@ -88,6 +89,12 @@ export type CardInput = {
   tasks: CircuitTask[]
   runs: CircuitRun[]
   durations: Durations
+  /** How long this flow's own tasks took; none of them is in `durations`. */
+  ownDurations?: Durations
+  /** Of the tasks of both, those that had a size, by size. */
+  sizeDurations?: SizeDurations
+  /** Those of the runs that are not the flow's: they say nothing of its times. */
+  outside?: ReadonlySet<CircuitRun>
   /** What the worker of a run did, when it was remembered; its runs may share one trail. */
   trailOf: (run: CircuitRun) => Trail | undefined
   /** The phases of the backlog entry a run's flow works on; none for a run outside the flow. */
@@ -161,6 +168,7 @@ type Facts = {
   letter: string
   /** Its place in the plan. */
   n?: number
+  size?: Size
   trail: Trail | undefined
   title: string
   usesWorkOf: string[]
@@ -181,7 +189,8 @@ const factsOf = (input: CardInput, look: CardLook, at: number): Facts | null => 
   if (!run) return null
   const trails = own.map(input.trailOf)
   const now = shownAt(at, [...eventsOf(runs), ...trails.flatMap(t => t?.spans ?? []).flatMap(s => (s.to === undefined ? [s.from] : [s.from, s.to]))])
-  const seen = forecast(tasks, runs, input.durations, forecastAt(runs, at))
+  const flowRuns = runs.filter(r => !input.outside?.has(r))
+  const seen = forecast(tasks, flowRuns, input.durations, forecastAt(flowRuns, at), input.ownDurations, input.sizeDurations)
   const links = linksOf(tasks)
   const index = tasks.findIndex(t => t.key === run.key)
   const n = index < 0 ? undefined : index + 1
@@ -203,7 +212,7 @@ const factsOf = (input: CardInput, look: CardLook, at: number): Facts | null => 
     return { title: tasks[k - 1]?.title ?? '', why, slot: seen.slots[k - 1] ?? null }
   })
   return {
-    run, own, n, now, nexts, isHolder, letter: lettersOf(runs).get(worker) ?? '', trail: trails[own.indexOf(run)], title: tasks[index]?.title ?? run.title,
+    run, own, n, size: tasks[index]?.size, now, nexts, isHolder, letter: lettersOf(runs).get(worker) ?? '', trail: trails[own.indexOf(run)], title: tasks[index]?.title ?? run.title,
     usesWorkOf: (links[index] ?? []).map(nameOf), servesTo: servesTo.map(nameOf), lanes: [...lanes.values()],
     ...(slot?.isEstimate && isHolder ? { estimate: { ...slot, from: isOpen(run) ? now : slot.from } } : {}),
   }
@@ -252,7 +261,7 @@ const TITLE = { size: 14, isBold: true }
 type Head = { body: string; bottom: number; covers: Cover[]; actorsAt: (entrance: Entrance, hasFigure: boolean) => string }
 
 const drawHead = (sheet: Sheet, from: CardInput['openedFrom']): Head => {
-  const { W, look: { words, figure }, facts: { run, letter, n, trail, title, now } } = sheet
+  const { W, look: { words, figure }, facts: { run, letter, n, size, trail, title, now } } = sheet
   const isStacked = W < 300
   const crabX = W < 400 ? 20 : 32
   const screenX = crabX + (W < 400 ? 124 : 144)
@@ -262,7 +271,11 @@ const drawHead = (sheet: Sheet, from: CardInput['openedFrom']): Head => {
   const height = 190 + down + (isStacked ? 136 : 0)
   const tone = toneOf(run)
   const isBusy = run.state === 'running'
-  const place = [n, run.tag].filter(Boolean).join(' · ')
+  const plain = [n, run.tag].filter(Boolean).join(' · ')
+  const sized = size ? `${plain} · ${size}` : plain
+  const sizedW = widthOf(sized, { isBold: true })
+  // The size takes only room that the tier and the model leave.
+  const place = sizedW <= W * .45 && sizedW + 10 + widthOf(run.model) <= W - 42 ? sized : plain
   const placeW = Math.min(widthOf(place, { isBold: true }), W * .45)
   let body = rect(EDGE, EDGE, W - 2 * EDGE, height, COLOR.panel, ` rx="8" stroke="${xml(tone)}" stroke-width="1.500"`)
     + text(20, 28, cut(place, placeW, { isBold: true }), { isBold: true, fill: run.color })
@@ -295,6 +308,7 @@ const drawHead = (sheet: Sheet, from: CardInput['openedFrom']): Head => {
   return { body, bottom: EDGE + height, covers: screen.covers, actorsAt }
 }
 
+// Up to this many the stops may shorten the name beside them; more of them show only where it fits whole.
 const PHASE_STOPS = 7
 const PHASE_LINES = 2
 // With less room than this beside the stops, a name that does not fit takes their place.
@@ -309,7 +323,8 @@ const drawPhase = ({ W, look: { words } }: Sheet, above: number, path: EntryPath
   const name = plainText(nameOf(phase))
   const line = smallStops({ stops: path.stops, current }, x, y - 4)
   const beside = W - PAD - line.right - 11
-  const hasStops = path.stops.length <= PHASE_STOPS && beside >= Math.min(PHASE_NAME_ROOM, widthOf(name, PHASE_NAME))
+  const nameW = widthOf(name, PHASE_NAME)
+  const hasStops = beside >= (path.stops.length <= PHASE_STOPS ? Math.min(PHASE_NAME_ROOM, nameW) : nameW)
   const place = words.place(current + 1, path.stops.length)
   const nameX = hasStops ? line.right + 11 : x + widthOf(place, { size: 12 }) + 12
   let body = text(PAD, y, words.phase, HEADING) + (hasStops ? line.markup : text(x, y, place, { size: 12, fill: COLOR.soft }))
@@ -573,12 +588,15 @@ const drawTimeline = ({ W, look, facts }: Sheet, above: number, trailOf: CardInp
     const w = Math.max(2, X(to) - X(from))
     return dashedBar(Math.min(X(from), x0 + room - w), y + BAR_Y, w, BAR_H, color)
   }
-  const ending = endingOf(estimate, facts.n, look)
-  const currentEnd = estimate && isOpen(run) && estimate.lateTask === undefined ? `${ending} · ${words.remaining(lasted(estimate.to - now))}` : ending
+  const ending = endingOf(estimate, look)
+  const currentEnd = estimate && isOpen(run) ? `${ending} · ${words.remaining(lasted(estimate.to - now))}` : ending
+  // That it is late is said where the whole title stays beside it.
+  const lateEnd = `${words.overdue} · ${currentEnd}`
+  const endBeside = (title: string): string => (estimate?.isLate && widthOf(title, LINE) + 16 + widthOf(lateEnd, LABEL) + 10 <= room ? lateEnd : currentEnd)
 
   lanes.forEach((lane, i) => {
     const { current } = lane
-    const label = current === run ? currentEnd : ''
+    const label = current === run ? endBeside(lane.title) : ''
     const endW = label ? widthOf(label, LABEL) + 10 : 0
     body += (current.state === 'done' ? tick(x0 + 5, y + 11) : `<circle${isOpen(current) ? ' class="wc-now"' : ''} cx="${x0 + 5}" cy="${y + 11}" r="4" fill="${xml(toneOf(current))}"/>`)
       + text(x0 + 16, y + 15, cut(lane.title, room - 16 - endW, LINE), LINE) + text(W - PAD, y + 15, label, { ...LABEL, end: 'end' }) + track(.25 + i * .2)
@@ -588,7 +606,7 @@ const drawTimeline = ({ W, look, facts }: Sheet, above: number, trailOf: CardInp
     y += LANE_H
   })
   nexts.forEach((next, i) => {
-    const label = endingOf(next.slot, undefined, look)
+    const label = endingOf(next.slot, look)
     const endW = label ? widthOf(label, LABEL) + 10 : 0
     const whyW = Math.min(widthOf(next.why, LABEL), (room - endW) * .5)
     const why = cut(next.why, whyW, LABEL)
@@ -602,7 +620,7 @@ const drawTimeline = ({ W, look, facts }: Sheet, above: number, trailOf: CardInp
   // The present crosses the bars alone, never a title.
   if (isNowShown) body += `<path class="wc-present" d="${bars.map(top => `M${num(X(now))} ${num(top - 3)}v${BAR_H + 6}`).join('')}" stroke="#fff" stroke-width="1.500"/>`
   const small = { size: 10, fill: COLOR.quiet }
-  const hasEnd = isNowShown ? foreseen > now && !slots.some(s => s?.lateTask !== undefined) : true
+  const hasEnd = !isNowShown || foreseen > now
   const last = hasEnd ? clock(end) : ''
   const lastX = W - PAD - widthOf(last, small)
   let firstEnd = lastX - 6
@@ -740,7 +758,7 @@ const WHOLE: Detail = { hasFigure: true, hasSpans: true }
 const LESS: Detail[] = [{ hasFigure: false, hasSpans: true }, { hasFigure: false, hasSpans: false }]
 
 const draw = (input: CardInput, facts: Facts, W: number, look: CardLook, { hasFigure, hasSpans }: Detail): Layers => {
-  const { run, own, letter, title } = facts
+  const { run, own, letter, title, size } = facts
   const { words } = look
   const sheet: Sheet = { W, look, facts }
   const did = mergedTrail([...new Set(own.flatMap(r => input.trailOf(r) ?? []))])
@@ -775,7 +793,7 @@ const draw = (input: CardInput, facts: Facts, W: number, look: CardLook, { hasFi
     return { height: h, source: svgOf(`${look.css}<style>${MOTION_CSS}${entrance.isOn ? ENTRANCE_CSS : ''}${STILL_CSS}</style>`, coversMarkup(covers, entrance, 'wc-') + head.actorsAt(entrance, hasFigure), h) }
   }
   const state = { running: words.atWork, waiting: words.parked, done: words.delivered, failed: words.failed }[run.state]
-  return { source, actorsAt, height, alt: [letter, title, state, run.count].filter(Boolean).join(' · ') }
+  return { source, actorsAt, height, alt: [letter, title, size && words.sized(size), state, run.count].filter(Boolean).join(' · ') }
 }
 
 /** A worker's card `W` wide; null for a worker that has no run. Too long, it drops the figure and then the

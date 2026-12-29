@@ -3175,7 +3175,7 @@ test('the gate refuses a costly tier of a family whose verdict is ask, and names
   expect(refusal).toContain(budgetWindow().resetsAt)
   expect(refusal).toContain('/savvy-budget claude once')
   expect(refusal).toContain('decide')
-  for (const tier of ['savvy-fable', 'savvy-careful']) expect(budgetGate(tier, askUsage(), [], BUDGET_AT)).toBeDefined()
+  for (const tier of ['savvy-fable', 'savvy-careful', 'savvy-careful-lean', 'savvy-flow:savvy-heavy-lean']) expect(budgetGate(tier, askUsage(), [], BUDGET_AT)).toBeDefined()
 })
 
 test('the gate passes cheap tiers, other agents, the other family and windows without an ask', () => {
@@ -4021,6 +4021,7 @@ test('the fit gate refuses a ready run on a costly Claude tier, names the rule a
     expect(refusal).toContain('why-not-tools: <reason>')
   }
   expect(fitGate('savvy-careful', 'Shoot the settings pages', RECIPE, 'it')).toContain('Blocco di idoneità')
+  expect(fitGate('savvy-careful-lean', 'Shoot the settings pages', RECIPE)).toBe(fitGate('savvy-careful', 'Shoot the settings pages', RECIPE))
 })
 
 test('the fit gate reads the run in the title however it is worded, and the tool and the procedure in the prompt', () => {
@@ -4860,6 +4861,12 @@ test('the board plan: a task sent again takes all it now declares', async ($, on
   ])
 })
 
+test('the board plan: a delivered task the call leaves out keeps its size, and one sent again has the one it now declares', async ($, on) => {
+  const { state } = await working($, on, { tasks: [{ title: 'API orders', tier: 'careful', size: 'L' }, { title: 'Export', tier: 'careful', size: 'S' }, { title: 'Guide', tier: 'light', size: 'M' }] })
+  await $.tool.call({ tool: 'mcp__savvy-progress__progress', round: 'Second', tasks: [{ title: 'Export', tier: 'careful', size: 'M' }, { title: 'Guide', tier: 'light', size: 'M' }] })
+  expect(state.plan().map(t => [t.title, t.size])).toEqual([['API orders', 'L'], ['Export', 'M'], ['Guide', 'M']])
+})
+
 test('the board plan: a new flow keeps no task of the one before, not even one still running', async ($, on) => {
   const { state } = await working($, on)
   await $.tool.call({ tool: 'mcp__savvy-progress__progress', title: 'Another flow', total: 1, tasks: [{ title: 'Paint', tier: 'light' }] })
@@ -5158,6 +5165,25 @@ test('the progress plan trims checks and leaves empty checks out', async ($, on)
   expect(JSON.stringify(registered.find(tool => tool.name === 'progress')?.inputSchema)).toContain('Exact command from the brief')
 })
 
+test('a planned task keeps the size it is given, in any case, and a word that is no size is as if there were none', async ($, on) => {
+  const { state } = engine(on, { infos: [] })
+  await start($)
+  await plan($, [' xl ', 'M', 'huge', '?', '', 3, undefined].map((size, i) => ({ title: `task ${i}`, tier: 'careful', size })))
+  expect(state.flow()?.tasks.map(t => t.size)).toEqual(['XL', 'M', undefined, undefined, undefined, undefined, undefined])
+  // As any task that declares nothing.
+  expect(Object.keys(state.flow()?.tasks[2] ?? {}).sort()).toEqual(['after', 'tier', 'title'])
+})
+
+test('the size of a task has its criteria in the tool, in less than 300 characters', async ($, on) => {
+  const { registered } = engine(on, { infos: [] })
+  await start($)
+  const schema = JSON.parse(JSON.stringify(registered.find(tool => tool.name === 'progress')?.inputSchema))
+  const { type, description } = schema.properties.tasks.items.properties.size
+  expect(type).toBe('string')
+  expect(description).toContain('never a time')
+  expect(description.length).toBeLessThan(300)
+})
+
 test('a refusal does not call the hand-back tool', async ($, on) => {
   let deliveries = 0
   const { state } = engine(on, { infos: [info('worker', 'running')] })
@@ -5292,6 +5318,97 @@ test('a passed check is described in the Italian report', { options: { language:
   const report = await workerReport($)
   expect(report.text).toContain('superato')
   expect(report.text).toContain('npm test')
+})
+
+// The check's command itself cannot start: only the orchestrator can correct it.
+const MISSING_SCRIPT = 'npm error Missing script: "test"'
+const CANNOT_START: ToolCallResult = { result: `Error: Exit code 1\n${MISSING_SCRIPT}`, text: `Exit code 1\n${MISSING_SCRIPT}\nnpm error To see a list of scripts, run:`, isError: true }
+const CHECK_FAILED: ToolCallResult = { result: 'Exit code 1\n1 failed: command not found', isError: true }
+const outcomes = (...results: ToolCallResult[]) => { let call = 0; return async (): Promise<ToolCallResult> => results[Math.min(call++, results.length - 1)]! }
+
+test('a check that cannot start does not hold the report, which says why', async ($, on) => {
+  const { state } = await checkedWorker($, on, { bash: outcomes(CANNOT_START) })
+  await checkCall($)
+  expect((await $.tool.call(HANDBACK)).result).toBe('delivered')
+  expect((await workerReport($)).text).toBe(`Report.\nCheck could not start: \`npm test\` (${MISSING_SCRIPT}). The command is the orchestrator's to correct`)
+  expect(byId(state.agents(), 'worker')?.checkRefusals).toBeUndefined()
+})
+
+test('a check that cannot start is described in the Italian report', { options: { language: 'it' } }, async ($, on) => {
+  await checkedWorker($, on, { bash: outcomes(CANNOT_START) })
+  await checkCall($)
+  expect((await workerReport($)).text).toBe(`Report.\nControllo non partito: \`npm test\` (${MISSING_SCRIPT}). Il comando va corretto dall'orchestratore`)
+})
+
+test('a worker whose last message is its report is not sent back for a check that cannot start', async ($, on) => {
+  on('classic.SubagentStop', () => ({}))
+  await checkedWorker($, on, { bash: outcomes(CANNOT_START) })
+  await checkCall($)
+  expect((await stopWorker($)).block).toBeUndefined()
+  expect((await workerReport($)).text).toContain('could not start')
+})
+
+test('the error the tool stored is read when it comes without a text', async ($, on) => {
+  await checkedWorker($, on, { bash: outcomes({ result: `Error: Exit code 1\n${MISSING_SCRIPT}`, isError: true }) })
+  await checkCall($)
+  expect((await workerReport($)).text).toContain(MISSING_SCRIPT)
+})
+
+test('an edit after a check that cannot start leaves it so', async ($, on) => {
+  await checkedWorker($, on, { bash: outcomes(CANNOT_START) })
+  await checkCall($)
+  await editCall($)
+  expect((await $.tool.call(HANDBACK)).result).toBe('delivered')
+  expect((await workerReport($)).text).toContain('could not start')
+})
+
+test('a pass after a check that could not start is a pass', async ($, on) => {
+  await checkedWorker($, on, { bash: outcomes(CANNOT_START, { result: 'ok' }) })
+  await checkCall($)
+  await checkCall($)
+  expect((await $.tool.call(HANDBACK)).result).toBe('delivered')
+  expect((await workerReport($)).text).toContain('Check passed')
+})
+
+test('an ordinary failure after a check that could not start makes the report wait', async ($, on) => {
+  await checkedWorker($, on, { bash: outcomes(CANNOT_START, CHECK_FAILED) })
+  await checkCall($)
+  await checkCall($)
+  expect((await $.tool.call(HANDBACK)).deny).toContain('npm test')
+  expect((await workerReport($)).text).toContain('NOT verified')
+})
+
+test('a check that cannot start after a pass drops the pass', async ($, on) => {
+  await checkedWorker($, on, { bash: outcomes({ result: 'ok' }, CANNOT_START) })
+  await checkCall($)
+  await checkCall($)
+  expect((await workerReport($)).text).toContain('could not start')
+})
+
+test('a check corrected in the plan is owed again', async ($, on) => {
+  const { state } = await checkedWorker($, on, { bash: outcomes(CANNOT_START) })
+  await checkCall($)
+  state.seed('plan', [{ ...CHECK_TASK, check: 'npm run unit' }])
+  expect((await $.tool.call(HANDBACK)).deny).toContain('npm run unit')
+  expect((await workerReport($)).text).toContain('NOT verified')
+})
+
+const NOT_STARTED = { check: 'npm test', reason: MISSING_SCRIPT }
+
+test('resuming the same task keeps a check that cannot start', async ($, on) => {
+  const state = await reusing($, on, { rows: [run('worker', { ...FIRST_DONE, checkNotStarted: NOT_STARTED })], summary: 'API orders', plan: [{ ...CHECK_TASK, title: 'API orders' }] })
+  expect(byId(state.agents(), 'worker')?.checkNotStarted).toEqual(NOT_STARTED)
+})
+
+test('resuming by spawn on the same task keeps a check that cannot start', async ($, on) => {
+  const state = await reusing($, on, { by: 'spawn', rows: [run('worker', { ...FIRST_DONE, checkNotStarted: NOT_STARTED })], summary: 'API orders', plan: [{ ...CHECK_TASK, title: 'API orders' }] })
+  expect(byId(state.agents(), 'worker')?.checkNotStarted).toEqual(NOT_STARTED)
+})
+
+test('another task on the same worker starts without the check that could not start', async ($, on) => {
+  const state = await reusing($, on, { rows: [run('worker', { ...FIRST_DONE, checkNotStarted: NOT_STARTED })], summary: 'Export', plan: [{ ...CHECK_TASK, title: 'API orders' }, { ...CHECK_TASK, title: 'Export' }] })
+  expect(byId(state.agents(), 'worker')?.description).toBe('Export')
+  expect(byId(state.agents(), 'worker')?.checkNotStarted).toBeUndefined()
 })
 
 test('resuming the same task keeps a pass and resets refusals', async ($, on) => {
@@ -5558,6 +5675,59 @@ test('the end is estimated with the tasks this flow finished; with none the Gant
   expect(board).toContain('order')
 })
 
+test('with no backlog the sizes of the tasks are in the Gantt and in the card, and the finished ones of each size move both ends alike', async ($, on) => {
+  const MINUTES = 60_000
+  const { state } = await working($, on, {
+    now: 60 * MINUTES,
+    tasks: [{ title: 'Export', tier: 'careful', size: 'L' }, { title: 'Labels', tier: 'careful', size: 'L', after: [1] }],
+    rows: [run('w2', { ...RUNNING, description: 'Export', startedAt: 55 * MINUTES })],
+  })
+  const sampleOf = (minutes: number, at: number, size?: string) => ({ at, ms: minutes * MINUTES, usd: 0, model: 'm', rounds: 1, sentBack: 0, ...(size ? { size } : {}) })
+  const drawnWith = async (isSized: boolean) => {
+    const samples = (minutes: number, count: number, size: string) => Array.from({ length: count }, (_, at) => sampleOf(minutes, at, isSized ? size : undefined))
+    state.seed('runs', { careful: samples(20, 11, 'M'), light: samples(80, 5, 'L') })
+    state.seed('shown', null)
+    await pressed($, 'gantt')
+    const { board } = await screenOf($)
+    await pressLabel($, 'A: Export')
+    const card = (await screenOf($)).board
+    await pressLabel($, 'Back')
+    await pressLabel($, 'Back')
+    return { gantt: board, card }
+  }
+  const endsOf = (board: string): string[] => board.match(/ends ~\d\d:\d\d/g) ?? []
+  // Twenty minutes is the usual of the tier; what the five large ones took doubles it.
+  const [plain, sized] = [await drawnWith(false), await drawnWith(true)]
+  expect(textsOf(sized.gantt).some(t => t.startsWith('1 L · A'))).toBe(true)
+  expect(textsOf(sized.card)).toContain('1 · careful · L')
+  expect(endsOf(sized.gantt)).toHaveLength(2)
+  expect(endsOf(sized.card)).toEqual(endsOf(sized.gantt))
+  expect(endsOf(plain.card)).toEqual(endsOf(plain.gantt))
+  const minuteOf = (end = ''): number => Number(end.slice(-5, -3)) * 60 + Number(end.slice(-2))
+  expect((minuteOf(endsOf(sized.gantt)[0]) - minuteOf(endsOf(plain.gantt)[0]) + 1440) % 1440).toBe(20)
+})
+
+test('the panel gives a task the same end in the Gantt and in its worker\'s card, a look-up after the flow left out of both', async ($, on) => {
+  const MINUTES = 60_000
+  const { state } = await working($, on, {
+    now: 60 * MINUTES,
+    tasks: [{ title: 'API orders', tier: 'careful' }, { title: 'Export', tier: 'careful' }, { title: 'Labels', tier: 'careful', after: [2] }, { title: 'Prices', tier: 'careful', after: [2] }],
+    rows: [run('w1', { ...FIRST_DONE, startedAt: 10 * MINUTES, endedAt: 30 * MINUTES }), run('w2', { ...RUNNING, description: 'Export', startedAt: 40 * MINUTES }),
+      run('w9', { type: 'Explore', description: 'Look around', startedAt: 55 * MINUTES })],
+  })
+  state.seed('course', { rounds: [], finishedAt: 50 * MINUTES })
+  state.seed('shown', null)
+  const endsOf = (board: string): string[] => board.match(/ends ~\d\d:\d\d/g) ?? []
+  await pressed($, 'gantt')
+  const plan = endsOf((await screenOf($)).board)
+  await pressLabel($, 'B: Export')
+  const card = endsOf((await screenOf($)).board)
+
+  // One place, so the two that wait for Export end one after the other.
+  expect(new Set(plan).size).toBe(3)
+  expect(card).toEqual(plan)
+})
+
 for (const [name, key] of Object.entries({ card: 'open-w2@6000', gantt: 'gantt' })) {
   test(`what moves on the ${name} is not replaced by the clock, a note or a count, and its words are`, async ($, on) => {
     const paced = CREW.map(a => a.status === 'running' ? { ...a, stepDone: 2, stepTotal: 4 } : a)
@@ -5766,6 +5936,20 @@ test('after a reload a further round still replaces its task\'s record', async (
   await start($)
   await clock.advance(1000)
   expect(held.saved).toEqual({ careful: [{ ...first, ms: 7000, usd: 3.4, rounds: 2 }] })
+})
+
+test('a finished task is recorded with its size, which a further round keeps once the plan no longer has it', async ($, on) => {
+  const held = runStore(on)
+  const { state, clock } = engine(on, { infos: [] })
+  await start($)
+  state.seed('plan', [{ title: 'API orders', tier: 'careful', after: [], size: 'L' }])
+  state.seed(AGENTS, [run('worker', FIRST_DONE)])
+  await clock.advance(1000)
+  expect(held.saved).toMatchObject({ careful: [{ ms: 4000, size: 'L' }] })
+  state.seed('plan', [])
+  state.seed(AGENTS, [run('worker', { ...FIRST_DONE, startedAt: 6000, endedAt: 9000, round: 2 })])
+  await clock.advance(2000)
+  expect(held.saved).toMatchObject({ careful: [{ ms: 7000, rounds: 2, size: 'L' }] })
 })
 
 test('a run already recorded before a reload is not recorded again', async ($, on) => {
@@ -6148,6 +6332,16 @@ test('one reading after the first call supplies the entry, linked phases and nex
   const drawn = await words()
   expect(drawn).toEqual(expect.arrayContaining(['BKLG-012', 'P1 Count orders', '$148', 'Next, in the backlog', 'BKLG-013', 'Export']))
   expect(drawn.some(word => word.startsWith('P3'))).toBe(true)
+})
+
+test('the sizes in the register reach the Gantt: the entry\'s beside its id, a phase\'s in its popup and out of its name', async ($, on) => {
+  const { report, open, words } = await entryPane($, on, { [BACKLOG]: orderCard().replace('- **Doc**', '- **Size**: L\n- **Doc**').replace('Load orders', 'Load orders (S)') })
+  await report({ ...ORDER, phase: 'P2' })
+  await open()
+  expect(await words()).toEqual(expect.arrayContaining(['BKLG-012 · L', 'P2 Load orders']))
+  await pressLabel($, 'Open phase P2 Load orders')
+  const popup = (await screenOf($)).layers.map(layer => textsOf(String(layer.source))).find(texts => texts.includes('S · under way'))
+  expect(popup?.[0]).toBe('P2 Load orders')
 })
 
 test('the Gantt reads the project named by the flow, and remembers it at the next phase', async ($, on) => {

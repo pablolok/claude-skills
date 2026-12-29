@@ -1,5 +1,6 @@
 // The drawing kit the worker's card and the Gantt share: shapes and text as SVG, the colors, the time as they show
 // it, and the entrance that plays once. Everything that comes from outside is escaped here.
+import type { EntrySize } from '../types'
 import type { CircuitRun } from './circuit'
 import type { Slot } from './forecast'
 import { fitText, textWidth, xml } from './text'
@@ -20,14 +21,16 @@ export const BOARD_COLOR = {
 /** The words both drawings use. */
 export type TimeWords = {
   now: string; estimate: string; atWork: string; parked: string; cost: string; more: (count: number) => string
-  ends: (time: string) => string; overdue: string; after: (task: number) => string
+  ends: (time: string) => string; overdue: string
+  /** The size in full: on the drawings it is its letters alone. */
+  sized: (size: EntrySize) => string
 }
 
 export const TIME_WORDS: Readonly<Record<'en' | 'it', TimeWords>> = {
   en: { now: 'now', estimate: 'estimate', atWork: 'at work', parked: 'in background', cost: 'Cost', more: n => `and ${n} more`,
-    ends: time => `ends ~${time}`, overdue: 'longer than usual', after: n => `after ${n}` },
+    ends: time => `ends ~${time}`, overdue: 'longer than usual', sized: size => `Size ${size}` },
   it: { now: 'adesso', estimate: 'stima', atWork: 'al lavoro', parked: 'in background', cost: 'Costo', more: n => `e altri ${n}`,
-    ends: time => `fine ~${time}`, overdue: 'più lungo del solito', after: n => `dopo il ${n}` },
+    ends: time => `fine ~${time}`, overdue: 'più lungo del solito', sized: size => `Taglia ${size}` },
 }
 
 /** The figures with the CSS that moves them, and the time of day in the reader's own form. */
@@ -57,6 +60,9 @@ const TEXT_PX = 11
 export const widthOf = (s: string, { size = TEXT_PX, isBold = false, isMono = false }: Face = {}): number =>
   isMono ? [...s].length * MONO_EM * size : textWidth(s, size) * (isBold ? BOLD : 1)
 
+/** A width that stays the same as the digits change: each takes that of a wide one. */
+export const steadyWidth = (s: string, face: Face = {}): number => widthOf(s.replace(/\d/g, '0'), face)
+
 export const cut = (s: string, room: number, face: Face = {}): string => {
   const short = fitText(s, face.size ?? TEXT_PX, room, t => widthOf(t, face))
   return widthOf(short, face) <= room ? short : ''
@@ -82,19 +88,21 @@ export type LaidStats = {
 }
 
 export const STAT_H = 18
+// The likely end, two times of day, still stands beside the other figures in a panel 340 wide.
+const COLUMN_GAP = 4
 export const layStats = (stats: readonly Stat[], { x, right, y, colW }: StatBox): LaidStats => {
-  const isListed = stats.some(([label, value]) => Math.max(widthOf(label, LABEL), widthOf(value, VALUE)) + 5 > colW)
+  const isListed = stats.some(([label, value]) => Math.max(widthOf(label, LABEL), steadyWidth(value, VALUE)) + COLUMN_GAP > colW)
   if (!isListed) {
-    return { isListed, hasRoomFor: value => widthOf(value, VALUE) + 5 <= colW,
+    return { isListed, hasRoomFor: value => steadyWidth(value, VALUE) + COLUMN_GAP <= colW,
       markup: stats.map(([label, value], i) => text(x + i * colW, y, label, LABEL) + text(x + i * colW, y + 19, value, VALUE)).join('') }
   }
   const most = (right + 6 - x) * .6
   const rows = stats.map(([label, value], i) => {
-    const valueW = Math.min(widthOf(value, LISTED_VALUE), most)
+    const valueW = Math.min(steadyWidth(value, LISTED_VALUE), most)
     const rowY = y - 3 + i * STAT_H
     return text(x, rowY, cut(label, right - x - valueW - 6, LABEL), LABEL) + text(right, rowY, cut(value, valueW, LISTED_VALUE), { ...LISTED_VALUE, end: 'end' })
   })
-  return { isListed, hasRoomFor: value => widthOf(value, LISTED_VALUE) <= most, markup: rows.join('') }
+  return { isListed, hasRoomFor: value => steadyWidth(value, LISTED_VALUE) <= most, markup: rows.join('') }
 }
 
 /** `s` over at most `most` lines, broken at spaces where there are any; the last one is cut. */
@@ -161,11 +169,8 @@ export const shownAt = (at: number, events: readonly number[]): number => {
 /** The same forecast clock for the whole plan and for each worker's card. */
 export const forecastAt = (runs: readonly CircuitRun[], at: number): number => shownAt(at, eventsOf(runs))
 
-export const endingOf = (slot: Slot | null | undefined, task: number | undefined, { words, clock }: { words: TimeWords; clock: SketchLook['clock'] }): string => {
-  if (!slot?.isEstimate) return ''
-  if (slot.lateTask === undefined) return words.ends(clock(slot.to))
-  return slot.lateTask === task ? words.overdue : words.after(slot.lateTask)
-}
+export const endingOf = (slot: Slot | null | undefined, { words, clock }: { words: TimeWords; clock: SketchLook['clock'] }): string =>
+  slot?.isEstimate ? words.ends(clock(slot.to)) : ''
 
 export const lasted = (ms: number): string => {
   const minutes = Math.floor(Math.max(0, ms) / MINUTE_MS)

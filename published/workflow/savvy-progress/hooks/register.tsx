@@ -1,10 +1,10 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, CommandRunInput, EngineInterface, Register, SessionMessage, SessionRateLimit } from 'claude-code'
 
-import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, EntryLog, EntryPanel, Flow, FlowCourse, Lead, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PhasePress, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RunSample, TierEstimates, Trail, UsageReadings, WindowHistory } from '../types'
+import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, EntryLog, EntryPanel, Flow, FlowCourse, Lead, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PhasePress, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RunSample, Size, TierEstimates, Trail, UsageReadings, WindowHistory } from '../types'
 import { boardOf, circuit, isDrawable } from './circuit'
 import { CARD_WORDS, workerCard } from './card'
-import { isChange, isCheckRun } from './check'
+import { isChange, isCheckRun, startFailure } from './check'
 import { EMPTY_TRAIL, began, ended, flowDurations, relayActionFrom, relayed, runsFrom, withSample } from './record'
 import type { Token } from './record'
 import type { CircuitDrawing, CircuitLook, CircuitRun, CircuitTask, CircuitWords } from './circuit'
@@ -23,6 +23,7 @@ import { NO_COURSE, courseAfter, isOutsideFlow, roundOfTask, roundsOf } from './
 import type { CourseCall } from './rounds'
 import { entriesOf, entryCost, followed, isSameEntry, settled, workTime } from './spent'
 import type { EntryReading } from './spent'
+import { sizeFrom } from './size'
 import { recordStep } from './step-log'
 import { CLAY, INK, codexBadge, codexBody, crabBody, pixels, stamp, withBody } from './sprite'
 import type { Fill } from './sprite'
@@ -86,7 +87,7 @@ type ProgressInput = {
   done?: number
   phase?: Phase
   finished?: boolean
-  tasks?: { title?: string; tier?: string; after?: number[]; effort?: string; model?: string; agent?: string; check?: string }[]
+  tasks?: { title?: string; tier?: string; after?: number[]; effort?: string; model?: string; agent?: string; check?: string; size?: string }[]
   clearFinished?: boolean
   round?: unknown
   entry?: unknown
@@ -210,6 +211,7 @@ const STRINGS = {
     checkPassed: (check: string, time: string) => `Check passed at ${time}: ${check}`,
     checkUnseen: 'Check outcome not seen (ran in the background)',
     checkMissing: 'Check NOT verified',
+    checkNotStarted: (check: string, reason: string) => `Check could not start: \`${check}\` (${reason}). The command is the orchestrator's to correct`,
     checkReturns: (count: number) => `sent back ${count} time(s)`,
     ignoredDecision: "ignored: only the main session records the user's decision",
     badFamily: 'family must be claude or codex',
@@ -341,6 +343,7 @@ const STRINGS = {
     checkPassed: (check: string, time: string) => `Controllo superato alle ${time}: ${check}`,
     checkUnseen: 'Esito del controllo non visto (eseguito in background)',
     checkMissing: 'Controllo NON verificato',
+    checkNotStarted: (check: string, reason: string) => `Controllo non partito: \`${check}\` (${reason}). Il comando va corretto dall'orchestratore`,
     checkReturns: (count: number) => `rimandato ${count} volte`,
     ignoredDecision: "ignorato: solo la sessione principale registra la decisione dell'utente",
     badFamily: 'family deve essere claude o codex',
@@ -556,13 +559,15 @@ async function goBack($: EngineInterface, watcher: BacklogWatcher): Promise<void
 }
 
 async function openedData($: EngineInterface, what: Opened, rows: AgentRun[]): Promise<OpenedData> {
-  const finished = rows.flatMap(a => (a.status === 'done' && a.endedAt !== undefined ? [{ title: norm(a.description), tier: tierOf(a.type), ms: Math.max(0, a.endedAt - a.startedAt) }] : []))
+  const tasks = await readTasks($)
+  const finished = rows.flatMap(a => (a.status === 'done' && a.endedAt !== undefined
+    ? [{ title: norm(a.description), tier: tierOf(a.type), ms: Math.max(0, a.endedAt - a.startedAt), endedAt: a.endedAt, size: sizeOf(tasks, a.description) }] : []))
   const trail = what.kind === 'worker' ? (await read($, trails))[what.worker] : undefined
   // The last reading, also for a card: only the Gantt has the register looked at again.
   const backlog = await read($, entryPanel)
   const overview = what.kind === 'gantt' && !backlog && !(await read($, entryLog))?.current ? (await read($, overviewPanel))?.snapshot : null
   return { ...(trail ? { trail } : {}), ...(backlog ? { entry: boardOfEntry(backlog) } : {}), ...(overview ? { overview } : {}),
-    durations: flowDurations(await read($, runs), (await read($, recordedRuns)).tasks, finished) }
+    ...flowDurations(await read($, runs), (await read($, recordedRuns)).tasks, finished) }
 }
 
 // The agents panel draws `shown`, a copy of the live values the tick refreshes once
@@ -618,6 +623,7 @@ const cleanTasks = (tasks: ProgressInput['tasks']): PlannedTask[] | undefined =>
       const model = oneOf(MODELS, t.model)
       const agent = typeof t.agent === 'string' ? t.agent.trim() : ''
       const check = typeof t.check === 'string' ? t.check.trim() : ''
+      const size = sizeFrom(t.size)
       return {
         title: (t.title ?? '').trim(),
         tier: (t.tier ?? '').replace(/^savvy-/, '').trim().toLowerCase(),
@@ -627,6 +633,7 @@ const cleanTasks = (tasks: ProgressInput['tasks']): PlannedTask[] | undefined =>
         ...(model ? { model } : {}),
         ...(agent ? { agent } : {}),
         ...(check ? { check } : {}),
+        ...(size ? { size } : {}),
       }
     })
 
@@ -1428,8 +1435,9 @@ const bareType = (type: string): string => type.replace(/^[^:]*:/, '')
 
 const isSavvy = (type: string): boolean => bareType(type).startsWith('savvy-')
 
+// A `-lean` worker is its tier with fewer tools: the same costume, gates and costs.
 const tierOf = (type: string): string => {
-  const t = bareType(type).replace(/^savvy-/, '').toLowerCase()
+  const t = bareType(type).toLowerCase().replace(/^savvy-/, '').replace(/-lean$/, '')
   return t in TIER_COLOR && isSavvy(type) ? t : 'other'
 }
 
@@ -2073,6 +2081,7 @@ const chipNote = (a: AgentRun, at: number): string => {
 const circuitTask = (p: PlannedTask, hints: ModelHints): CircuitTask => ({
   key: norm(p.title), title: p.title, after: p.after,
   tag: plannedName(p), color: colorOf(plannedTier(p)), model: plannedModel(p, hints), figure: plannedTier(p),
+  ...(p.size ? { size: p.size } : {}),
   ...(p.flowRound === undefined ? {} : { flowRound: p.flowRound }),
 })
 
@@ -2167,8 +2176,10 @@ const openedOf = (what: Opened, data: OpenedData, view: PaneView, W: number, at:
     const usage = view.usage ?? EMPTY_USAGE
     const tasks = circuitTasks(view)
     if (!isDrawable(tasks)) return null
-    const shared = { tasks, runs: circuitRuns(view, at), durations: data.durations }
-    const look = { ...figures(), clock: (time: number) => new Date(time).toLocaleTimeString(LOCALE[lang], { hour: '2-digit', minute: '2-digit', hour12: false }) }
+    const shared = { tasks, runs: circuitRuns(view, at), durations: data.durations, ...(data.ownDurations ? { ownDurations: data.ownDurations } : {}),
+      ...(data.sizeDurations ? { sizeDurations: data.sizeDurations } : {}) }
+    const look = { ...figures(), clock: (time: number) => new Date(time).toLocaleTimeString(LOCALE[lang], { hour: '2-digit', minute: '2-digit', hour12: false }),
+      day: (time: number) => new Date(time).toLocaleDateString(LOCALE[lang], { weekday: 'short' }) }
     const rows = [...(view.past ?? []), ...view.agents]
     if (what.kind === 'gantt') {
       const cost = wholeCost(flowTotals(view, rows, at))
@@ -2182,7 +2193,7 @@ const openedOf = (what: Opened, data: OpenedData, view: PaneView, W: number, at:
     const numbers = { ...(tokens === undefined ? {} : { tokens: fmtTokens(tokens) }), ...(cost === undefined ? {} : { cost: fmtCost(cost) }), ...(row && hasContext(row) ? { context: `${ctxOf(row)}%` } : {}) }
     const path = data.entry?.isFound ? pathOf(data.entry) : undefined
     const outside = new Set(roundsOf(view.course ?? NO_COURSE, tasks, shared.runs, at).outside)
-    const card = workerCard({ ...shared, worker: what.worker, phasesOf: run => (outside.has(run) ? undefined : path), trailOf: run => (run.worker === what.worker ? data.trail : undefined), numbers, ...(what.origin ? { openedFrom: what.origin } : {}) },
+    const card = workerCard({ ...shared, outside, worker: what.worker, phasesOf: run => (outside.has(run) ? undefined : path), trailOf: run => (run.worker === what.worker ? data.trail : undefined), numbers, ...(what.origin ? { openedFrom: what.origin } : {}) },
       W, { ...look, words: { ...circuitWords(), ...CARD_WORDS[lang] } }, moveAt)
     return card && { ...card, zones: [] }
   } catch {
@@ -2388,18 +2399,25 @@ const readTasks = async ($: EngineInterface): Promise<PlannedTask[]> => boardTas
 
 const isTaskOf = (tasks: PlannedTask[], title: string): boolean => tasks.some(t => norm(t.title) === norm(title))
 
-const keptCheck = (a: AgentRun, title: string): Pick<AgentRun, 'checkPassedAt' | 'checkOutOfSight' | 'checkChanges'> =>
+const sizeOf = (tasks: PlannedTask[], title: string): Size | undefined => tasks.find(t => norm(t.title) === norm(title))?.size
+
+const keptCheck = (a: AgentRun, title: string): Pick<AgentRun, 'checkPassedAt' | 'checkOutOfSight' | 'checkNotStarted' | 'checkChanges'> =>
   norm(a.description) === norm(title)
     ? { ...(a.checkPassedAt !== undefined ? { checkPassedAt: a.checkPassedAt } : {}),
       ...(a.checkOutOfSight ? { checkOutOfSight: true } : {}),
+      ...(a.checkNotStarted ? { checkNotStarted: a.checkNotStarted } : {}),
       ...(a.checkChanges !== undefined ? { checkChanges: a.checkChanges } : {}) } : {}
 
 // How many times a report is sent back for its check: after that it is delivered as not verified.
 const CHECK_RETURNS_MAX = 2
 
-// The row's task has a check and nothing says it passed, or that it ran where its outcome is not seen.
-const isCheckOwed = (a: AgentRun, title: string): boolean => norm(a.description) === norm(title) &&
-  a.checkPassedAt === undefined && !a.checkOutOfSight && (a.checkRefusals ?? 0) < CHECK_RETURNS_MAX
+// Why the task's check could not start at its last run. A check corrected since is another command: nothing is known of it.
+const whyNotStarted = (a: AgentRun, check: string): string | undefined =>
+  a.checkNotStarted?.check === check ? a.checkNotStarted.reason : undefined
+
+// The row's task has a check and nothing says it passed, that it ran where its outcome is not seen, or that it cannot start.
+const isCheckOwed = (a: AgentRun, title: string, check: string): boolean => norm(a.description) === norm(title) &&
+  a.checkPassedAt === undefined && !a.checkOutOfSight && whyNotStarted(a, check) === undefined && (a.checkRefusals ?? 0) < CHECK_RETURNS_MAX
 
 // What a resumed worker's row becomes under the title it was resumed with. A worker on a
 // task of the plan, sent a title that is no task, does a further attempt at its task: the row
@@ -2741,10 +2759,11 @@ async function recordRun($: EngineInterface, row: AgentRun & { endedAt: number }
   const status = row.codexStatus ? (await read($, usageReadings)).statuses[row.codexStatus] : undefined
   const sessionUsd = status ? codexCostOf(status.model || row.codexModel || tier, status.totalTokenUsage) ?? 0 : 0
   const countedUsd = status?.sessionId ? codexUsd[status.sessionId] ?? 0 : 0
+  const size = sizeOf(await readTasks($), row.description) ?? earlier?.sample.size
   const sample: RunSample = { at: earlier?.sample.at ?? row.endedAt, ms: (earlier?.sample.ms ?? 0) + Math.max(0, row.endedAt - row.startedAt),
     usd: (earlier?.sample.usd ?? 0) + row.costUsd + Math.max(0, sessionUsd - countedUsd),
     model: status?.model || row.codexModel || row.model, rounds: (earlier?.sample.rounds ?? 0) + 1,
-    sentBack: (earlier?.sample.sentBack ?? 0) + (row.checkRefusals ?? 0) }
+    sentBack: (earlier?.sample.sentBack ?? 0) + (row.checkRefusals ?? 0), ...(size ? { size } : {}) }
   for (let attempt = 0; attempt < STORE_TRIES; attempt++) {
     const held = await $.store.get('runs', { isVersioned: true })
     const next = withSample(runsFrom(held.value), tier, sample, earlier)
@@ -2854,6 +2873,10 @@ export const register: Register = (on, options) => {
                 },
                 agent: { type: 'string', description: "For tier `other`: the Agent call's `subagent_type`, shown as the task's tier." },
                 check: { type: 'string', description: "Exact command from the brief proving the task; the report is sent back until it passes after the last change. Omit if none or it takes more than a few minutes." },
+                size: {
+                  type: 'string',
+                  description: "S, M, L or XL: how much work, not how hard (the tier), never a time. S: one place, known cause, one check. M: a few files, clear way, tests. L: several parts or rounds of proof. XL: still to be understood, split it. Start from its backlog entry's or phase's size, if any.",
+                },
               },
               required: ['title', 'tier'],
             },
@@ -3124,18 +3147,19 @@ export const register: Register = (on, options) => {
       taskCheck = (await readTasks($)).find(t => norm(t.title) === norm(taskTitle))?.check
     } catch { observationFailed() }
     if ((e.tool as string) === HANDBACK_TOOL) {
-      if (taskCheck && checkErrors.get(agentId) !== taskStartedAt) {
+      const check = taskCheck
+      if (check && checkErrors.get(agentId) !== taskStartedAt) {
         try {
           let refused = false
           await update($, agents, list => {
             refused = false
             return list.map(a => {
-              if (a.agentId !== agentId || !isCheckOwed(a, taskTitle)) return a
+              if (a.agentId !== agentId || !isCheckOwed(a, taskTitle, check)) return a
               refused = true
               return { ...a, checkRefusals: (a.checkRefusals ?? 0) + 1 }
             })
           })
-          if (refused) return { deny: tr().checkRefusal(taskCheck) }
+          if (refused) return { deny: tr().checkRefusal(check) }
         } catch { observationFailed() }
       }
       const result = await next(e)
@@ -3185,10 +3209,14 @@ export const register: Register = (on, options) => {
           const at = await $.clock.now()
           const output = result.result
           const background = typeof output === 'object' && output !== null && 'backgroundTaskId' in output && !!output.backgroundTaskId
+          const reason = taskCheck && result.isError ? startFailure(taskCheck, result.text ?? (typeof output === 'string' ? output : '')) : undefined
+          const notStarted = taskCheck && reason !== undefined ? { check: taskCheck, reason } : undefined
           await update($, agents, list => list.map(a => a.agentId !== agentId || norm(a.description) !== norm(taskTitle) ? a : {
             ...a,
             checkPassedAt: !result.deny && !result.isError && !background && (a.checkChanges ?? 0) === changesAtStart ? at : undefined,
             checkOutOfSight: !result.deny && !result.isError && background && (a.checkChanges ?? 0) === changesAtStart ? true : undefined,
+            // A change of files meanwhile, or later, does not make the command start: only another run of the check says so.
+            checkNotStarted: notStarted,
           }))
         } catch { observationFailed() }
       }
@@ -3223,9 +3251,11 @@ export const register: Register = (on, options) => {
       const check = row && (await readTasks($)).find(t => norm(t.title) === norm(row.description))?.check
       if (!row || !check) return result
       const words = tr()
+      const notStarted = whyNotStarted(row, check)
       const status = checkErrors.get(e.agentId) === row.startedAt ? words.checkMissing : row.checkPassedAt !== undefined
         ? words.checkPassed(check, new Date(row.checkPassedAt).toLocaleTimeString(LOCALE[lang]))
-        : row.checkOutOfSight ? words.checkUnseen : words.checkMissing
+        : row.checkOutOfSight ? words.checkUnseen
+          : notStarted !== undefined ? words.checkNotStarted(check, notStarted) : words.checkMissing
       const returns = row.checkRefusals ? `; ${words.checkReturns(row.checkRefusals)}` : ''
       return { ...result, text: `${result.text}\n${status}${returns}` }
     } catch { return result }
@@ -3454,7 +3484,7 @@ export const register: Register = (on, options) => {
       asked = []
       return list.map(a => {
         if (a.agentId !== agentId || a.isHandedBack) return a
-        const isCheckAsked = check !== undefined && row !== undefined && isCheckOwed(a, row.description)
+        const isCheckAsked = check !== undefined && row !== undefined && isCheckOwed(a, row.description, check)
         const isCountAsked = !e.stop_hook_active && !a.isCountNudged && isCountOpen(a)
         asked = [...(isCheckAsked ? [tr().checkOwed(check)] : []), ...(isCountAsked ? [tr().closeCount(a.stepDone ?? 0, a.stepTotal ?? 0)] : [])]
         return asked.length === 0 ? a : { ...a, ...(isCountAsked ? { isCountNudged: true } : {}),

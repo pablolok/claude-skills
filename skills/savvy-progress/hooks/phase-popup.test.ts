@@ -252,3 +252,10 @@ test('the pointer of the frame below does not show beside the popup of another p
   expect(Number(x) + Number(w)).toBeGreaterThan(Number(start) + 2 * Number(side))
   expect(Number(y) + Number(h)).toBe(top)
 })
+
+for (const [lang, state, full] of [['en', 'to verify', 'Size XL'], ['it', 'da verificare', 'Taglia XL']] as const) test(`the size of a phase stands before its state, in full in the alternative text (${lang})`, () => {
+  const phases = PHASES.map((p): EntryPhase => (p.name === 'P2' ? { ...p, size: 'XL' } : p))
+  expect(said({ phase: 'P2' }, { phases, lang })).toEqual(['P2 Store them', `XL · ${state}`])
+  expect(popupOf({ phase: 'P2' }, { phases, lang }).alt).toBe(`P2 Store them · ${full} · ${state}`)
+  for (const W of [240, 340, 430]) expect(troubles(popupOf({ phase: 'P2' }, { phases, lang, W }).source, W)).toEqual([])
+})

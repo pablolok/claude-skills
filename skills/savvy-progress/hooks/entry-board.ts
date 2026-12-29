@@ -86,7 +86,7 @@ async function loadEntry(id: string, previous: EntryPanel | undefined, read: Rea
   }
   const texts = await readDocs(entry.docs, read)
   return {
-    snapshot: { id, isFound: true, title: entry.title, phases: entryPhases(entry, texts), next: nextEntriesIn(register.text, id, file) },
+    snapshot: { id, isFound: true, title: entry.title, ...(entry.size ? { size: entry.size } : {}), phases: entryPhases(entry, texts), next: nextEntriesIn(register.text, id, file) },
     paths: [...new Set([...paths, ...entry.docs])],
     before: spentFrom(entry.spent) ?? { unread: 'its Spent not understood' },
   }

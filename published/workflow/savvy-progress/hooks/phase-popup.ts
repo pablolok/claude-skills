@@ -1,10 +1,10 @@
 // The popup of the Gantt's line of phases: what a press on a stop says of its phase, or of those folded at an end, and
 // the buttons that open and close it. Pure, as the drawing it lies over.
-import type { EntryPhase, PhasePress } from '../types'
+import type { EntryPhase, EntrySize, PhasePress } from '../types'
 import { nameOf, pathOf } from './phases'
 import type { EntryWords, PhaseLine, Stand, Stopping } from './phases'
 import { COLOR, cut, num, rect, text, widthOf, wrapped } from './sketch'
-import type { TextLook } from './sketch'
+import type { TextLook, TimeWords } from './sketch'
 import { plainText } from './text'
 import type { Zone } from './zones'
 
@@ -58,8 +58,8 @@ const ABOUT_LINES = 5
 const FOOT_LINES = 2
 const FOLD_SHOWN = 8
 
-/** Lines of the box: `gap` is how far down the first is from the line above it. */
-type Block = { lines: string[]; look: TextLook; gap: number; states?: Stopping['state'][] }
+/** Lines of the box: `gap` is how far down the first is from the line above it, `size` stands before the states. */
+type Block = { lines: string[]; look: TextLook; gap: number; states?: Stopping['state'][]; size?: EntrySize }
 type Content = { tone: string; blocks: Block[]; alt: string }
 
 /** The parts side by side where they fit, else one under another. */
@@ -68,18 +68,21 @@ const footOf = (parts: string[], room: number): string[] => {
   return widthOf(whole, FOOT) <= room ? [whole].filter(Boolean) : parts.map(part => cut(part, room, FOOT))
 }
 
-const roomBeside = (states: readonly Stopping['state'][], room: number, words: PopupWords): number =>
-  room - states.reduce((most, state) => Math.max(most, widthOf(words.phaseState[state], STATE)), 0) - 10
+const stateText = (state: Stopping['state'], words: PopupWords, size?: EntrySize): string => [size, words.phaseState[state]].filter(Boolean).join(' · ')
+const roomBeside = (states: readonly Stopping['state'][], room: number, words: PopupWords, size?: EntrySize): number =>
+  room - states.reduce((most, state) => Math.max(most, widthOf(stateText(state, words, size), STATE)), 0) - 10
 
-const phaseContent = (phase: Stopping, isUnderWay: boolean, work: PhaseWork, room: number, words: PopupWords): Content => {
-  const { state, about = '', note = '' } = phase
+type Words = PopupWords & EntryWords & Pick<TimeWords, 'sized'>
+
+const phaseContent = (phase: Stopping, isUnderWay: boolean, work: PhaseWork, room: number, words: Words): Content => {
+  const { state, size, about = '', note = '' } = phase
   const name = plainText(nameOf(phase))
   const parts = [work.atWork ? words.workersBusy(work.atWork) : '', work.tasks ? words.tasksDelivered(work.delivered, work.tasks) : ''].filter(Boolean)
   // With nothing more to say of it, the label is all there is to read.
-  const title = wrapped(name, roomBeside([state], room, words), about ? TITLE_LINES : ABOUT_LINES, TITLE)
+  const title = wrapped(name, roomBeside([state], room, words, size), about ? TITLE_LINES : ABOUT_LINES, TITLE)
   const foot = isUnderWay ? footOf(parts, room) : wrapped(note, room, FOOT_LINES, FOOT)
-  return { tone: TONE[state], alt: [name, words.phaseState[state], about, isUnderWay ? parts.join(' · ') : note].filter(Boolean).join(' · '),
-    blocks: [{ lines: title, look: TITLE, gap: FIRST_LINE, states: [state] }, { lines: wrapped(about, room, ABOUT_LINES, ABOUT), look: ABOUT, gap: FIRST_LINE }, { lines: foot, look: FOOT, gap: FOOT_GAP }] }
+  return { tone: TONE[state], alt: [name, size && words.sized(size), words.phaseState[state], about, isUnderWay ? parts.join(' · ') : note].filter(Boolean).join(' · '),
+    blocks: [{ lines: title, look: TITLE, gap: FIRST_LINE, states: [state], size }, { lines: wrapped(about, room, ABOUT_LINES, ABOUT), look: ABOUT, gap: FIRST_LINE }, { lines: foot, look: FOOT, gap: FOOT_GAP }] }
 }
 
 const foldContent = (held: readonly Stopping[], room: number, words: PopupWords & EntryWords): Content => {
@@ -114,7 +117,7 @@ const boxMarkup = ({ x, y, w, h }: Box, at: number, tone: string): string => {
 export type PhasePopup = { markup: string; box: Box; alt: string }
 
 /** The popup of what was pressed, under its stop; none when that has no stop on the line. */
-export const phasePopup = ({ stands, bottom, currentX }: PhaseLine, pressed: PhasePress, work: PhaseWork, W: number, words: PopupWords & EntryWords): PhasePopup | undefined => {
+export const phasePopup = ({ stands, bottom, currentX }: PhaseLine, pressed: PhasePress, work: PhaseWork, W: number, words: Words): PhasePopup | undefined => {
   const stand = stands.find(s => isSame(s.press, pressed))
   const [phase] = stand?.held ?? []
   if (!stand || !phase) return undefined
@@ -123,10 +126,10 @@ export const phasePopup = ({ stands, bottom, currentX }: PhaseLine, pressed: Pha
   const top = bottom + DROP
   let y = top
   let written = ''
-  for (const { lines, look, gap, states = [] } of blocks) lines.forEach((line, i) => {
+  for (const { lines, look, gap, states = [], size } of blocks) lines.forEach((line, i) => {
     y += i ? LINE_H : gap
     const state = states[i]
-    written += text(textX, y, line, look) + (state ? text(textEnd, y, words.phaseState[state], { ...STATE, fill: TONE[state], end: 'end' }) : '')
+    written += text(textX, y, line, look) + (state ? text(textEnd, y, stateText(state, words, size), { ...STATE, fill: TONE[state], end: 'end' }) : '')
   })
   const box = { x: SIDE, y: top, w: W - 2 * SIDE, h: y + LAST_LINE - top }
   // The frame below has a pointer of its own, which would stand beside this one.

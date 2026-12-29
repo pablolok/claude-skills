@@ -13,7 +13,27 @@
  *
  * The format's own template (`BKLG-NNN`, letters) is never an entry. Pure functions: callers pass the text in.
  */
-import { DEFAULTS, WORDS, fieldName } from "./project.mjs";
+import { DEFAULTS, SIZE_FIELD, WORDS, fieldName } from "./project.mjs";
+
+export const UNKNOWN_SIZE = "?";
+export const SIZE_MEANINGS = Object.freeze({
+  S: "one place, a known cause, one check",
+  M: "a few files, a clear way, tests",
+  L: "several parts together or several rounds of proof",
+  XL: "work still to be understood. Propose to split it",
+  [UNKNOWN_SIZE]: "size not known yet",
+});
+
+/** A size token in its canonical form, or null if absent or invalid. */
+export function canonicalSize(token = "") {
+  const size = token.toUpperCase();
+  return Object.hasOwn(SIZE_MEANINGS, size) ? size : null;
+}
+
+/** The size at the start of an entry's field, before any comment. */
+export function entrySize(fields) {
+  return canonicalSize(fields[SIZE_FIELD]?.match(/^[^\s(—–]+/)?.[0]);
+}
 
 /** An open entry's heading: level 2 or 3, the id first. */
 const OPEN_HEADING = /^(#{2,3}) (BKLG-\d+)\b(?:\s+[—–-]\s+(.*))?/;
@@ -148,7 +168,7 @@ const FIELD = /^[-*]\s+\*\*([^*]+)\*\*\s*:\s*(.*)$/;
  * Summary to its first paragraph — and the GitHub mirror, comparing the cut body with itself, reported «up to date».
  */
 export function entryFields(block, config) {
-  const canonicalOf = new Map();
+  const canonicalOf = new Map([[SIZE_FIELD.toLowerCase(), SIZE_FIELD]]);
   for (const [canonical, own] of Object.entries(config?.fieldNames ?? {})) canonicalOf.set(own.toLowerCase(), canonical);
   const fields = {};
   let last = null;

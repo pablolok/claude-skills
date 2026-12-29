@@ -5,7 +5,7 @@ More than two named steps → one row per step:
 | | state |
 |---|---|
 | **P1** parse the import file | ✅ — the old parser already read 6 of 11 columns, extended |
-| **P2** preview the import | 🔎 — built, check invalid rows in the pending ledger |
+| **P2** preview the import (M) | 🔎 — built, check invalid rows in the pending ledger |
 | **P3** dedupe against existing rows | ⏳ half done; the fuzzy match is missing |
 | **P4** error report for the user | 📋 not started |
 | **P5** background job | ⛔ **dropped** — measured: the import takes 2 s, a job adds nothing |
@@ -20,6 +20,9 @@ More than two named steps → one row per step:
   state cell opens with the mark. A plain name, or a state in words, makes the row invisible — the entry's bar stays
   empty however many steps are done. After editing a table, check it is read:
   `node <skill>/scripts/dashboard.mjs --json` lists the entry's `phases`.
+- A phase may end its name with a size in parentheses, for example `**P2** preview the import (M)`.
+  The board reads a final `(S)`, `(M)`, `(L)`, `(XL)` or `(?)` as a separate `size` value, ignoring case.
+  Other parentheticals such as `(M4)` and `(all)` stay in the name. The size is optional.
 - **The `phase-tables` gate** (`node <skill>/scripts/phase-tables.mjs`) reads every open entry's card and own docs:
   a numbered list of three or more top-level steps with no phase row it can read fails the gate for an entry in
   progress, and is listed (not a failure) for one not started — the table is due when the work starts.

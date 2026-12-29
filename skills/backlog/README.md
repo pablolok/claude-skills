@@ -4,6 +4,9 @@ The project's work tracked in a file it owns — `BACKLOG.md` for the open entri
 closed ones, one doc folder per substantial piece of work, archived when its entry closes — with the gates that keep
 those documents honest and an optional two-way mirror to GitHub Issues.
 
+Entries can record a Size (`S`, `M`, `L`, `XL` or `?` when the size is unknown). The coherence gate requires a
+valid size for work in progress. The browser dashboard shows entry sizes and optional phase sizes.
+
 ## What gets installed
 
 | File | Role |
@@ -13,7 +16,7 @@ those documents honest and an optional two-way mirror to GitHub Issues.
 | `scripts/check-doc-refs.mjs` | Gate: links, `file:line` pointers and backticked paths resolve; entries cited as `[[BKLG-NNN]]` (or the project's `citation` form); every activity folder claimed by an open entry. |
 | `scripts/backlog-anchor.mjs` | Gate: an entry's declared architecture docs cite it, defect markers both ways (open → listed, closed → gone). |
 | `scripts/architecture-shape.mjs` | Gate: every stable architecture doc has its open-defects and contributions sections, and an owner cell per defect. |
-| `scripts/backlog-coherence.mjs` | Gate: an entry lives in one place — never open and closed at once, never twice in one register. |
+| `scripts/backlog-coherence.mjs` | Gate: an entry lives in one place and has a valid Size when in progress. Other open entries needing a Size are advisory. |
 | `scripts/closed-defects.mjs` | Gate: a defect row with a state says what the entry that closes it says (both directions). |
 | `scripts/phase-tables.mjs` | Gate: an entry in progress whose card or own doc lists three or more numbered steps has a phase table the dashboard reads; entries not started are listed, not failed. |
 | `scripts/related-docs.mjs` | Not a gate (always exit 0): the live docs that cite the entry being worked on or name a file a change touched — a post-commit hook's job. |
@@ -60,7 +63,7 @@ Everything has a default. A project that differs writes **.claude/backlog.json**
 | `pastPaths` | `BACKLOG-HISTORY.md`, any `archive/` | extra docs that describe the past (not checked for citations or pointers) |
 | `pathExceptions` | none | backticked paths that are legitimately not files of the repo, each with its reason |
 | `architectureExclusions` | none (the folder's `README.md` is always left out) | architecture docs that have no defects of their own, each with its reason |
-| `fieldNames` | the English names | the project's name for an entry field the scripts read: `Status`, `Priority`, `Added`, `Manual`, `Architecture`, `Doc`, `Summary`, `Spent`, `Issue`; and for the history line's close fields, `Done` and `Obsolete` (no gate parses them: the skill writes the close line under the project's name, e.g. `"Done": "Chiusa"`) |
+| `fieldNames` | the English names | the project's name for an entry field the scripts read: `Status`, `Priority`, `Size`, `Added`, `Manual`, `Architecture`, `Doc`, `Summary`, `Spent`, `Issue`; and for the history line's close fields, `Done` and `Obsolete` (no gate parses them: the skill writes the close line under the project's name, e.g. `"Done": "Chiusa"`) |
 | `words` | English | the words the gates look for in the documents (below) |
 | `citation` | `"wiki"` | how a document cites an entry (below) |
 | `github` | English labels and comment | what the GitHub mirror writes, and the register's Status/Priority words (below) |
@@ -225,7 +228,7 @@ What it reads, and how:
 | phases | phase-table rows in the card and its own docs (excluding `archive/`), with a bold phase name and a state opening with ✅ 🔎 ⏳/🔨 📋 ⛔. 🔎 counts toward the total and is shown separately from phases done. The current phase is the active one or, when none is active, the first one to verify. |
 | `Spent` | optional worker time and estimated cost recorded by a flow that measures it (`5 h 40 min · $148` or `45 min · $3.20`). Displayed on the register entry card. |
 | waits on / unblocks | the ids a `blocked` Status cites |
-| last touched | the newest commit whose **subject** names the id (an id only in the body is a mention) |
+| last touched, and the pane's "Working on now" | the newest commit of the entry: its **subject** names the id or, when the subject names none, it changed that entry's own documents and no other open entry's — the docs its `Doc` links (excluding `archive/`) and the files in their work folder, never the register. An id only in the body is a mention. |
 | next | not started, not blocked: what blocked entries wait on first, then priority, then the oldest `Added` — a hint; being cited is shown, not ranked (a tracker is cited by all it gathers) |
 
 ## Tests

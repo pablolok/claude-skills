@@ -189,7 +189,7 @@ test("open entries: the section is the project's `words.open`", () => {
 });
 
 // The same cases hold the reader of savvy-progress's panel, a plugin that cannot load this one's files.
-for (const { name, config, register, id, entry, docPaths, docTexts, phases, open } of REGISTER_CASES) {
+for (const { name, config, register, id, entry, docPaths, docTexts, phases, sizes, open } of REGISTER_CASES) {
   test(`a case shared with the panel's reader: ${name}`, () => {
     const settings = parseConfig(JSON.stringify(config ?? {}));
     const block = entryBlock(register, id);
@@ -206,6 +206,10 @@ for (const { name, config, register, id, entry, docPaths, docTexts, phases, open
       });
       const card = board.entries.find((candidate) => candidate.id === id);
       assert.deepEqual(card?.phases.map(({ name, label, state }) => ({ name, label, state })), phases);
+    }
+    if (sizes) {
+      const card = buildBoard({ backlog: register, history: "", config: settings }).entries.find((candidate) => candidate.id === id);
+      assert.deepEqual({ entry: card?.size ?? null, phases: card?.phases.map((phase) => phase.size ?? null) }, sizes);
     }
     if (open) assert.deepEqual(openEntries(register, settings).map(({ id, title, fields }) => ({
       id,

@@ -65,3 +65,101 @@ export const isChange = (tool: string, input: unknown): boolean => {
   }
   return false
 }
+
+// Why a failed run of the check never began: the shell found no such command, or the package runner no such script. Read
+// narrowly, for a real failure taken for this one would get a report through: what says it must stand where the shell or the
+// runner speaks, not anywhere in the output, and name the check's own command. In doubt it is an ordinary failure.
+const REASON_MAX = 160
+const COLORS = /\u001b\[[0-9;]*m/g
+const EXIT_CODE = /^(?:Error: )?Exit code (\d+)\s*/
+// What the Bash tool may add under the output, by itself.
+const TOOL_NOTE = /^Shell cwd was reset to /
+const SHELL_NOT_FOUND = ['126', '127']
+const CMD_NOT_FOUND = '9009'
+
+const cut = (reason: string): string => {
+  const chars = [...reason]
+  return chars.length > REASON_MAX ? `${chars.slice(0, REASON_MAX - 1).join('')}…` : reason
+}
+
+// A command as the shell names it back: no quotes, and no backslashes, which Bash takes away.
+const spoken = (text: string): string => normal(text.replace(/[\\'"]/g, ''))
+
+const runsOf = (check: string): string[] => {
+  const plain = unquoted(check)
+  const runs: string[] = []
+  let start = 0
+  for (const match of plain.matchAll(/&&|\|\||[;|&\n]/g)) {
+    runs.push(check.slice(start, match.index))
+    start = (match.index ?? 0) + match[0].length
+  }
+  return [...runs, check.slice(start)].map(spoken).filter(Boolean)
+}
+
+// What starts another command: variables set for it, a time limit, a shell given its script.
+const withoutLauncher = (run: string): string =>
+  withoutTimeLimit(run.replace(/^(?:(?:env|\w+=\S*) )+/, '')).replace(/^(?:\S*\/)?(?:ba|z|da)?sh(?:\.exe)?(?: -\w+)* /, '')
+
+const isOwnCommand = (check: string, name: string): boolean => {
+  const own = spoken(name)
+  return own !== '' && runsOf(check).flatMap(run => [run, withoutLauncher(run)]).some(run => run === own || run.startsWith(`${own} `))
+}
+
+// `bash: line 1: <command>: command not found`, `(eval):1: command not found: <command>`, `timeout: failed to run command
+// '<command>': …`: the shell's own line is the last one, and the exit code, not its wording, says what happened. A script's
+// line begins with the script's name. The code alone proves nothing: a program that ran may end with 127 too.
+const SHELL = /^(?:(?:.*[\\/])?-?(?:ba|z|da)?sh(?:\.exe)?|\(eval\)|timeout|env)(?::\d+)?$/
+const shellFailure = (check: string, lines: string[]): string | undefined => {
+  const line = lines[lines.length - 1] ?? ''
+  const [speaker = '', ...said] = line.split(': ')
+  const names = SHELL.test(speaker) ? said.map(part => /['‘](.+)['’]$/.exec(part)?.[1] ?? part)
+    : said.length === 1 && said[0] === 'command not found' ? [speaker] : []
+  return names.some(name => isOwnCommand(check, name)) ? line : undefined
+}
+
+// `'<command>' is not recognized as an internal or external command,` and one more line.
+const cmdFailure = (check: string, lines: string[]): string | undefined => {
+  const line = lines[lines.length - 2] ?? ''
+  const name = /^(['"])(.+?)\1 /.exec(line)?.[2]
+  return name !== undefined && isOwnCommand(check, name) ? line : undefined
+}
+
+// `<command>: The term '<command>' is not recognized as a name of a cmdlet, …`, wrapped, or under the line it points at. The
+// sentence is in the system's language; the quoted command and the word "cmdlet" are in those seen, English and Italian, and one
+// without them is read as an ordinary failure. It opens the output, with the command, or with the operator that calls it.
+const POWERSHELL = /^(\S.*?) ?: (?:Line \|.*?~ \| )?([^'":|]*(['"])(.+?)\3[^'":.]*\bcmdlet\b[^.]*)/i
+const POWERSHELL_LINES = 12
+const powershellFailure = (check: string, lines: string[]): string | undefined => {
+  const [, opening, sentence, , name] = POWERSHELL.exec(lines.slice(0, POWERSHELL_LINES).join(' ')) ?? []
+  return sentence !== undefined && name !== undefined && (opening === name || opening === '&') && isOwnCommand(check, name) ? sentence : undefined
+}
+
+// The runner's first line, when it finds no such script; the group is the script's name.
+const NO_SCRIPT: { runner: string; says: RegExp }[] = [
+  { runner: 'npm', says: /^npm (?:error|ERR!) missing script: "?([^"]+)"?$/i },
+  { runner: 'npm', says: /^Unknown command: "([^"]+)"$/ },
+  { runner: 'pnpm', says: /^ERR_PNPM_NO_SCRIPT Missing script: (\S+)$/ },
+  { runner: 'yarn', says: /^error Command "([^"]+)" not found\.$/ },
+  { runner: 'yarn', says: /^Usage Error: Couldn't find a script named "([^"]+)"\.$/ },
+  { runner: 'bun', says: /^error: Script not found "([^"]+)"$/ },
+]
+const RUNNER_PREAMBLE = /^(?:npm warn |yarn run v|warning )/i
+const runnerFailure = (check: string, lines: string[]): string | undefined => {
+  const line = lines.find(l => !RUNNER_PREAMBLE.test(l)) ?? ''
+  return NO_SCRIPT.some(({ runner, says }) => {
+    const script = says.exec(line)?.[1]
+    return script !== undefined && runsOf(check).map(withoutLauncher).some(run => run.startsWith(`${runner} `) && run.split(' ').includes(script))
+  }) ? line : undefined
+}
+
+/** One line saying why the check's own command could not start, from the error its run gave; undefined for any other failure. */
+export const startFailure = (check: string, error: string): string | undefined => {
+  const text = error.replace(COLORS, '').trim()
+  const code = EXIT_CODE.exec(text)
+  const lines = text.slice(code?.[0].length ?? 0).split('\n').map(normal).filter(line => line && !TOOL_NOTE.test(line))
+  const exit = code?.[1] ?? ''
+  const reason = SHELL_NOT_FOUND.includes(exit) ? shellFailure(check, lines)
+    : exit === CMD_NOT_FOUND ? cmdFailure(check, lines)
+      : powershellFailure(check, lines) ?? runnerFailure(check, lines)
+  return reason === undefined ? undefined : cut(reason)
+}

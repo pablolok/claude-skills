@@ -247,6 +247,53 @@ function overviewStubs(on, board: Partial<typeof SNAPSHOT.board>) {
   stubs(on, [], { exitCode: 0, stdout: JSON.stringify({ ...SNAPSHOT, board: { ...SNAPSHOT.board, ...board } }), stderr: '' })
 }
 
+function sizeStubs(on, entrySize: string, phaseSize: string) {
+  const [entry, next] = SNAPSHOT.board.entries
+  const phases = entry.phases.map((p) => p.name === 'P2' ? { ...p, size: phaseSize } : p)
+  const sizedEntry = { ...entry, size: entrySize, phases }
+  overviewStubs(on, { entries: [sizedEntry, next] })
+}
+
+test('the entry size is visible and included in the accessible text on its progress row', async ($, on) => {
+  sizeStubs(on, 'M', 'L')
+  await $.command.run({ command: 'backlog-dashboard', args: '' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'tab-progress' })
+  expect(await ui.find({ type: 'Text', text: /Size: M/ })).toBeDefined()
+  const row = (await ui.findAll({ type: 'Svg' })).find((d) => d.props.alt.startsWith('BKLG-002:'))
+  expect(row?.props.alt).toContain('Size: M')
+})
+
+test('a sized phase has a short desktop button label and a size in the track alt text', async ($, on) => {
+  sizeStubs(on, 'M', 'L')
+  await $.command.run({ command: 'backlog-dashboard', args: '' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ key: 'phase-BKLG-002-P2' })).props.label).toBe('◐ P2 (L)')
+  const track = (await ui.findAll({ type: 'Svg' })).find((d) => d.props.alt.startsWith('BKLG-002: 1/3 phases'))
+  expect(track?.props.alt).toContain('P2 · Size: L')
+})
+
+test('the Italian entry view labels entry and phase sizes Taglia', { options: { language: 'it' } }, async ($, on) => {
+  sizeStubs(on, 'M', 'L')
+  await $.command.run({ command: 'backlog-dashboard', args: '' })
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'entry-BKLG-002' })
+  expect(await ui.find({ type: 'Text', text: 'Taglia: M' })).toBeDefined()
+  expect((await ui.find({ key: 'phase-BKLG-002-P2' })).props.label).toContain('Taglia: L')
+  await ui.press({ key: 'phase-BKLG-002-P2' })
+  expect(await ui.find({ type: 'Text', text: 'Taglia: L' })).toBeDefined()
+})
+
+test('entries and phases with no size have no size label', async ($, on) => {
+  stubs(on, [])
+  await $.command.run({ command: 'backlog-dashboard', args: '' })
+  const ui = await $.ui.mount(PANE)
+  expect((await ui.find({ key: 'phase-BKLG-002-P2' })).props.label).toBe('◐ P2')
+  await ui.press({ key: 'entry-BKLG-002' })
+  expect((await ui.find({ key: 'phase-BKLG-002-P2' })).props.label).toBe('◐ P2 dedupe')
+  expect(await ui.find({ type: 'Text', text: /Size:/ })).toBeUndefined()
+})
+
 for (const surface of ['desktop', 'terminal'] as const) {
   test(`on ${surface}, a commit naming an entry wins over the first in progress`, async ($, on) => {
     overviewStubs(on, {

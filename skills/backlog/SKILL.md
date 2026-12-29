@@ -44,6 +44,7 @@ only requirement.
 ## BKLG-NNN — <title>          (or ### — the project's register decides the level)
 - **Status**: open | in-progress | blocked — <where it really stands>
 - **Priority**: high | medium | low
+- **Size**: S | M | L | XL | ? — <optional comment>
 - **Added**: YYYY-MM-DD
 - **Manual**: no | yes (<what a person must do by hand>)
 - **Architecture**: <doc.md>[#D<n>] — <what changes> | —
@@ -70,6 +71,17 @@ that start with `- **Field**:`; a value appended after a `·` is not seen).
   and before opening or closing an entry that carries a structural defect (`D<n>`).
 - **Spent** is the worker time and estimated cost so far, written only by a flow that measures it (`45 min · $3.20`
   under an hour). Never estimate it by hand or backfill it.
+
+**Size** describes the scope of the work. Never use a duration. Backlog sizing works on its own.
+The writer proposes a size and says it in the reply so the person can correct it.
+
+| Size | Work |
+|---|---|
+| S | One place, a known cause, one check |
+| M | A few files, a clear way, tests |
+| L | Several parts together or several rounds of proof |
+| XL | Still to be understood. Propose a split |
+| `?` | Size still unknown |
 
 ### `Status` carries the INTERNAL state, not just the word
 
@@ -158,15 +170,16 @@ running them outside a session (CI, git hooks), a register in another language, 
 
 1. **The next id**: `node <this skill's base directory>/scripts/next-id.mjs` prints it; read its control line and its
    warning before using the number (`references/gates.md`).
-2. **Keep the entry lean** — the format's fields plus a 1–2 line Summary. Context, the real fix, acceptance and
-   progress go in the **Doc**. From a one-liner, infer the rest from the code and the conversation and write a
-   concrete plan — no placeholders. A temporary patch just shipped: its commit and why it isn't the real fix.
+2. **Keep the entry lean** — the format's fields, including a proposed Size, plus a 1–2 line Summary. Context,
+   the real fix, acceptance and progress go in the **Doc**. From a one-liner, infer the rest from the code and
+   the conversation and write a concrete plan — no placeholders. A temporary patch just shipped: its commit
+   and why it isn't the real fix.
 3. **Doc folder**: pick the type, create `<type>/<name>/<file>.md` in the backlog folder with the plan, link it
    from `- **Doc**:` — always a **file**, never the folder: the dashboard reads every Doc link as a file, and one
    folder link breaks the whole register (`EISDIR`). A shape change carries its target shape and acceptance from
    the start.
 4. Insert the entry at the TOP of `## Open` (the project's `words.open`). Don't touch other entries.
-5. Confirm the new id + one-line summary; **say the Manual step out loud**. Commit only in a commit flow or when
+5. Confirm the new id, one-line summary and Size. **Say the Manual step out loud**. Commit only in a commit flow or when
    asked, in the project's commit format (its CLAUDE.md or AGENTS.md, its recent `git log`); with none,
    `docs(backlog): add BKLG-NNN — <title>`.
 6. Mirror (if on): `upsert-issue BKLG-NNN --execute`.
@@ -180,15 +193,17 @@ the highest-priority item, anything in a pending ledger. Full entries only when 
 
 1. Read the entry and its Doc in full. Restate plan + acceptance in one line; confirm scope if it is large or
    ambiguous.
-2. Status → `in-progress — <first step>`; in the same change, turn a doc's list of three or more steps into the
-   phase table and run `phase-tables` — a table left for the close is a register that hides the progress; mirror.
+2. Status → `in-progress — <first step>`. Fill in a missing or invalid Size. In the same change, turn a doc's
+   list of three or more steps into the phase table and run `phase-tables` — a table left for the close is a
+   register that hides the progress; mirror.
 3. Implement with the project's own workflow (its CLAUDE.md, its planning and code-review skills). Keep Status and
    the phase table moving as steps land. When the user asks for an orchestrated delivery flow (`savvy-flow`, where
    installed), use the phase under way as its plan and have the flow update the row, Status and `Spent` once, when
    the phase ends.
 4. **Verify** the way the preamble / CLAUDE.md says (build, tests, probes, a look at the result). What cannot run
    now goes in the pending ledger in the same change.
-5. Commit; a user-visible change also goes to the project's changelog if it keeps one.
+5. Commit; a user-visible change also goes to the project's changelog if it keeps one. Every commit of a tracked
+   change names its entry in the **subject**, in the form the project's log uses; an id only in the body is a mention.
 6. **Close** — read `references/closing.md` and follow it: the entry leaves `## Open`, one history line in the
    project's declared form at the top of `BACKLOG-HISTORY.md`, the doc folder archived (check the filesystem, not just
    the entry), the declared `Architecture` updated, the mirror closed, the gates run. ⛔ Only when its pending lines

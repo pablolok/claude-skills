@@ -54,7 +54,7 @@ const frameOf = (source: string) => {
 
 test('the card says the entry, how many phases are done, when this one ends and what the entry cost', () => {
   const texts = textsOf(sourceOf())
-  for (const said of ['Order desk', 'BKLG-001', 'Phases', '1 of 4', 'Phase ends', '08:16', 'Entry cost', '$148']) expect(texts).toContain(said)
+  for (const said of ['Order desk', 'BKLG-001', 'Phases', '1 of 4', 'Phase ends', '08:20–08:40', 'Entry cost', '$148']) expect(texts).toContain(said)
   for (const gone of ['Orchestrator', 'Opus 5.6 · high', 'Delivered', 'Plan ends', '9.40 $']) expect(texts).not.toContain(gone)
 })
 
@@ -177,7 +177,7 @@ for (const W of WIDTHS) test(`at ${W} px the frame holds the phase's heading and
   const held = labelsOf(source).filter(l => l.y > frame.top && l.y < frame.bottom)
   expect(Math.abs(frame.pointsAt - discsOf(source, RINGED)[0]!)).toBeLessThan(.2)
   expect(Math.abs(stopX - frame.pointsAt)).toBeLessThan(.2)
-  for (const said of ['P3 Check them', 'now', '08:16', 'Export']) expect(held.map(l => l.text)).toContain(said)
+  for (const said of ['P3 Check them', 'now', '08:21', 'Export']) expect(held.map(l => l.text)).toContain(said)
   expect(textsOf(source)).not.toContain('Plan over time')
   for (const l of held) expect([l.text, l.x >= 9 && l.r <= W - 9]).toEqual([l.text, true])
   for (const bar of dashedOf(source)) expect(bar.x + bar.w).toBeLessThanOrEqual(W - 9)
@@ -257,7 +257,7 @@ test('in Italian its words are Italian', () => {
 })
 
 test('the alternative text names the entry, the count and the phase under way', () => {
-  expect(drawn().alt).toBe('BKLG-001 Order desk: Phases 1 of 4, Phase ends 08:16, Entry cost $148, 1 to verify · P3 Check them · 2 → 3')
+  expect(drawn().alt).toBe('BKLG-001 Order desk: Phases 1 of 4, Phase ends 08:20–08:40, Entry cost $148, 1 to verify · P3 Check them · 2 → 3')
 })
 
 const LONG = 'MOVE EVERY ORDER OF THE WAREHOUSE TO THE NEW MODEL, THEN CHECK THE WIDGETS AND THE LABELS ONE BY ONE'
@@ -354,4 +354,19 @@ test('entries whose titles start alike can be told apart in a narrow panel, and 
   const words = textsOf(source).join(' ')
   for (const { title } of rows) expect(words.split(title.slice(-8))).toHaveLength(3)
   expect(troubles(source, 340)).toEqual([])
+})
+
+for (const lang of ['en', 'it'] as const) test(`the entry's size stands beside its id, in full in the alternative text (${lang})`, () => {
+  const full = lang === 'en' ? 'Size L' : 'Taglia L'
+  for (const W of WIDTHS) {
+    const { source, alt, height } = drawn({ size: 'L' }, W, {}, LOOKS[lang])
+    expect(textsOf(source)).toContain('BKLG-001 · L')
+    expect(alt).toContain(`BKLG-001 Order desk: ${full}, `)
+    expect(height).toBe(drawn({}, W, {}, LOOKS[lang]).height)
+    expect(troubles(source, W)).toEqual([])
+  }
+})
+
+test('the phase the flow names with its size is that phase', () => {
+  expect(frameOf(sourceOf({ current: 'P5 (M)' }))?.pointsAt).toBe(310)
 })

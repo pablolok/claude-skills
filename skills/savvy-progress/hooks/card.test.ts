@@ -148,27 +148,29 @@ test('the timeline has a lane per task of the worker, its estimate, and the task
   const lanes = labelsOf(source).filter(l => l.x > 30 && l.x < 34 && l.y > 330).map(l => l.text)
   expect(lanes).toEqual(['Orders', 'Check', 'after this: End'])
   expect(texts).toContain('also waits for 2')
-  // Check ends at +6, End ten minutes later.
+  // Check ends at +6; End starts five minutes after and takes ten.
   expect(texts).toContain('ends ~08:06 · in 6 min')
-  expect(texts).toContain('ends ~08:16')
-  expect(texts).not.toContain('08:16 estimate')
+  expect(texts).toContain('ends ~08:21')
+  expect(texts).not.toContain('08:21 estimate')
   expect(texts).toContain('07:45')
   const [rest, next] = dashedOf(source)
-  expect(isNear(rest!.x + rest!.w, next!.x)).toBe(true)
+  expect(isNear(next!.x - rest!.x - rest!.w, rest!.w * 5 / 6)).toBe(true)
   expect(isNear(next!.w, rest!.w * 10 / 6)).toBe(true)
 })
 
-for (const lang of ['en', 'it'] as const) for (const W of WIDTHS) test(`${lang} at ${W} px: each card lane has its own whole end or blocker`, () => {
+// From this width on the title of the late task and all that is said of its end fit in one line.
+const LATE_FITS = { en: 430, it: 900 }
+for (const lang of ['en', 'it'] as const) for (const W of WIDTHS) test(`${lang} at ${W} px: each card lane has its own whole end`, () => {
   const tasks = [task('Count all warehouse orders'), task('Export all warehouse orders', [1, 3]), task('Repair all warehouse orders'), task('Publish all warehouse orders', [3])]
   const runs = [run('a', 'Count all warehouse orders'), run('b', 'Repair all warehouse orders', { startedAt: AT - 20 * MIN })]
   const onTime = sourceOf({ tasks, runs, worker: 'a', trailOf: () => undefined }, W, LOOKS[lang])
   const overdue = sourceOf({ tasks, runs, worker: 'b', trailOf: () => undefined }, W, LOOKS[lang])
-  const [end, late, after] = lang === 'it' ? ['fine ~08:06 · tra 6 min', 'più lungo del solito', 'dopo il 3'] : ['ends ~08:06 · in 6 min', 'longer than usual', 'after 3']
+  const [end, lateEnd, next, late] = lang === 'it' ? ['fine ~08:06 · tra 6 min', 'fine ~08:10 · tra 10 min', 'fine ~08:25', 'più lungo del solito · ']
+    : ['ends ~08:06 · in 6 min', 'ends ~08:10 · in 10 min', 'ends ~08:25', 'longer than usual · ']
 
-  expect(textsOf(onTime)).toContain(end)
-  expect(textsOf(onTime)).toContain(after)
-  expect(textsOf(overdue).filter(t => t === late || t === after)).toEqual([late, after, after])
-  expect(textsOf(overdue).filter(t => t.includes('~'))).toEqual([])
+  expect(textsOf(onTime).filter(t => t.includes('~'))).toEqual([end, next])
+  // Half of its 20 minutes again; that it is late is said where its title keeps its room.
+  expect(textsOf(overdue).filter(t => t.includes('~'))).toEqual([W < LATE_FITS[lang] ? lateEnd : `${late}${lateEnd}`, next, next])
   expect(dashedOf(overdue)).toHaveLength(3)
   expect([...troubles(onTime, W), ...troubles(overdue, W)]).toEqual([])
   expect(Math.max(onTime.length, overdue.length)).toBeLessThanOrEqual(SOURCE_LIMIT)
@@ -194,16 +196,18 @@ test('the now line crosses each bar and no title', () => {
 
 test('letters stand at the start of each run and at its end', () => {
   const xs = [...sourceOf().matchAll(/<g transform="translate\(([\d.]+),[\d.]+\)"><rect x="0" y="0" width="13" height="10" fill="(#\w+)"/g)].map(([, x, fill]) => [Number(x), fill])
-  // 15 minutes behind and 16 ahead over 398 px.
-  const x = (minute: number) => 16 + (minute + 15) / 31 * 398
+  // 15 minutes behind and 21 ahead over 398 px.
+  const x = (minute: number) => 16 + (minute + 15) / 36 * 398
   expect(xs.map(([, fill]) => fill)).toEqual(['#f2f4f8', '#4fd69c', '#f2f4f8'])
   for (const [i, minute] of [-15, -5, -4].entries()) expect(isNear(xs[i]![0] as number, x(minute))).toBe(true)
 })
 
-test('rounds of one task share a lane, and a failed one is estimated again from now', () => {
+test('rounds of one task share a lane, and a failed one is estimated again after now', () => {
   const source = sourceOf({ tasks: PLAN.slice(0, 1), runs: [run('a', 'Orders', { ...done(-15, -9), isLive: false }), run('a', 'Orders', { ...done(-6, -2), state: 'failed', round: 2 })], trailOf: () => undefined })
   expect(textsOf(source).filter(t => t === 'Orders')).toHaveLength(2)
-  expect(isNear(dashedOf(source)[0]!.x, present(source)[0]!.x)).toBe(true)
+  // It starts in five minutes and takes ten.
+  const [again] = dashedOf(source)
+  expect(isNear(again!.x - present(source)[0]!.x, again!.w / 2)).toBe(true)
 })
 
 test('a worker that runs with nobody waiting for it is free after', () => {
@@ -407,12 +411,15 @@ test('its small stops have the shape and the color of their states, the one unde
     [5, '#3aa97c', undefined, false], [5, '#08201c', '#b79cff', false], [6, '#12304a', '#8fc4ff', false], [5, '#08201c', '#6f7f86', true], [5, '#08201c', '#6f7f86', true]])
 })
 
-test('with more than seven phases the place is said in words instead', () => {
-  expect(smallOf(withPath(pathWith(7, 2)))).toHaveLength(7)
-  const source = withPath(pathWith(8, 2))
-  expect(smallOf(source)).toEqual([])
-  expect(textsOf(source)).toEqual(expect.arrayContaining(['3 of 8', 'P3 Step 3']))
-  expect(textsOf(withPath(pathWith(8, 2), 430, LOOKS.it))).toEqual(expect.arrayContaining(['Fase', '3 di 8']))
+test('more than seven phases keep their stops where the whole name fits beside them, and are said in words where it does not', () => {
+  const long = { label: 'Every order of the shop goes to its warehouse' }
+  const wide = withPath(pathWith(8, 2, long), 900)
+  expect(smallOf(wide)).toHaveLength(8)
+  expect(textsOf(wide)).toContain('P3 Every order of the shop goes to its warehouse')
+  const narrow = withPath(pathWith(8, 2, long))
+  expect(smallOf(narrow)).toEqual([])
+  expect(textsOf(narrow)).toContain('3 of 8')
+  expect(textsOf(withPath(pathWith(8, 2, long), 430, LOOKS.it))).toEqual(expect.arrayContaining(['Fase', '3 di 8']))
 })
 
 test('where the stops leave the name too little room the place is said in words', () => {
@@ -447,4 +454,28 @@ test('only the runs that have the entry\'s phases show one', () => {
 for (const lang of ['en', 'it'] as const) for (const W of WIDTHS) test(`${lang} at ${W} px: a phase of any length keeps inside the card`, () => {
   const long = { label: 'Every <order> of the shop goes to its warehouse '.repeat(3), about: 'Each order has a row & its own time. '.repeat(20) }
   for (const n of [1, 7, 47]) expect([n, troubles(withPath(pathWith(n, n - 1, long), W, LOOKS[lang]), W)]).toEqual([n, []])
+})
+
+// ---------------------------------------------------------------------------
+// The size of the task.
+
+const sizedCard = (size: 'M' | undefined, W: number, over: Partial<CircuitRun> = {}, look = LOOK) =>
+  workerCard(input({ tasks: PLAN.map(t => ({ ...t, size })), runs: [FIRST, OTHER, { ...NOW, ...over }] }), W, look, AT)!
+
+test('the size of the task stands beside the tier, its name in full in the alternative text', () => {
+  for (const W of WIDTHS) expect(textsOf(sizedCard('M', W).source)).toContain('3 · heavy · M')
+  expect(sizedCard('M', 430).alt).toBe('A · Check · Size M · at work · 1/3')
+  expect(sizedCard('M', 430, {}, LOOKS.it).alt).toContain('Taglia M')
+})
+
+test('of a task with no size the card says none', () => {
+  const { source, alt } = sizedCard(undefined, 430)
+  expect(textsOf(source)).toContain('3 · heavy')
+  expect(alt).toBe('A · Check · at work · 1/3')
+})
+
+test('where there is no room for all three the model stays as it is and the size goes', () => {
+  const wordy = { tag: 'codex-terra', model: 'Codex · Terra 6.1 · medium' }
+  expect(sizedCard('M', 240, wordy).source).toBe(sizedCard(undefined, 240, wordy).source)
+  expect(textsOf(sizedCard('M', 430, wordy).source)).toEqual(expect.arrayContaining(['3 · codex-terra · M', 'Codex · Terra 6.1 · medium']))
 })

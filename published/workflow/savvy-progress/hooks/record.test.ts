@@ -137,10 +137,30 @@ test('a stored value that is no record of runs gives none', () => {
   expect(runsFrom({ light: [sample(), { at: 'x' }, null], heavy: 'x' })).toEqual({ light: [sample()], heavy: [] })
 })
 
-test("this flow's finished tasks count once each: a recorded one as recorded, the rounds of another as one task", () => {
-  const sample: RunSample = { at: 5, ms: 100, usd: 1, model: 'x', rounds: 1, sentBack: 0 }
-  const recorded = { orders: { tier: 'careful', sample, runs: ['w1@0'] } }
-  const finished = [{ title: 'orders', tier: 'careful', ms: 100 }, { title: 'export', tier: 'light', ms: 20 }, { title: 'export', tier: 'light', ms: 30 }]
-  expect(flowDurations({ careful: [sample] }, recorded, finished)).toEqual({ careful: [100], light: [50] })
-  expect(flowDurations({}, {}, [])).toEqual({})
+test('samples written before there were sizes are good as they are, and one with an unknown size keeps its time', () => {
+  const old = { light: [sample(), sample({ at: 2, size: 'M' })] }
+  expect(runsFrom(old)).toEqual(old)
+  expect(runsFrom({ light: [{ ...sample(), size: 'huge' }] })).toEqual({ light: [sample()] })
+})
+
+test('the tasks that had a size are told by size too, each once: the others\', the recorded ones and those only finished', () => {
+  const mine = sample({ at: 50, ms: 100, size: 'L' })
+  const others = [sample({ at: 5, ms: 70, size: 'L' }), sample({ at: 6, ms: 80 })]
+  const finished = [{ title: 'orders', tier: 'careful', ms: 90, endedAt: 50, size: 'L' as const }, { title: 'export', tier: 'light', ms: 20, endedAt: 60, size: 'S' as const }]
+  expect(flowDurations({ careful: [...others, mine] }, { orders: { tier: 'careful', sample: mine, runs: ['w1@0'] } }, finished))
+    .toEqual({ durations: { careful: [70, 80] }, ownDurations: { careful: [100], light: [20] }, sizeDurations: { L: [70, 100], S: [20] } })
+})
+
+test("this flow's tasks are apart from the others' and count once each: a recorded one as recorded, the rounds of another as one task", () => {
+  const [mine, other] = [sample({ at: 50, ms: 100 }), sample({ at: 5, ms: 70 })]
+  const recorded = { orders: { tier: 'careful', sample: mine, runs: ['w1@0'] } }
+  const finished = [{ title: 'orders', tier: 'careful', ms: 90, endedAt: 50 }, { title: 'export', tier: 'light', ms: 20, endedAt: 60 }, { title: 'export', tier: 'light', ms: 30, endedAt: 80 }]
+  expect(flowDurations({ careful: [other, mine] }, recorded, finished)).toEqual({ durations: { careful: [70] }, ownDurations: { careful: [100], light: [50] } })
+  expect(flowDurations({}, {}, [])).toEqual({ durations: {}, ownDurations: {} })
+})
+
+test("this flow's tasks come in the order they ended, also one done again and one the list no longer has", () => {
+  const recorded = { again: { tier: 'light', sample: sample({ at: 10, ms: 1 }), runs: ['w1@0', 'w1@60'] }, cleared: { tier: 'light', sample: sample({ at: 40, ms: 2 }), runs: ['w2@0'] } }
+  const finished = [{ title: 'new', tier: 'light', ms: 3, endedAt: 60 }, { title: 'again', tier: 'light', ms: 1, endedAt: 90 }]
+  expect(flowDurations({}, recorded, finished).ownDurations).toEqual({ light: [2, 3, 1] })
 })

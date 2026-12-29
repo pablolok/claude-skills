@@ -34,33 +34,50 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 - **Codex run**: [[BKLG-004]] P1 — a relay's Codex has no computer use, browser or connected apps, and fewer of its commands fail
 - **Desktop session**: [[BKLG-002]] P1 — a worker whose check has not passed gets its report back, at most twice, then runs it
 - **Codex run**: [[BKLG-001]] P6 — the card of a relay shows what its Codex session did
+- **Real panel**: [[BKLG-010]] P1 — in a real flow the Gantt's rows follow one another as the workers do, the end is a range, and a worker
+  past its usual time keeps an end that does not slide at every look
+- **Real panel**: [[BKLG-010]] P2 — a task planned with a size shows it in the Gantt and on the card, in a project with a backlog and in one without
+- **Dashboard**: [[BKLG-010]] P3 — sizes show in the pane and on the web page; in another project, after its update, the gate names the entries with none
+- **Desktop session**: [[BKLG-007]] — a check that cannot start reaches the orchestrator at once, with the reason
+- **Real flows**: [[BKLG-009]] P1 — returns and defects of the lean Careful and Heavy are no more than before, and their cost is lower
 
 ## Open
 
-## BKLG-009 — savvy-flow: the same work for fewer tokens
+## BKLG-010 — savvy-flow, savvy-progress and backlog: times that hold, and a size for each task
 
-- **Status**: open — wanted by the owner on 2026-12-29, next once the work under way is published
+- **Status**: in-progress — design agreed with the owner on 2026-12-29; all three phases are built and tested, to publish and then to see in a real flow
 - **Priority**: high
+- **Size**: L — three plugins, tried on past plans
 - **Added**: 2026-12-29
 - **Manual**: no
 - **Architecture**: —
-- **Doc**: —
-- **Summary**: measured on one long session, about $141 at list prices: the orchestrator 57%, eight Careful runs 41%, the relays 3%. Most
-  of it is context read again at every turn: 277k tokens on average for the orchestrator, 77k at the start of a Careful against 17k for a
-  relay, whose tools are few.
-  **Limit set by the owner: workers must not work worse.** Model, effort, quality skills, checks and review stay as they are.
-  1. A Careful and a Heavy with the tools for files, shell, skills and web, beside today's full ones, which stay for work through a
-     connected tool: of 759 Careful runs on this machine, 94 used a connected editor, so nothing is taken away. In doubt, the full one.
-  2. Long command output goes to a file and the worker reads totals and failures first, the rest when it needs it; code is read as now.
-  3. The parts of `SKILL.md` that few flows use move to `references/`, read when they apply; no rule is lost. It makes room for [[BKLG-007]].
-  4. One backlog entry per session, proposed at an entry's close.
+- **Doc**: [spec.md](features/times-and-sizes/spec.md)
+- **Summary**: the Gantt starts every ready task at once, uses the usual time of all projects and leaves out the pauses, so on past plans
+  the work took about twice as long. The times follow the flow at hand and the end is a range. Each task gets a size (S, M, L, XL):
+  from the entry or the phase where the project has a backlog, from the orchestrator where it has none.
+- **Spent**: 36 min · $20.9
+
+## BKLG-009 — savvy-flow: the same work for fewer tokens
+
+- **Status**: in-progress — P1, the lean Careful and Heavy, is written and tried on 2026-12-29, to publish; P2, the output of commands, is next
+- **Priority**: high
+- **Size**: L — four parts, each with its trial
+- **Added**: 2026-12-29
+- **Manual**: no
+- **Architecture**: —
+- **Doc**: [spec.md](features/leaner-workers/spec.md)
+- **Summary**: most of what a flow spends is context read again at every turn, and much of it is never used. Leaner workers (the
+  session's connected tools left out where the task needs none), long command output kept in files, the skill's rare parts in references, one
+  entry per session. **Limit set by the owner: workers must not work worse**: model, effort, quality skills, checks and review stay as
+  they are. The measures and the trials are in the doc.
 - **Acceptance**: each point is tried alone, on the same tasks before and after, and kept only if the checks pass, returns and defects found
   in review do not rise, and the cost falls. One that makes the work worse is taken back.
 
 ## BKLG-008 — backlog: the skill says that a commit names its entry in the subject
 
-- **Status**: open — wanted by the owner on 2026-12-29, to take after the work under way
+- **Status**: in-progress — written and tested on 2026-12-29, to publish: the rule is one line of the skill, and a commit with no id in its subject counts for the one entry whose documents it changed
 - **Priority**: medium
+- **Size**: S
 - **Added**: 2026-12-29
 - **Manual**: no
 - **Architecture**: —
@@ -72,8 +89,9 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 ## BKLG-007 — savvy-flow: a task's check is run once before a worker gets it
 
-- **Status**: open — wanted by the owner on 2026-12-29, to take after the work under way
+- **Status**: in-progress — written and tested on 2026-12-29, to publish: the orchestrator runs a new check once before the worker, and the panel tells it when a check could not start
 - **Priority**: medium
+- **Size**: M
 - **Added**: 2026-12-29
 - **Manual**: no
 - **Architecture**: —
@@ -83,11 +101,13 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
   "Progress bar" and "Preflight a recipe before its brief" (section 4) gain one rule: take the command from the project's own scripts and run
   it once on the unchanged tree before sending it to the bar. It must pass there, or fail only for the behaviour the task adds; a failure
   of the setup (a missing environment, a runner that does not load the config) means the command is wrong. Patch version.
+- **Spent**: 25 min · $10.5
 
 ## BKLG-006 — savvy-flow and savvy-progress: a long flow works in rounds
 
 - **Status**: in-progress — design approved by the owner on 2026-12-29; P1, the circuit, and P2, the rule, are shipped in savvy-progress 1.39.0 and savvy-flow 2.8.0, and P3, the list and the Gantt, in savvy-progress 1.40.0; all to see in a real flow
 - **Priority**: high
+- **Size**: L — circuit, list, Gantt and the rule
 - **Added**: 2026-12-29
 - **Manual**: yes (look at the rounds in the real panel, during a long flow)
 - **Architecture**: —
@@ -101,6 +121,7 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 - **Status**: open — wanted by the owner on 2026-12-29, after P2 of [[BKLG-004]]
 - **Priority**: medium
+- **Size**: M
 - **Added**: 2026-12-29
 - **Manual**: yes (look at the marks on a worker's card)
 - **Architecture**: —
@@ -115,6 +136,7 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 - **Status**: in-progress — design approved on 2026-12-29; P1, the link, is proven in a command-line session; P2, the panel, is shipped in savvy-progress 1.37.0, its Gantt with no entry named in 1.38.0, and P2b, a phase in detail and a worker's steps, in 1.40.0; all to see in the real panel; P3, the trial, comes after [[BKLG-006]]
 - **Priority**: medium
+- **Size**: L — three plugins and a trial
 - **Added**: 2026-12-28
 - **Manual**: yes (look at the panel during the trial of P3)
 - **Architecture**: —
@@ -128,6 +150,7 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 - **Status**: open — wanted by the owner on 2026-12-28; its data starts with P6 of [[BKLG-001]]
 - **Priority**: medium
+- **Size**: M
 - **Added**: 2026-12-28
 - **Manual**: no
 - **Architecture**: —
@@ -141,6 +164,7 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 - **Status**: in-progress — design written on 2026-12-28; P1, the check, is proven in a command-line session and shipped in savvy-progress 1.35.0 and savvy-flow 2.6.0; the tester is on by default and the orchestrator decides which tasks get one (owner's call)
 - **Priority**: medium
+- **Size**: L — a check, a tester and a trial
 - **Added**: 2026-12-28
 - **Manual**: yes (judge the trial of P4)
 - **Architecture**: —
@@ -152,6 +176,7 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 - **Status**: in-progress — design approved on 2026-12-28; P1 (history) shipped in savvy-progress 1.32.0. P2 (the Circuit view) shipped in 1.33.0, P3 (movement) in 1.34.0; P3b (smooth movement, the egg) and P6 (worker card and Gantt) are shipped in 1.35.0; none yet checked in the real panel; P4 is next here
 - **Priority**: medium
+- **Size**: XL — split in phases; P4 and P5 are still to be understood
 - **Added**: 2026-12-28
 - **Manual**: yes (look at the view in the real panel, in the desktop app, during a real flow)
 - **Architecture**: —

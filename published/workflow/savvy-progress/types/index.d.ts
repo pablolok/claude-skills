@@ -34,8 +34,13 @@ export type RelayMark = { seq: number; open: { seq: number; action: OpenAction }
 /** An action Codex reports; `seq` counts them within a session. */
 export type RelayAction = { seq: number; kind: 'cmd' | 'edit'; what: string; paths: string[]; from: number; to?: number; failed?: boolean }
 
+/** How much work a task holds, not how hard it is (its tier). */
+export type Size = 'S' | 'M' | 'L' | 'XL'
+/** The size of a backlog entry or of a phase, where `?` says that it is not known. */
+export type EntrySize = Size | '?'
+
 /** How long a task took over all its attempts (`rounds` counts them), and what it cost. No title, path or project name is in it. */
-export type RunSample = { at: number; ms: number; usd: number; model: string; rounds: number; sentBack: number }
+export type RunSample = { at: number; ms: number; usd: number; model: string; rounds: number; sentBack: number; size?: Size }
 export type Runs = Record<string, RunSample[]>
 /** A task already in the store: its sample there, to find it again, and the runs counted in it. */
 export type RecordedTask = { tier: string; sample: RunSample; runs: string[] }
@@ -56,6 +61,7 @@ export type PlannedTask = {
   /** For tier `other`: the agent type the task runs as. */
   agent?: string
   check?: string
+  size?: Size
   /** The number of the flow's round it is in: the last whose call held it. None in a flow with no rounds, or from before its first. */
   flowRound?: number
 }
@@ -103,6 +109,7 @@ export type EntryPhase = {
   name: string
   label: string
   state: PhaseState
+  size?: EntrySize
   /** What it delivers: the other cells of its row, as plain text. */
   about?: string
   /** What its state cell says after the mark, as plain text. */
@@ -123,6 +130,7 @@ export type EntryBoard =
     id: string
     isFound: true
     title: string
+    size?: EntrySize
     /** The phase the flow named, as it named it; the table may not have it. */
     current?: string
     /** What the entry has cost so far, ready to print. */
@@ -176,6 +184,8 @@ export type AgentRun = {
   /** Observed check state for this task; changes advance at both ends of a write. */
   checkPassedAt?: number
   checkOutOfSight?: boolean
+  /** The check whose command itself could not start at its last run, and why, in one line; it is not owed while the task still names it. */
+  checkNotStarted?: { check: string; reason: string }
   checkChanges?: number
   checkRefusals?: number
   /** At its report the roster still held background work the worker owns: the row says it was left running. */
@@ -341,8 +351,9 @@ export type Opened =
   | { kind: 'gantt'; at: number }
   | { kind: 'worker'; worker: string; from: null | 'gantt'; at: number; origin?: { x: number; y: number } }
 
-/** The card's worker trail, the last backlog reading, and how long each tier's tasks took. */
-export type OpenedData = { trail?: Trail; durations: Record<string, number[]>; entry?: EntryBoard; overview?: BacklogOverview }
+/** The card's worker trail, the last backlog reading, and how long each tier's tasks took: this flow's apart from the others'.
+ * `sizeDurations` are the same tasks by size, those that had one. */
+export type OpenedData = { trail?: Trail; durations: Record<string, number[]>; ownDurations?: Record<string, number[]>; sizeDurations?: Partial<Record<Size, number[]>>; entry?: EntryBoard; overview?: BacklogOverview }
 
 // What the agents panel shows, copied from the live values once a second: the
 // panel redraws on this alone, so the copy can wait while its theme picker is open.

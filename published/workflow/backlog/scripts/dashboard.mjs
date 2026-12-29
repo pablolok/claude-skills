@@ -16,7 +16,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { LOG_FORMAT, LOG_LIMIT, parseLog } from "./dashboard-activity.mjs";
+import { LOG_ARGS, parseLog } from "./dashboard-activity.mjs";
 import { buildBoard, docsToRead } from "./dashboard-board.mjs";
 import { docTree, mediaType, servablePath } from "./dashboard-docs.mjs";
 import { createHandler, listen } from "./dashboard-server.mjs";
@@ -41,7 +41,7 @@ const readText = (root, rel) => {
 /** The commits of the work tree, newest first; none outside git. */
 function readCommits(root) {
   try {
-    const out = execFileSync("git", ["log", `-n${LOG_LIMIT}`, LOG_FORMAT], {
+    const out = execFileSync("git", LOG_ARGS, {
       cwd: root, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"],
     });
     return parseLog(out);

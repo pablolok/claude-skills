@@ -30,6 +30,7 @@ plugin (its `agents/` folder): a managed copy under `.claude/skills/savvy-flow/`
 | `agents/savvy-fable.md` | Fable / high: plans only, on the user's yes for each launch. |
 | `agents/savvy-heavy.md` | Opus / xhigh: unfamiliar code, unclear root cause. |
 | `agents/savvy-careful.md` | Opus / high: delicate but well-understood changes. |
+| `agents/savvy-heavy-lean.md`, `agents/savvy-careful-lean.md` | The same two with a tool allowlist: files, the shell, skills, the web and the savvy-progress tools, none of the session's connected tools. The usual ones to launch. |
 | `agents/savvy-medium.md` | Sonnet / medium, lean tools: standard feature work. |
 | `agents/savvy-light.md` | Sonnet / low, lean tools: mechanical edits, builds, tests. |
 | `agents/savvy-tools.md` | Sonnet / medium with the session's connected tools (MCP servers, apps): mechanical work through them from a recipe in the brief. |
@@ -41,7 +42,10 @@ plugin (its `agents/` folder): a managed copy under `.claude/skills/savvy-flow/`
 session tools (`disallowedTools: [mcp__ccd_turn, mcp__ccd_session]`): it reports to the orchestrator only. Where the
 host has no such tools the deny does nothing. Light and Medium also carry a tool allowlist (`tools`: files, the shell,
 `ToolSearch` and the savvy-progress tools): without the listing of every tool and skill a fresh worker starts at a
-fraction of the context, so a task that needs a skill, a browser or the web goes to Careful or above.
+fraction of the context, so a task that needs a skill, a browser or the web goes to Careful or above. The `-lean` Heavy and
+Careful keep skills and the web and leave out the connected tools, whose names alone were most of a fresh worker's
+context in a session with many of them (78k tokens at the start against 26k). Few tasks use one; those go to the full
+workers.
 
 **Quality skills.** When the session has skills installed that set a bar for code (a design review before the first
 edit, code and language standards, test standards, a diff review, verification gates, an architecture-docs method),

@@ -12,7 +12,7 @@ const WORDS = {
     allClosed: "Closed", nextHint: "What blocked entries wait on first, then the written priority, then the oldest. A hint: the move is the backlog review's call.",
     unblocks: (n) => `unblocks ${n}`, citedBy: (n) => `cited by ${n}`, phasesOf: (d, n) => `${d}/${n} phases`,
     now: "current", noCommit: "no commit names it yet", search: "Search id, title, status…", all: "All",
-    groupBy: "Group by", noGroup: "No grouping", status: "Status", priority: "Priority", none: "—",
+    groupBy: "Group by", noGroup: "No grouping", status: "Status", priority: "Priority", size: "Size", none: "—",
     docsOf: "Documents", links: "Links", cites: "Cites", waitsOn: "Waits on", commits: "Recent commits naming it",
     filterDocs: "Filter documents…", usedBy: "Entries linking it", notFound: "Not found", refreshed: "updated",
     groups: { register: "Register", work: "Work docs", architecture: "Architecture", archive: "Archive", other: "Other" },
@@ -31,7 +31,7 @@ const WORDS = {
     allClosed: "Chiuse", nextHint: "Prima ciò che le voci bloccate aspettano, poi la priorità scritta, poi la più vecchia. È un suggerimento: la mossa la decide la revisione del backlog.",
     unblocks: (n) => `sblocca ${n}`, citedBy: (n) => `citata da ${n}`, phasesOf: (d, n) => `${d}/${n} fasi`,
     now: "in corso", noCommit: "nessun commit la nomina ancora", search: "Cerca id, titolo, stato…", all: "Tutte",
-    groupBy: "Raggruppa per", noGroup: "Nessun raggruppamento", status: "Stato", priority: "Priorità", none: "—",
+    groupBy: "Raggruppa per", noGroup: "Nessun raggruppamento", status: "Stato", priority: "Priorità", size: "Taglia", none: "—",
     docsOf: "Documenti", links: "Collegamenti", cites: "Cita", waitsOn: "Aspetta", commits: "Commit recenti che la nominano",
     filterDocs: "Filtra documenti…", usedBy: "Voci che lo collegano", notFound: "Non trovato", refreshed: "aggiornato",
     groups: { register: "Registro", work: "Documenti di lavoro", architecture: "Architettura", archive: "Archivio", other: "Altri" },
@@ -75,6 +75,7 @@ const OVERVIEW_LIMIT = { inProgress: 10, next: 8, recent: 10, closed: 8 };
 const PHASE_STATES = ["done", "verify", "active", "planned", "dropped"];
 /** Entry fields shown as details, excluded from grouping. */
 const NOT_GROUPS = new Set(["Summary", "Status", "Doc", "Added", "Issue", "Spent"]);
+const SIZE_FIELD = "Size";
 
 // ─── small helpers ─────────────────────────────────────────────────────────────────────────────────────────────
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -215,10 +216,11 @@ const Store = {
 };
 
 // ─── pieces ────────────────────────────────────────────────────────────────────────────────────────────────────
-const chip = (cls, text) => `<span class="chip ${esc(cls)}">${esc(text)}</span>`;
+const chip = (cls, text, title) => `<span class="chip ${esc(cls)}"${title ? ` title="${esc(title)}"` : ""}>${esc(text)}</span>`;
 const entryChip = (id) => `<a class="chip entry" href="#/entry/${esc(id)}">${esc(id)}</a>`;
 const priorityChip = (p) => (p ? chip(p, T.priorities[p] ?? p) : "");
 const statusChip = (s) => (s ? chip(s, T.statuses[s] ?? s) : "");
+const sizeChip = (size) => (size ? chip("", size, `${T.size}: ${size}`) : "");
 
 /** The note a Status carries after its word (`in-progress — step 2` → `step 2`). */
 const statusNote = (text) => {
@@ -240,7 +242,7 @@ const share = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : T.none);
 
 function currentPhase(e) {
   const p = e.phases.find((x) => x.state === "active") ?? e.phases.find((x) => x.state === "verify");
-  return p ? `<span class="small"><b>${esc(p.name)}</b> ${Markdown.inline(p.label)}</span>` : "";
+  return p ? `<span class="small"><b>${esc(p.name)}</b> ${Markdown.inline(p.label)}</span>${sizeChip(p.size)}` : "";
 }
 
 function lastLine(e) {
@@ -253,7 +255,7 @@ function entryCard(e) {
   const total = phaseTotal(e.phaseCounts);
   // A div, not a link: the status note carries links of its own, and a link inside a link breaks the card apart.
   return `<article class="card clickable" data-href="#/entry/${esc(e.id)}">
-    <div class="head"><span class="id">${esc(e.id)}</span><span class="title">${Markdown.inline(e.title)}</span>${priorityChip(e.priority)}</div>
+    <div class="head"><span class="id">${esc(e.id)}</span><span class="title">${Markdown.inline(e.title)}</span>${priorityChip(e.priority)}${sizeChip(e.size)}</div>
     ${statusNote(e.statusText) ? `<p class="note">${Markdown.inline(statusNote(e.statusText))}</p>` : ""}
     <div class="foot">${total ? `${bar(e.phaseCounts)}<span class="small muted">${esc(phaseProgress(e.phaseCounts))}</span>` : ""}${currentPhase(e)}</div>
     <div class="foot">${lastLine(e)}</div>
@@ -291,7 +293,7 @@ const Views = {
 
     const next = panel(T.next, `<p class="hint small muted">${esc(T.nextHint)}</p><ul class="list">${b.next.slice(0, OVERVIEW_LIMIT.next).map((n) => {
       const e = Store.entry(n.id);
-      return `<li><div class="row"><a class="id" href="#/entry/${esc(n.id)}">${esc(n.id)}</a><a class="grow" href="#/entry/${esc(n.id)}">${esc(Markdown.plain(e.title))}</a>${priorityChip(n.priority)}</div>
+      return `<li><div class="row"><a class="id" href="#/entry/${esc(n.id)}">${esc(n.id)}</a><a class="grow" href="#/entry/${esc(n.id)}">${esc(Markdown.plain(e.title))}</a>${priorityChip(n.priority)}${sizeChip(e.size)}</div>
         <div class="row meta">${n.unblocks ? chip("blocked", T.unblocks(n.unblocks)) : ""}${n.citedBy ? chip("", T.citedBy(n.citedBy)) : ""}${n.added ? `<span>${esc(n.added)}</span>` : ""}</div></li>`;
     }).join("")}</ul>`, more(b.next.length, OVERVIEW_LIMIT.next, "#/entries?status=open"));
 
@@ -326,7 +328,7 @@ const Views = {
         <input id="f-q" type="search" placeholder="${esc(T.search)}" value="${esc(state.q)}">
         <select id="f-status" aria-label="${esc(T.status)}">${options(["", "in-progress", "open", "blocked"], state.status, { "": `${T.status}: ${T.all}`, ...T.statuses })}</select>
         <select id="f-priority" aria-label="${esc(T.priority)}">${options(["", "high", "medium", "low"], state.priority, { "": `${T.priority}: ${T.all}` })}</select>
-        <select id="f-group" aria-label="${esc(T.groupBy)}">${options(["", "Priority", ...fields.filter((f) => f !== "Priority")], state.group, { "": T.noGroup })}</select>
+        <select id="f-group" aria-label="${esc(T.groupBy)}">${options(["", "Priority", ...fields.filter((f) => f !== "Priority")], state.group, { "": T.noGroup, [SIZE_FIELD]: T.size })}</select>
       </div>
       <div id="entry-rows">${Views.entryRows(b)}</div>
     </section>`;
@@ -343,16 +345,20 @@ const Views = {
     if (!rows.length) return `<p class="empty">${esc(T.nothing)}</p>`;
     const groups = new Map();
     for (const e of rows) {
-      const key = s.group ? Markdown.plain(e.fields[s.group] || T.none).replace(/\s+\(.*$/s, "") : "";
+      const field = s.group === SIZE_FIELD ? e.size : e.fields[s.group];
+      const key = s.group ? Markdown.plain(field || T.none).replace(/\s+\(.*$/s, "") : "";
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(e);
     }
-    const order = ([a], [b]) => (a === T.none) - (b === T.none) || a.localeCompare(b, LANG, { numeric: true });
+    const sizeOrder = s.group === SIZE_FIELD ? b.sizeOrder : undefined;
+    const order = ([a], [b]) => (a === T.none) - (b === T.none)
+      || (sizeOrder ? sizeOrder.indexOf(a) - sizeOrder.indexOf(b) : 0)
+      || a.localeCompare(b, LANG, { numeric: true });
     return [...groups].sort(order).map(([key, list]) => `<div class="group">${s.group ? `<h3>${esc(key)} · ${list.length}</h3>` : ""}
       <table class="entries"><tbody>${list.map((e) => `<tr data-id="${esc(e.id)}">
         <td class="id">${esc(e.id)}</td>
         <td><div><b>${Markdown.inline(e.title)}</b></div>${statusNote(e.statusText) ? `<div class="small muted">${Markdown.inline(statusNote(e.statusText).slice(0, 220))}</div>` : ""}</td>
-        <td>${statusChip(e.status)} ${priorityChip(e.priority)}</td>
+        <td>${statusChip(e.status)} ${priorityChip(e.priority)} ${sizeChip(e.size)}</td>
         <td class="bar-cell">${bar(e.phaseCounts)}${phaseTotal(e.phaseCounts) ? `<div class="small muted">${esc(phaseProgress(e.phaseCounts))}</div>` : ""}</td>
         <td class="small muted" title="${esc(e.last?.subject ?? "")}">${esc(ago(e.last?.date))}</td>
       </tr>`).join("")}</tbody></table></div>`).join("");
@@ -380,14 +386,14 @@ const Views = {
     }
     const body = e.block.split(/\r?\n/).slice(1).join("\n");
     const phases = e.phases.length ? panel(T.phases, `${bar(e.phaseCounts)}${legend(e.phaseCounts)}<table class="phases">${e.phases.map((p) =>
-      `<tr><td><span class="dot ${p.state}"></span>${esc(p.name)}</td><td>${Markdown.inline(p.label)}${p.note ? `<div class="small muted">${Markdown.inline(p.note.slice(0, 300))}</div>` : ""}</td></tr>`).join("")}</table>`) : "";
+      `<tr><td><span class="dot ${p.state}"></span>${esc(p.name)}${p.size ? ` ${sizeChip(p.size)}` : ""}</td><td>${Markdown.inline(p.label)}${p.note ? `<div class="small muted">${Markdown.inline(p.note.slice(0, 300))}</div>` : ""}</td></tr>`).join("")}</table>`) : "";
     const links = [
       [T.waitsOn, e.waitsOn], [T.unblocks(e.unblocks.length).replace(/\s*\d+$/, ""), e.unblocks],
       [T.cites, e.cites], [T.citedBy(e.citedBy.length).replace(/\s*\d+$/, ""), e.citedBy],
     ].filter(([, ids]) => ids.length).map(([label, ids]) => `<dt>${esc(label)}</dt><dd>${ids.map(entryChip).join(" ")}</dd>`).join("");
     const commits = b.activity.filter((c) => c.ids.includes(e.id));
     return `<div class="page"><div class="stack">
-        <section class="panel"><header><h2><span class="id">${esc(e.id)}</span> ${Markdown.inline(e.title)}</h2><span>${statusChip(e.status)} ${priorityChip(e.priority)}</span></header>
+        <section class="panel"><header><h2><span class="id">${esc(e.id)}</span> ${Markdown.inline(e.title)}</h2><span>${statusChip(e.status)} ${priorityChip(e.priority)} ${sizeChip(e.size)}</span></header>
         ${lastLine(e)}</section>${phases}
         <section class="panel"><div class="md" id="entry-md">${Markdown.block(body)}</div></section>
       </div><div class="stack">

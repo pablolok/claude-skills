@@ -2,7 +2,8 @@
 // `register.mjs`); no plugin can load another's files, so this is a second, smaller reader, held to the first by
 // `register-cases.fixture.ts`. Pure: the caller reads the files.
 
-import type { BacklogOverview, BacklogRow, EntryPhase, PhaseState } from '../types'
+import type { BacklogOverview, BacklogRow, EntryPhase, EntrySize, PhaseState } from '../types'
+import { sizedText, sizeOfField } from './size'
 import { plainText } from './text'
 
 export const CONFIG_FILE = '.claude/backlog.json'
@@ -27,7 +28,7 @@ export type RegisterFile = {
   statusWords: Words<Status>
   priorityWords: Words<Priority>
 }
-export type RegisterEntry = { title: string; spent?: string; block: string; docs: string[] }
+export type RegisterEntry = { title: string; spent?: string; size?: EntrySize; block: string; docs: string[] }
 export type OpenEntry = { id: string; title: string; status: Status | null; priority: Priority | null }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -94,8 +95,10 @@ export const historyHasEntry = (history: string, id: string): boolean => history
   return closed === id && (!label || /^[—–-]/.test(label))
 })
 
+// Its name is read in any case, also where the project has one of its own for it.
+const SIZE_FIELD = 'Size'
 const aliasesOf = (file: RegisterFile): ReadonlyMap<string, string> =>
-  new Map(Object.entries(file.fieldNames).map(([field, name]) => [name.toLowerCase(), field]))
+  new Map([[SIZE_FIELD.toLowerCase(), SIZE_FIELD], ...Object.entries(file.fieldNames).map(([field, name]): [string, string] => [name.toLowerCase(), field])])
 
 const fieldsIn = (lines: readonly string[], names: ReadonlyMap<string, string>): Map<string, string[]> => {
   const fields = new Map<string, string[]>()
@@ -162,8 +165,9 @@ export const entryIn = (register: string, id: string, file: RegisterFile): Regis
   const end = cardEnd(lines, start, marks.length)
   const fields = fieldsIn(lines.slice(start + 1, end), aliasesOf(file))
   const spent = fields.get('Spent')?.join(' ')
+  const size = sizeOfField(fields.get(SIZE_FIELD)?.join(' '))
   const docs = ownDocs(fields.get('Doc')?.join(' ') ?? '', file.docsDir)
-  return { title: title.trim(), ...(spent === undefined ? {} : { spent }), block: lines.slice(start, end).join('\n'), docs }
+  return { title: title.trim(), ...(spent === undefined ? {} : { spent }), ...(size ? { size } : {}), block: lines.slice(start, end).join('\n'), docs }
 }
 
 const PHASE_MARKS: ReadonlyArray<readonly [string, PhaseState]> = [
@@ -186,19 +190,24 @@ export const entryPhases = (entry: RegisterEntry, docTexts?: ReadonlyMap<string,
       const [first = '', ...rest] = row.slice(1).replace(/\|$/, '').split('|')
       const [, bold, inline = ''] = /^\s*\*\*([^*]+)\*\*\s*(.*)$/.exec(first) ?? []
       if (bold === undefined) continue
-      const name = bold.trim()
+      const { text: name, size: nameSize } = sizedText(bold.trim())
       if (phases.has(name)) continue
       const between: string[] = []
       for (const [i, cell] of rest.entries()) {
         const content = cell.trim()
         const [mark, state] = PHASE_MARKS.find(([sign]) => content.startsWith(sign)) ?? []
         if (mark && state) {
-          const label = inline.trim()
+          const cellsBefore = between.join(' · ')
+          const written = sizedText(inline.trim() || cellsBefore)
+          const size = written.size ?? nameSize
+          // A size alone beside the name is no label.
+          const isBeside = inline.trim() !== '' && written.text !== ''
+          const label = inline.trim() && !isBeside ? cellsBefore : written.text
           const [stateCell = '', ...after] = rest.slice(i).join('|').split(CELL_END)
           // With no label beside the name, the cells before the state are the label.
-          const about = [...(label ? wordsOf(rest.slice(0, i)) : []), ...wordsOf(after)].join(' · ')
+          const about = [...(isBeside ? wordsOf(rest.slice(0, i)) : []), ...wordsOf(after)].join(' · ')
           const [note = ''] = wordsOf([stateCell.trim().slice(mark.length).replace(NOTE_START, '')])
-          phases.set(name, { name, label: label || between.join(' · '), state, ...(about ? { about } : {}), ...(note ? { note } : {}) })
+          phases.set(name, { name, label, state, ...(size ? { size } : {}), ...(about ? { about } : {}), ...(note ? { note } : {}) })
           break
         }
         if (content) between.push(content)

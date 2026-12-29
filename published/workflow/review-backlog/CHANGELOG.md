@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.16] - 2026-12-29
+- The review reads the sizes too: the gate names the entries with none, and a size is proposed for each
+
+
 ## [1.0.15] - 2026-12-26
 - A wait for an event nothing records can never be observed: close the entry on its tests, or record the event.
 

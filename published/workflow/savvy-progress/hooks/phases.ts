@@ -1,6 +1,7 @@
 // What a flow on a backlog entry shows around the Gantt: the entry's card, its phases as stops on a line, the frame of
 // the phase under way and what comes next. Pure pieces, each drawn from the height it is given; the Gantt puts them together.
 import type { BacklogOverview, BacklogRow, EntryBoard, EntryPhase, PhasePress } from '../types'
+import { sizedText } from './size'
 import { COLOR, cut, HEADING, LABEL, layStats, num, rect, STAT_H, text, widthOf, wrapped } from './sketch'
 import type { Stat, TextLook } from './sketch'
 
@@ -54,7 +55,9 @@ export type EntryPath = { stops: Stopping[]; current?: number; done: number; toV
 /** The marks never say which phase is under way, only the flow does: several can be started at once. */
 export const pathOf = ({ phases, current }: Pick<FoundEntry, 'phases' | 'current'>): EntryPath => {
   const stops = phases.filter((p): p is Stopping => p.state !== 'dropped')
-  const named = phases.find(p => p.name === current) ?? phases.find(p => p.name.toLowerCase() === current?.toLowerCase())
+  // The flow may write the name with its size, as the table does.
+  const name = current && sizedText(current).text
+  const named = phases.find(p => p.name === name) ?? phases.find(p => p.name.toLowerCase() === name?.toLowerCase())
   const at = stops.findIndex(p => p === named)
   const countOf = (state: Stopping['state']): number => stops.filter(p => p.state === state).length
   return { stops, done: countOf('done'), toVerify: countOf('verify'), ...(at < 0 ? {} : { current: at }) }
@@ -220,7 +223,7 @@ const TITLE = { size: 13, isBold: true }
 const ID = { size: 10.5 }
 
 /** The entry in the place of the orchestrator. `note` is what is still to verify: beside the first of the stats where it fits, else under them. */
-export const entryCard = ({ id, title }: FoundEntry, stats: readonly Stat[], note: string, W: number): { markup: string; height: number } => {
+export const entryCard = ({ id, title, size }: FoundEntry, stats: readonly Stat[], note: string, W: number): { markup: string; height: number } => {
   const right = W - 18
   const box = { x: CARD_X, right, y: EDGE + 48, colW: (W - 12 - CARD_X) / 3 }
   const plain = layStats(stats, box)
@@ -231,7 +234,8 @@ export const entryCard = ({ id, title }: FoundEntry, stats: readonly Stat[], not
   const isUnder = note !== '' && !isBeside
   const statsH = plain.isListed ? 44 + stats.length * STAT_H : 88
   const height = statsH + (isUnder ? STAT_H : 0)
-  const shownId = cut(id, (right - CARD_X) / 2, ID)
+  const shownSize = size ? ` · ${size}` : ''
+  const shownId = cut(id, (right - CARD_X) / 2 - widthOf(shownSize, ID), ID) + shownSize
   return { height, markup: rect(EDGE, EDGE, W - 2 * EDGE, height, COLOR.panel, ` rx="8" stroke="${COLOR.text}" stroke-width="1.200"`)
     + text(CARD_X, 28, cut(title, right - widthOf(shownId, ID) - 10 - CARD_X, TITLE), { ...TITLE, fill: COLOR.strong }) + text(right, 28, shownId, { ...ID, fill: COLOR.model, end: 'end' })
     + laid.markup + (isUnder ? text(CARD_X, plain.isListed ? statsH + 9 : statsH + 6, cut(note, right - CARD_X), { fill: COLOR.verify }) : '') }

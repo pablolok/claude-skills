@@ -2,7 +2,7 @@
 // chip it works on. Pure: the panel hands it rows already put into words, colors and figures. It comes as two drawings,
 // one over the other: the board, drawn again whenever a word on it changes, and the actors, all that moves. A drawing
 // that is replaced starts its movements again, so the actors change only with the flow's events, never with the time.
-import type { RunStep } from '../types'
+import type { RunStep, Size } from '../types'
 import { HATCH_SECONDS, ROLL_SECONDS, rollEasing, rollTimeAt, SHELL_CSS, SHELL_STILL_CSS, SHELL_W, shellHalves, shellMarkup, shellTiming } from './egg'
 import type { Shell } from './egg'
 import { currentOf, inOrder } from './run-order'
@@ -23,6 +23,7 @@ export type CircuitTask = Face & {
   key: string
   title: string
   after: number[]
+  size?: Size
   /** The number of the flow's round it is in, as in `PlannedTask`. */
   flowRound?: number
 }

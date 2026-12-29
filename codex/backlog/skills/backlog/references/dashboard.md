@@ -23,7 +23,10 @@ Its "next" is a hint; the move is `review-backlog`'s. In a project with no regis
 would start (`/backlog add …` creates it; `docsDir` in **.claude/backlog.json** moves it) — a state, not an error; the
 browser page refuses to start there.
 
-The pane's “Working on now” card uses the first in-progress entry when no recent commit subject names an open entry.
+“Last touched” and the pane's “Working on now” card follow the newest commit of an entry: the one its subject names or,
+when the subject names none, the one open entry whose own documents (its `Doc` links outside `archive/`, and the files
+in their work folder) the commit changed. Documents of two or more entries, the register alone, or an id only in the
+body give none. With no such recent commit the card shows the first in-progress entry.
 
 The overview's two shares are entries closed of all, and phases done of those not dropped — the closed entries'
 phases included, so closing an entry never lowers it. With nothing to count (no entry, no phase table) a share is a
@@ -31,6 +34,11 @@ dash with the reason, never `0%`.
 Both dashboards draw done, to verify, in progress, not started and dropped in that order in their bars and keys.
 `🔎` adds to the phase total and shows a separate count when present. The first phase to verify is current when
 there is no active phase. `Spent`, when present, stays on the entry card and is excluded from browser grouping.
+
+Both dashboards show sizes on sized entries and phases. The browser's **Group by → Size** uses the
+entry's canonical value, in order `S`, `M`, `L`, `XL`, `?`, then entries without a size. The board JSON
+carries `size` on entries that give a valid Size field and on phases with a size suffix. The phase
+label in the board excludes that suffix.
 
 **It shows only what the register writes in its own forms**: phase tables, pending ledgers, and the Status and
 Priority words — words in the register's language count only once mapped (`github.statusWords`,

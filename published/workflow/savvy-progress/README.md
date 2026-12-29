@@ -91,10 +91,17 @@ the mod needs.
   time: what is delivered, what is under way, an estimate of the rest, and the chain of tasks that decides when the
   plan ends. A press on a Gantt row opens its worker's card, and Back returns to where the press was. The Gantt row and
   card lane show the same end for a task. On the worker's current lane the card also shows how much time is left.
-  Estimates use past durations and, once two steps are closed, the worker's pace. With no past durations the Gantt
-  shows the order alone. A running task past its usual duration without enough steps to measure its pace is marked
-  “longer than usual.” Tasks waiting on it name its number, and the Gantt header leaves out the plan end until that
-  clears. In a flow with rounds the rows are under the rounds' lines, and the times cover the open rounds alone. What ran
+  Estimates use past durations, the last ones of this flow counting more, and, once two steps are closed, the worker's
+  pace. Only as many tasks go on at once as the flow has been running, with its usual pause between two in the same
+  place, so the chain also holds a task that waits for a place alone. The header gives the likely end as a range, from
+  0.9 to 2 times the time left, and the exact time once all is delivered. With no past durations the Gantt shows the
+  order alone. A task that waits for no other says “ready to start” when it has a place now, “in line” when the places
+  are taken. The size of a task, where the plan gives one, stands beside its number in the Gantt and beside its tier in
+  the card; a narrow panel leaves it out before a time, and the alternative text has it in full. It moves the usual time
+  of the tier with half its weight, from 0.5 to 2 times, once 15 finished tasks had a size and 5 of them that one. A
+  running task past its usual duration without enough steps to measure its pace is marked “longer than
+  usual” where there is room, and keeps an end, taken from the past tasks that took longer. In a flow with rounds the
+  rows are under the rounds' lines, and the times cover the open rounds alone. What ran
   outside the flow has, in place of a bar, the clock it began at and how long it took; it moves neither the times nor the
   plan's end. When the flow works on a backlog entry, a press on one of the entry's phases opens a popup that says what the
   phase delivers, and the worker's card names the phase the flow is on. A new flow closes what is open, and so does
@@ -152,7 +159,8 @@ the mod needs.
   gives the projection, the reset and the way out. Cheaper tiers, other agents and the other family pass, and so
   does a family with no projection yet. The user's yes opens it until the family's soonest reset: they type
   `/savvy-budget <family> once`, or the orchestrator records their answer, quoted, with the `decide` tool (main
-  session only; the record is the orchestrator's word for it). The policy stays as it was.
+  session only; the record is the orchestrator's word for it). The policy stays as it was. A `-lean` worker
+  (`savvy-careful-lean`) counts as its tier here, in the fit gate, in the costs and in the drawing.
 - **Top-tier gate**: `savvy-fable` and `savvy-codex-astra` (plain or `savvy-flow:`-prefixed) are
   for plans only, and the Agent tool refuses them whatever the budget verdict, until the user's yes is recorded with
   `decide` and `tier` (`fable` or `astra`) plus their words. A yes covers one launch by default; `uses` sets a number or `"session"` when
@@ -253,9 +261,14 @@ the mod needs.
 - `mcp__savvy-progress__progress`: the orchestrator reports the plan, the phase and the accepted tasks. A planned
   task waits at its tier's model and effort, or at the `effort` and `model` the plan declares for it (what its Agent
   call will pass); an agent that is no savvy worker is planned with `tier: "other"` and `agent`, its type.
+  A task may have a `size`, how much work it holds and not how hard it is: `S`, `M`, `L` or `XL`, in any case; another
+  word counts as none. It gives an idea of the work before it starts and, recorded with the finished task, teaches the
+  estimates what each size takes. It needs no backlog.
   A task may name `check`, the exact short command from its brief that proves it. The panel observes the worker's
   foreground run after its last change and sends its report back twice if needed; a third report is delivered as not
-  verified, and a background run is reported as an unseen outcome. The panel never runs the command itself.
+  verified, and a background run is reported as an unseen outcome. A check whose command itself cannot start (no such
+  command, no such package script) is not asked for again: the report arrives at once with the reason, for the
+  orchestrator to correct the command. The panel never runs the command itself.
   A long flow works in rounds: `round` names the one its `tasks` belong to, without a number. A new name closes the round
   before and opens this one; the name under way, in any case and spacing, is the same round, and the name of a closed one
   opens another. Without `round`, tasks join the one under way. The tasks a flow had before its first `round` are round 1,
@@ -295,7 +308,8 @@ the mod needs.
   folder and the field's name come from the project's `.claude/backlog.json`. An `entry` whose `id` has another form is
   ignored, and the answer says so. With no named entry, the progress call has no register read or `spent:` line.
 
-  In the Gantt, an entry has its title, a line of phase stops, the Gantt for the phase the flow named, and up to three
+  In the Gantt, an entry has its title, its `Size` beside the id where the register gives one, a line of phase stops,
+  the Gantt for the phase the flow named, and up to three
   entries that come next in the backlog. The entry's cost follows the `spent:` line and appears when the previous cost is
   known. The same first read supplies both the `Spent` field and the board from `BACKLOG.md`, `.claude/backlog.json`, and
   the entry's linked docs in the backlog folder. The panel skips linked docs it cannot read. When the Gantt opens and
@@ -305,12 +319,12 @@ the mod needs.
   `BACKLOG-HISTORY.md`, leaves the last good board in place.
   The finished flow keeps its board until a new flow starts. A re-plan that names the same entry keeps it.
 
-  A press on a phase stop opens a popup over the drawing: the phase's name and state, the other cells of its row in the
-  phase table, and the text after the state's mark. For the phase under way it says how many workers are at work and
+  A press on a phase stop opens a popup over the drawing: the phase's name, size and state, the other cells of its row
+  in the phase table, and the text after the state's mark. For the phase under way it says how many workers are at work and
   how many tasks are delivered instead of that text. A `+N` at an end of the line lists the phases it holds. A second
   press, on the stop or on the popup, closes it; a new flow or another entry closes it too. A worker's card has a
-  "Phase" line with small stops, or the phase's place when there are more than seven, and two lines of what the phase
-  delivers. It uses the panel's last reading: opening a card reads no file.
+  "Phase" line with small stops, or the phase's place in words where they leave its name too little room, and two lines
+  of what the phase delivers. It uses the panel's last reading: opening a card reads no file.
   Its "Steps" column shows how long each reported step took, the worker's latest activity on the current step, and
   how many steps are left. Runs saved without a step history show the progress bar.
 
@@ -441,6 +455,7 @@ payload and timing are unconfirmed, and that transition order is a tested race s
 | `hooks/run-order.ts` | The order of runs, and which one a task shows. |
 | `hooks/zones.ts` | The pressable parts of a drawing, and the grid that lays a button over each. |
 | `hooks/sketch.ts` | What the drawings share: shapes, measured text, the two layers, the entrance. |
+| `hooks/size.ts` | The sizes: how a planned task, an entry's field and a phase's name give one. |
 | `hooks/crew.ts`, `forecast.ts` | Who worked on what, and when the rest should end. |
 | `hooks/egg.ts` | The shell a new worker arrives in on the circuit: an egg, or a tree ball at Christmas; its tests are in `egg.test.ts`. |
 | `hooks/text.ts` | Text in the drawings: the font, its rough measure, cutting to a width, escaping. |

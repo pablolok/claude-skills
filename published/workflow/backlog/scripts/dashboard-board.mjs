@@ -18,11 +18,12 @@
  *     review's (`review-backlog`), which weighs what no register says (an open window, a defect wrong in silence).
  */
 import path from "node:path";
-import { lastTouched } from "./dashboard-activity.mjs";
+import { lastTouched, withInferredIds } from "./dashboard-activity.mjs";
 import { canonicalField } from "./backlog-github-sync.mjs";
+import { ACTIVITY_KINDS } from "./check-doc-refs.mjs";
 import { citedEntries } from "./docIndex.mjs";
 import { DEFAULTS, PRIORITIES } from "./project.mjs";
-import { ISO_DAY, closeDayOf, closedLines, isOpenHeading, openEntries } from "./register.mjs";
+import { ISO_DAY, SIZE_MEANINGS, canonicalSize, closeDayOf, closedLines, entrySize, isOpenHeading, openEntries } from "./register.mjs";
 
 /** A phase row's state, by the mark its state cell opens with (the backlog skill's set, and 🔨 for "building"). */
 export const PHASE_MARKS = Object.freeze({
@@ -77,28 +78,40 @@ function markState(cell) {
 /** A table row's cells (the outer pipes dropped). */
 const cells = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|");
 
+/** Take a final size from phase text, leaving other parentheses in place. */
+function sizedPhaseText(text) {
+  const suffix = /(?:^|\s)\(([^()]*)\)$/.exec(text);
+  const size = canonicalSize(suffix?.[1]);
+  return { text: suffix && size ? text.slice(0, suffix.index).trimEnd() : text, size };
+}
+
 /**
  * The phases a text's tables declare: a row whose first cell opens with a bold name (`**P1** parse the file`) and a
  * later cell opening with a state mark. Other tables (measures, mappings) carry no mark and are not phases.
  * The label is the text after the name; a name alone in its cell (`| **F1** | the contract | workspace | ✅ |`) takes
  * the cells between it and the state instead.
  * @param {string} text
- * @returns {Array<{name:string, label:string, state:string, note:string}>}
+ * @returns {Array<{name:string, label:string, state:string, note:string, size?:string}>}
  */
 export function phasesIn(text) {
   const phases = [];
   for (const line of String(text).split(/\r?\n/)) {
     if (!/^\s*\|/.test(line)) continue;
     const [first, ...rest] = cells(line);
-    const name = /^\s*\*\*([^*]+)\*\*\s*(.*)$/.exec(first ?? "");
-    if (!name) continue;
+    const heading = /^\s*\*\*([^*]+)\*\*\s*(.*)$/.exec(first ?? "");
+    if (!heading) continue;
     const stateAt = rest.findIndex((c) => markState(c));
     if (stateAt < 0) continue;
     const stateCell = rest[stateAt];
     const between = rest.slice(0, stateAt).map((c) => c.trim()).filter(Boolean).join(" · ");
+    const inline = heading[2].trim();
+    const name = sizedPhaseText(heading[1].trim());
+    const label = sizedPhaseText(inline || between);
+    const size = label.size ?? name.size;
     phases.push({
-      name: name[1].trim(),
-      label: name[2].trim() || between,
+      name: name.text,
+      label: inline && !label.text ? between : label.text,
+      ...(size ? { size } : {}),
       state: markState(stateCell),
       note: stateCell.trim().replace(/^\S+\s*(?:[—–-]\s*)?/u, ""),
     });
@@ -259,6 +272,7 @@ function shapeEntries(entries, docTexts, touched, config) {
       ...ownDocs(docs, config.docsDir).map((d) => phasesIn(docTexts.get(d.path) ?? "")),
     ]);
     const status = canonicalField(e.fields, "Status", config);
+    const size = entrySize(e.fields);
     const cites = [...citedEntries(e.block, config)].filter((id) => id !== e.id && ids.has(id));
     return {
       id: e.id,
@@ -269,6 +283,7 @@ function shapeEntries(entries, docTexts, touched, config) {
       added: ISO_DAY.exec(e.fields.Added ?? "")?.[1] ?? null,
       summary: e.fields.Summary ?? "",
       fields: e.fields,
+      ...(size ? { size } : {}),
       docs,
       phases,
       phaseCounts: phaseCounts(phases),
@@ -310,12 +325,55 @@ const byLastTouched = (a, b) => String(b.last?.date ?? "").localeCompare(String(
 /** The two registers' paths: a link into them is a citation, never a doc with phases of its own. */
 const registerFiles = (config) => [`${config.docsDir}/BACKLOG.md`, `${config.docsDir}/BACKLOG-HISTORY.md`];
 
+/** A link's path as git writes it: a space or an accent may be percent-encoded in the link, never in git's output. */
+function decodedPath(linkPath) {
+  try {
+    return decodeURIComponent(linkPath);
+  } catch {
+    return linkPath; // a bare `%` that encodes nothing: the path is already as written
+  }
+}
+
+/** The work folder a path is or lies in (`<docsDir>/<kind>/<name>`), or null: any other folder is shared, no entry's own. */
+function workFolderOf(rel, docsDir) {
+  if (!rel.startsWith(`${docsDir}/`)) return null;
+  const [kind, name] = rel.slice(docsDir.length + 1).split("/");
+  return ACTIVITY_KINDS.includes(kind) && name ? `${docsDir}/${kind}/${name}` : null;
+}
+
+/**
+ * Which open entries a file is a document of: those whose own docs link it, else those with an own doc in the file's
+ * work folder. The registers are nobody's, even linked: every change of any entry edits them.
+ * @param {ReturnType<typeof openEntries>} entries
+ * @param {object} config
+ * @returns {(file:string) => Set<string>}
+ */
+function documentOwners(entries, config) {
+  const { docsDir } = config;
+  const byDoc = new Map();
+  const byFolder = new Map();
+  const claim = (owners, key, id) => owners.set(key, (owners.get(key) ?? new Set()).add(id));
+  for (const { id, fields } of entries) {
+    for (const doc of ownDocs(docLinks(fields.Doc, docsDir), docsDir)) {
+      const rel = decodedPath(doc.path);
+      const folder = workFolderOf(rel, docsDir);
+      claim(byDoc, rel, id);
+      if (folder) claim(byFolder, folder, id);
+    }
+  }
+  const registers = new Set(registerFiles(config));
+  const nobody = new Set();
+  return (file) => (registers.has(file) ? nobody : byDoc.get(file) ?? byFolder.get(workFolderOf(file, docsDir)) ?? nobody);
+}
+
 /**
  * The whole board.
  * @param {{backlog:string, history:string, config?:object, docTexts?:Map<string,string>, commits?:ReturnType<import("./dashboard-activity.mjs").parseLog>}} input
  */
 export function buildBoard({ backlog, history, config = DEFAULTS, docTexts = new Map(), commits = [] }) {
-  const entries = shapeEntries(openEntries(backlog, config), docTexts, lastTouched(commits), config);
+  const open = openEntries(backlog, config);
+  const activity = withInferredIds(commits, documentOwners(open, config));
+  const entries = shapeEntries(open, docTexts, lastTouched(activity), config);
   const closed = closedEntries(history, config);
   const closedWhole = closed.filter((c) => c.phase === "");
   const pending = pendingLedgers(backlog, config);
@@ -327,6 +385,7 @@ export function buildBoard({ backlog, history, config = DEFAULTS, docTexts = new
     ...closedPhases(closed, new Set(entries.map((e) => e.id)), docTexts, (p) => openDocs.has(p)),
   ]);
   return {
+    sizeOrder: Object.keys(SIZE_MEANINGS),
     totals: {
       open: entries.length,
       inProgress: inProgress.length,
@@ -343,7 +402,7 @@ export function buildBoard({ backlog, history, config = DEFAULTS, docTexts = new
     next: nextUp(entries),
     pending,
     closed,
-    activity: commits.slice(0, ACTIVITY_SIZE),
+    activity: activity.slice(0, ACTIVITY_SIZE),
   };
 }
 

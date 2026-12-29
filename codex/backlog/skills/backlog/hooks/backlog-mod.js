@@ -48,7 +48,7 @@ const WORDS = {
   en: {
     tabs: ['Overview', 'In progress', 'Next', 'To verify', 'Documents', 'Activity'],
     refresh: 'Refresh', back: 'Back', loading: 'Reading the register…', updated: 'updated', otherLanguage: 'Italiano',
-    closed: 'Entries closed', phases: 'Phases done', of: (a, b) => `${a} of ${b}`,
+    closed: 'Entries closed', phases: 'Phases done', size: 'Size', of: (a, b) => `${a} of ${b}`,
     noEntries: 'no entries yet', noPhases: 'no phases declared',
     counts: (t) => `${t.inProgress} in progress · ${t.notStarted} not started · ${t.blocked} blocked · ${t.pending} to verify`,
     now: 'Working on now', inProgress: 'In progress', next: 'Next up', pending: 'To verify', activity: 'Recent commits', recentClosed: 'Recently closed',
@@ -76,7 +76,7 @@ const WORDS = {
   it: {
     tabs: ['Panoramica', 'In corso', 'Prossimi', 'Da verificare', 'Documenti', 'Attività'],
     refresh: 'Aggiorna', back: 'Indietro', loading: 'Leggo il registro…', updated: 'aggiornato', otherLanguage: 'English',
-    closed: 'Voci chiuse', phases: 'Fasi completate', of: (a, b) => `${a} su ${b}`,
+    closed: 'Voci chiuse', phases: 'Fasi completate', size: 'Taglia', of: (a, b) => `${a} su ${b}`,
     noEntries: 'nessuna voce ancora', noPhases: 'nessuna fase dichiarata',
     counts: (t) => `${t.inProgress} in corso · ${t.notStarted} da iniziare · ${t.blocked} bloccate · ${t.pending} da verificare`,
     now: 'Ci si sta lavorando', inProgress: 'In corso', next: 'Prossimi', pending: 'Da verificare', activity: 'Commit recenti', recentClosed: 'Chiuse di recente',
@@ -156,6 +156,9 @@ const countedPhases = (c) => phaseTotal(c) - (c.dropped ?? 0)
 const verificationSuffix = (c) => c.verify > 0 ? ` · ${c.verify} ${T.states.verify}` : ''
 const phaseProgress = (c) => T.phasesOf(c.done ?? 0, countedPhases(c)) + verificationSuffix(c)
 const currentPhase = (phases) => phases.find((p) => p.state === 'active') ?? phases.find((p) => p.state === 'verify')
+const sizeText = (size) => size ? `${T.size}: ${size}` : ''
+const phaseSizeText = (phase) => phase.size ? `${phase.name} · ${sizeText(phase.size)}` : ''
+const phaseAlt = (text, phases) => [text, ...phases.map(phaseSizeText)].filter(Boolean).join(' · ')
 /** A share in whole percent, or null when there is nothing to count: 0 of 0 is no share, not 0%. */
 const percent = (a, b) => (b ? Math.round((100 * a) / b) : null)
 /** A share as the pane writes it: `42%`, or a dash when there is nothing to count. */
@@ -493,7 +496,10 @@ function phaseLabels($, el, e) {
     flexDirection: 'row',
     width: '100%',
     children: e.phases.map((p) =>
-      el.Box({ key: `phase-cell-${e.id}-${p.name}`, width: '1%', flexGrow: 1, flexDirection: 'row', justifyContent: 'center', children: [phaseButton($, el, e, p, p.name)] })),
+      el.Box({
+        key: `phase-cell-${e.id}-${p.name}`, width: '1%', flexGrow: 1, flexDirection: 'row', justifyContent: 'center',
+        children: [phaseButton($, el, e, p, p.size ? `${p.name} (${p.size})` : p.name)],
+      })),
   })
 }
 
@@ -504,6 +510,7 @@ function phaseDetail($, el, e, width) {
   const s = phaseStyle(p.state)
   const rows = [el.Text({ color: s.color, bold: true, children: [`${s.mark} ${p.name} · ${T.states[p.state] ?? p.state}`] })]
   if (p.label) rows.push(el.Text({ bold: true, children: [clip(plain(p.label), width * 3)] }))
+  rows.push(...sizeLabel(el, p.size))
   if (p.note) rows.push(markdown($, el, `phase-md-${e.id}-${p.name}`, p.note, snapshot.board.project.docsDir).element)
   return [card(el, rows)]
 }
@@ -515,11 +522,16 @@ function nowCard($, el, width, now) {
   const { entry: e, commit } = current
   const title = el.Button({ key: 'now-' + e.id, label: clip(`${e.id}  ${plain(e.title)}`, width - 2), plain: true, onPress: () => go($, { name: 'entry', id: e.id }) })
   const phase = currentPhase(e.phases)
-  const rows = [title]
+  const rows = [title, ...sizeLabel(el, e.size)]
   if (e.phases.length) {
-    if (hasSvg(el)) rows.push(el.Svg({ source: phaseTrack(e), alt: `${e.id}: ${phaseProgress(e.phaseCounts)}` }))
+    if (hasSvg(el)) rows.push(el.Svg({
+      source: phaseTrack(e), alt: phaseAlt(`${e.id}: ${phaseProgress(e.phaseCounts)}`, e.phases),
+    }))
     rows.push(
-      hasSvg(el) ? phaseLabels($, el, e) : el.Box({ flexDirection: 'row', columnGap: 2, flexWrap: 'wrap', children: e.phases.map((p) => phaseButton($, el, e, p, p.name)) }),
+      hasSvg(el) ? phaseLabels($, el, e) : el.Box({
+        flexDirection: 'row', columnGap: 2, flexWrap: 'wrap',
+        children: e.phases.map((p) => phaseButton($, el, e, p, phaseSizeText(p) || p.name)),
+      }),
       ...phaseDetail($, el, e, width),
     )
   }
@@ -568,11 +580,13 @@ function bar(el, counts, width) {
 const heading = (el, text) => el.Text({ bold: true, children: [text] })
 const dim = (el, text) => el.Text({ dimColor: true, children: [text] })
 const blank = (el) => el.Text({ children: [' '] })
+const sizeLabel = (el, size) => size ? [dim(el, sizeText(size))] : []
 
 function chips(el, e) {
   const parts = []
   if (e.status) parts.push(el.Text({ color: STATUS_COLOR[e.status] ?? 'subtle', children: [T.statuses[e.status] ?? e.status] }))
   if (e.priority) parts.push(el.Text({ color: PRIORITY_COLOR[e.priority] ?? 'subtle', children: [T.priorities[e.priority] ?? e.priority] }))
+  parts.push(...sizeLabel(el, e.size))
   return el.Box({ flexDirection: 'row', columnGap: 2, children: parts })
 }
 
@@ -586,8 +600,12 @@ function entryRow($, el, e, width, now) {
     e.last ? ago(e.last.date, now) : T.noCommit,
   ]
   const facts = [progress, ...details].filter(Boolean).join(' · ')
+  const sizes = [sizeText(e.size), phase && phaseSizeText(phase)].filter(Boolean).join(' · ')
+  const sizeRow = sizes ? [dim(el, sizes)] : []
   const title = el.Button({ key: 'entry-' + e.id, label: clip(`${e.id}  ${plain(e.title)}`, width - 2), plain: true, onPress: () => go($, { name: 'entry', id: e.id }) })
-  if (hasSvg(el)) return card(el, [title, el.Svg({ source: entryStrip(e, facts), alt: `${e.id}: ${facts}` })])
+  if (hasSvg(el)) return card(el, [
+    title, ...sizeRow, el.Svg({ source: entryStrip(e, facts), alt: `${e.id}: ${[facts, sizes].filter(Boolean).join(' · ')}` }),
+  ])
   const factsWidth = width - 18
   const separateProgress = e.phaseCounts.verify > 0 && progress.length > factsWidth
   const rowFacts = separateProgress ? details.filter(Boolean).join(' · ') : facts
@@ -595,6 +613,7 @@ function entryRow($, el, e, width, now) {
     flexDirection: 'column',
     children: [
       title,
+      ...sizeRow,
       ...(separateProgress ? [dim(el, progress)] : []),
       el.Box({
         flexDirection: 'row',
@@ -640,6 +659,7 @@ function overview($, el, width, now) {
 
 function nextRow($, el, n, width) {
   const e = entryOf(n.id)
+  const svg = hasSvg(el)
   const why = [n.unblocks ? T.unblocks(n.unblocks) : '', n.citedBy ? T.citedBy(n.citedBy) : '', n.added ?? ''].filter(Boolean).join(' · ')
   const rows = [
     el.Box({
@@ -650,9 +670,10 @@ function nextRow($, el, n, width) {
         el.Text({ color: PRIORITY_COLOR[n.priority] ?? 'subtle', bold: true, children: [T.priorities[n.priority] ?? ''] }),
       ],
     }),
-    dim(el, why),
+    ...sizeLabel(el, e.size),
+    dim(el, svg ? why : '   ' + why),
   ]
-  return hasSvg(el) ? card(el, rows) : el.Box({ flexDirection: 'column', children: [rows[0], dim(el, '   ' + why)] })
+  return svg ? card(el, rows) : el.Box({ flexDirection: 'column', children: rows })
 }
 
 function progressView($, el, width, now) {
@@ -769,10 +790,11 @@ function entryView($, el, width, now) {
   if (total) {
     const phasesOf = phaseProgress(e.phaseCounts)
     rows.push(hasSvg(el)
-      ? el.Svg({ source: phaseSummary(e.phaseCounts, `${T.phases} · ${phasesOf}`), alt: `${T.phases}: ${phasesOf}` })
+      ? el.Svg({ source: phaseSummary(e.phaseCounts, `${T.phases} · ${phasesOf}`), alt: phaseAlt(`${T.phases}: ${phasesOf}`, e.phases) })
       : el.Box({ flexDirection: 'row', flexWrap: e.phaseCounts.verify > 0 ? 'wrap' : undefined, columnGap: 2, children: [heading(el, T.phases), bar(el, e.phaseCounts, 24), dim(el, phasesOf)] }))
     for (const p of e.phases) {
-      rows.push(phaseButton($, el, e, p, clip(`${p.name}  ${plain(p.label)}`, width - 4)))
+      const size = p.size ? ` · ${sizeText(p.size)}` : ''
+      rows.push(phaseButton($, el, e, p, clip(`${p.name}  ${plain(p.label)}`, width - 4 - size.length) + size))
       if (isOpenPhase(e, p)) rows.push(...phaseDetail($, el, e, width))
     }
     rows.push(blank(el))

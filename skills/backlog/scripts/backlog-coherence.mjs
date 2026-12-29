@@ -15,12 +15,16 @@
  * A register that cannot be read is SAID, not counted as zero: "0 contradictions" on a file never opened is
  * indistinguishable from a real 0.
  *
- * Usage: node <skill>/scripts/backlog-coherence.mjs   (exit 0 = coherent, 1 = a contradiction or a register unread)
+ * Open entries also need a size. Missing or invalid sizes fail the gate for work in progress.
+ *
+ * Usage: node <skill>/scripts/backlog-coherence.mjs
+ * Exit 1 for a contradiction, a register unread, or an in-progress entry needing a size.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { WORDS, project } from "./project.mjs";
-import { closedIds, closedLines, openIds } from "./register.mjs";
+import { canonicalField } from "./backlog-github-sync.mjs";
+import { DEFAULTS, SIZE_FIELD, WORDS, fieldName, project } from "./project.mjs";
+import { SIZE_MEANINGS, UNKNOWN_SIZE, closedIds, closedLines, entrySize, openEntries, openIds } from "./register.mjs";
 import { isEntryPoint } from "./entry-point.mjs";
 
 const repeated = (items) => [...new Set(items.filter((x, i) => items.indexOf(x) !== i))].sort();
@@ -45,6 +49,42 @@ export function contradictions(openText, historyText, words = WORDS) {
   };
 }
 
+const NOT_STARTED_LIMIT = 10;
+
+/** Size diagnostics for the open section. Cards already flagged as open and closed need the move resolved first. */
+export function sizeReport(openText, config = DEFAULTS, openAndClosed = []) {
+  const inProgress = [];
+  const notStarted = [];
+  let unknown = 0;
+  for (const { id, title, fields } of openEntries(openText, config)) {
+    if (openAndClosed.includes(id)) continue;
+    const size = entrySize(fields);
+    if (size === UNKNOWN_SIZE) unknown++;
+    if (size) continue;
+    const list = canonicalField(fields, "Status", config) === "in-progress" ? inProgress : notStarted;
+    list.push(`   · ${id} — ${title}`);
+  }
+
+  const name = fieldName(config, SIZE_FIELD);
+  const failed = inProgress.length > 0;
+  const lines = [`Sizes marked ${UNKNOWN_SIZE} (not known yet): ${unknown}.`];
+  if (failed) {
+    lines.push(`\n⛔ ${inProgress.length} in progress with missing or invalid ${name}:`, ...inProgress);
+  }
+  if (notStarted.length) {
+    lines.push(`\n📋 ${notStarted.length} not started with missing or invalid ${name} (advisory):`, ...notStarted.slice(0, NOT_STARTED_LIMIT));
+    const omitted = notStarted.length - NOT_STARTED_LIMIT;
+    if (omitted > 0) lines.push(`   · ${omitted} more`);
+  }
+  if (failed || notStarted.length) {
+    lines.push(
+      `\n   Write - **${name}**: <value> on each entry. Propose a size and say it in the reply so the person can correct it.`,
+      ...Object.entries(SIZE_MEANINGS).map(([size, meaning]) => `   ${size} — ${meaning}.`),
+    );
+  }
+  return { failed, lines };
+}
+
 function read(root, rel) {
   try {
     return readFileSync(path.join(root, rel), "utf8");
@@ -66,17 +106,17 @@ function main() {
     `backlog coherence: ${counts.open} open entries · ${counts.closed} closed entries` +
       ` (+ ${counts.phases} closed phases) in ${backlog} and ${history}`,
   );
-  if (!openAndClosed.length && !openTwice.length && !closedTwice.length) {
-    console.log("✅ every entry lives in one place.");
-    return 0;
-  }
+  const coherent = !openAndClosed.length && !openTwice.length && !closedTwice.length;
+  if (coherent) console.log("✅ every entry lives in one place.");
   if (openAndClosed.length) {
     console.log(`\n⛔ open AND closed (${openAndClosed.length}): ${openAndClosed.join(", ")}`);
     console.log(`   The close wrote the history line and left the card under ## ${config.words.open} (or the reverse): finish the move.`);
   }
   if (openTwice.length) console.log(`\n⛔ open twice (${openTwice.length}): ${openTwice.join(", ")} — two truths about one piece of work: merge them.`);
   if (closedTwice.length) console.log(`\n⛔ closed twice (${closedTwice.length}): ${closedTwice.join(", ")} — keep one history line.`);
-  return 1;
+  const sizes = sizeReport(openText, config, openAndClosed);
+  for (const line of sizes.lines) console.log(line);
+  return !coherent || sizes.failed ? 1 : 0;
 }
 
 if (isEntryPoint(import.meta.url)) {

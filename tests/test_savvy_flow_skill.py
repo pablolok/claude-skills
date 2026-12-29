@@ -22,10 +22,12 @@ PUBLISHED = REPO / "published" / "workflow" / SKILL
 MARKETPLACE = REPO / ".claude-plugin" / "marketplace.json"
 CODEX_LIMITS = "--disable plugins --disable apps --disable computer_use --disable browser_use"
 CODEX_RELAYS = ("savvy-codex-astra", "savvy-codex-luna", "savvy-codex-sol", "savvy-codex-terra")
-WORKERS = ("savvy-careful", *CODEX_RELAYS, "savvy-fable", "savvy-heavy", "savvy-light",
-           "savvy-medium", "savvy-tools")
+WORKERS = ("savvy-careful-lean", "savvy-careful", *CODEX_RELAYS, "savvy-fable", "savvy-heavy-lean", "savvy-heavy",
+           "savvy-light", "savvy-medium", "savvy-tools")
 #: The tiers that run with a tool allowlist rather than every tool the parent has.
 LEAN_WORKERS = ("savvy-light", "savvy-medium")
+#: The costly tiers without the session's connected tools: they keep skills and the web.
+LEAN_TWINS = ("savvy-careful-lean", "savvy-heavy-lean")
 #: The relays that run Codex: lean too, and they edit no project file themselves.
 RELAY_WORKERS = CODEX_RELAYS
 #: The MIT licence asks for its copyright and permission notice to stay with every copy.
@@ -180,9 +182,29 @@ class TestWorkers(unittest.TestCase):
                 tools = _flow_list(frontmatter(_read(PUBLISHED / "agents" / f"{name}.md")).get("tools", ""))
                 self.assertTrue({"Read", "Edit", "Write", "Bash", "ToolSearch", "mcp__savvy-progress"} <= tools)
                 self.assertFalse({"Skill", "Agent"} & tools, "a lean worker loads no skill and spawns no agent")
-        for name in set(WORKERS) - set(LEAN_WORKERS) - set(RELAY_WORKERS):
+        for name in set(WORKERS) - set(LEAN_WORKERS) - set(LEAN_TWINS) - set(RELAY_WORKERS):
             with self.subTest(worker=name):
                 self.assertNotIn("tools", frontmatter(_read(PUBLISHED / "agents" / f"{name}.md")))
+
+    def test_a_lean_twin_is_its_tier_without_the_connected_tools(self) -> None:
+        # The names of a session's connected tools were most of a fresh worker's context, and few tasks use one. The
+        # work must not get worse: the model, the effort, the skills and every rule stay those of the full worker.
+        for name in LEAN_TWINS:
+            with self.subTest(worker=name):
+                lean = _read(PUBLISHED / "agents" / f"{name}.md")
+                full = _read(PUBLISHED / "agents" / f"{name.removesuffix('-lean')}.md")
+                fields, full_fields = frontmatter(lean), frontmatter(full)
+                tools = _flow_list(fields.get("tools", ""))
+                self.assertTrue({"Read", "Edit", "Write", "Bash", "PowerShell", "Skill", "WebFetch", "WebSearch", "TaskStop",
+                                 "ToolSearch", "mcp__savvy-progress"} <= tools)
+                self.assertEqual({t for t in tools if t.startswith("mcp__")}, {"mcp__savvy-progress"})
+                self.assertNotIn("Agent", tools)
+                for key in ("model", "effort"):
+                    self.assertEqual(fields.get(key), full_fields.get(key))
+                rules = [line for line in full.splitlines() if line.startswith("- ")]
+                self.assertEqual([rule for rule in rules if rule not in lean], [], "every rule of the full worker holds")
+        body = _flat(_read(PUBLISHED / "SKILL.md"))
+        self.assertIn("The full ones are for a brief that needs a connected tool, and for doubt.", body)
 
     def test_the_codex_relays_run_codex_and_edit_nothing_themselves(self) -> None:
         for name in CODEX_RELAYS:
@@ -384,6 +406,8 @@ class TestModels(unittest.TestCase):
     def test_a_code_task_carries_the_check_its_report_waits_for(self) -> None:
         self.assertIn("`check`: on a task that changes code, the one command that proves it", self.text)
         self.assertIn("sends the worker's report back until it has passed after the last change", self.text)
+        # A command that could not pass even on the untouched code sent a correct report back twice.
+        self.assertIn("One that has not passed yet in this flow you first run yourself on the unchanged tree", self.text)
         self.assertIn("Leave it out when no command proves the task", self.text)
         self.assertIn("one not verified is a defect, unless the report explains it", self.text)
 

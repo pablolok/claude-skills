@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.9.0] - 2026-12-29
+- Lean Careful and Heavy workers, without the session's connected tools, start with far fewer tokens; the full ones stay for a brief that needs such a tool. A task may carry a size (S, M, L, XL). A check that has not passed yet in the flow is first run on the unchanged tree, so that a wrong command is found before a worker gets it
+
+
 ## [2.8.0] - 2026-12-29
 - long work goes in rounds, with no limit and no question to go on: what a check or a review finds is gathered in a list, then opened as a whole named round with one check at its end; serious findings open the next round, minor ones wait for a single last one, and the goal ends the flow. The rule is in references/rounds.md, read only when a second round is in sight. A re-plan keeps the flow's title.
 

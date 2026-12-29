@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { entryIn, entryPhases, nextEntriesIn, openEntriesIn, overviewEntriesIn, overviewPhases, registerFile } from './backlog'
 import { REGISTER_CASES } from './register-cases.fixture'
 
-for (const { name, config, register, id, entry, docPaths, docTexts, phases, open } of REGISTER_CASES) {
+for (const { name, config, register, id, entry, docPaths, docTexts, phases, open, sizes } of REGISTER_CASES) {
   test(`shared case: ${name}`, () => {
     const file = registerFile(config === null ? undefined : JSON.stringify(config))
     if (!file) throw new Error('Expected a register')
@@ -12,6 +12,7 @@ for (const { name, config, register, id, entry, docPaths, docTexts, phases, open
     if (docPaths) expect(found?.docs).toEqual(docPaths)
     // The other cells of a row are this reader's alone, tested below.
     if (phases) expect(found && entryPhases(found, new Map(docTexts?.map(({ path, text }) => [path, text]))).map(({ name, label, state }) => ({ name, label, state }))).toEqual(phases)
+    if (sizes) expect(found && { entry: found.size ?? null, phases: entryPhases(found).map(p => p.size ?? null) }).toEqual(sizes)
     if (open) expect(openEntriesIn(register, file)).toEqual(open)
   })
 }
@@ -129,6 +130,7 @@ const phaseIn = (row: string) => {
 }
 for (const [name, row, phase] of [
   ['the other cells say what it delivers', '| **P1** Orders | Each order has a row | a week | 📋 |', { name: 'P1', label: 'Orders', state: 'planned', about: 'Each order has a row · a week' }],
+  ['with a size alone beside the name the cells before the state are the label', '| **P1** (M) | Orders | 📋 |', { name: 'P1', label: 'Orders', state: 'planned', size: 'M' }],
   ['cells after the state count too', '| **P1** Orders | 📋 | Each order has a row |', { name: 'P1', label: 'Orders', state: 'planned', about: 'Each order has a row' }],
   ['with no label beside the name the cells before the state are the label alone', '| **P1** | Orders | in | ⏳ | Each order has a row |', { name: 'P1', label: 'Orders · in', state: 'active', about: 'Each order has a row' }],
   ['the text after the mark is its note, without the dash', '| **P1** Orders | ✅ — 2026-12-01, seen in use |', { name: 'P1', label: 'Orders', state: 'done', note: '2026-12-01, seen in use' }],

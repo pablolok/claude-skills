@@ -1,5 +1,6 @@
 // The entries of a register as two readers must see them: this panel's and the backlog skill's. Plain data, with no
-// import and no type syntax, so that Node loads the same file too. `spent` is the field's text as written.
+// import and no type syntax, so that Node loads the same file too. `spent` is the field's text as written; `sizes` are
+// the entry's and those of its phases in order, null for none.
 export const REGISTER_CASES = [
   {
     name: 'an entry under the open section, with its fields',
@@ -171,5 +172,49 @@ export const REGISTER_CASES = [
     entry: { title: 'Label samples' },
     phases: [],
     open: [{ id: 'BKLG-022', title: 'Label samples', status: null, priority: null }],
+  },
+  {
+    name: 'a size ends the name or the label of a phase and is no part of it, and other brackets are',
+    config: null,
+    register: '## Open\n### BKLG-023 — Count parcels\n- **Size**: m — two files\n\n'
+      + '| **P1** Read the numbers (L) | 📋 |\n| **P2 (m)** | the totals | ✅ |\n| **P3** (XL) | the totals | ✅ |\n'
+      + '| **P4** | the totals (S) | ⏳ |\n| **P5** Guess the rest (?) | 📋 |\n'
+      + '| **P6 (all)** Print (M4) | 📋 |\n| **P7** Print (M) again | 📋 |\n',
+    id: 'BKLG-023',
+    entry: { title: 'Count parcels' },
+    phases: [
+      { name: 'P1', label: 'Read the numbers', state: 'planned' },
+      { name: 'P2', label: 'the totals', state: 'done' },
+      { name: 'P3', label: 'the totals', state: 'done' },
+      { name: 'P4', label: 'the totals', state: 'active' },
+      { name: 'P5', label: 'Guess the rest', state: 'planned' },
+      { name: 'P6 (all)', label: 'Print (M4)', state: 'planned' },
+      { name: 'P7', label: 'Print (M) again', state: 'planned' },
+    ],
+    sizes: { entry: 'M', phases: ['L', 'M', 'XL', 'S', '?', null, null] },
+  },
+  {
+    name: 'the size under the project\'s name for it, in any case',
+    config: { fieldNames: { Size: 'Taglia' } },
+    register: '## Open\n### BKLG-024 — Conta i pacchi\n- **taglia**: XL(da dividere)\n',
+    id: 'BKLG-024',
+    entry: { title: 'Conta i pacchi' },
+    sizes: { entry: 'XL', phases: [] },
+  },
+  {
+    name: 'a size not known yet is one',
+    config: null,
+    register: '## Open\n### BKLG-025 — Count parcels\n- **size**: ?\n',
+    id: 'BKLG-025',
+    entry: { title: 'Count parcels' },
+    sizes: { entry: '?', phases: [] },
+  },
+  {
+    name: 'a word that is no size is none',
+    config: null,
+    register: '## Open\n### BKLG-026 — Count parcels\n- **Size**: XXL\n',
+    id: 'BKLG-026',
+    entry: { title: 'Count parcels' },
+    sizes: { entry: null, phases: [] },
   },
 ]

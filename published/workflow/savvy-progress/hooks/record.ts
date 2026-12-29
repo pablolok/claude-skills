@@ -1,5 +1,6 @@
 import { commandName } from './shell'
-import type { Recorded, RecordedTask, Runs, RunSample } from '../types'
+import type { Recorded, RecordedTask, Runs, RunSample, Size } from '../types'
+import { sizeFrom } from './size'
 import type { ActionKind, OpenAction, RelayAction, RelayMark, Trail, TrailFile, TrailSpan } from './trail'
 
 export { commandName } from './shell'
@@ -9,13 +10,26 @@ const SAMPLES_KEPT = 20
 export const durationsOf = (runs: Runs): Record<string, number[]> =>
   Object.fromEntries(Object.entries(runs).map(([tier, samples]) => [tier, samples.map(sample => sample.ms)]))
 
-/** `durationsOf` with the finished runs of this flow that are not recorded yet, one duration for each task. */
-export const flowDurations = (runs: Runs, recorded: Recorded['tasks'], finished: readonly { title: string; tier: string; ms: number }[]): Record<string, number[]> => {
-  const own = new Map<string, { tier: string; ms: number }>()
-  for (const { title, tier, ms } of finished) if (!Object.hasOwn(recorded, title)) own.set(title, { tier, ms: (own.get(title)?.ms ?? 0) + ms })
-  const all = durationsOf(runs)
-  for (const { tier, ms } of own.values()) all[tier] = [...(all[tier] ?? []), ms]
-  return all
+type FinishedRun = { title: string; tier: string; ms: number; endedAt: number; size?: Size }
+type PastDurations = { durations: Record<string, number[]>; ownDurations: Record<string, number[]>; sizeDurations?: Partial<Record<Size, number[]>> }
+
+/** How long past tasks took, each in one of the two: `ownDurations` are this flow's, recorded or only finished, the last to end
+ * last. Those of both that had a size are in `sizeDurations` too. */
+export const flowDurations = (runs: Runs, recorded: Recorded['tasks'], finished: readonly FinishedRun[]): PastDurations => {
+  const own = new Map(Object.entries(recorded).map(([title, { tier, sample }]): [string, Omit<FinishedRun, 'title'>] => [title, { tier, ms: sample.ms, endedAt: sample.at, size: sample.size }]))
+  for (const { title, tier, ms, endedAt, size } of finished) {
+    const known = own.get(title)
+    // A recorded task has all its rounds in its sample.
+    own.set(title, Object.hasOwn(recorded, title) && known ? { ...known, endedAt: Math.max(known.endedAt, endedAt) }
+      : { tier, ms: (known?.ms ?? 0) + ms, endedAt: Math.max(known?.endedAt ?? 0, endedAt), size })
+  }
+  const samples = Object.values(recorded).map(task => task.sample)
+  const others = Object.fromEntries(Object.entries(runs).map(([tier, all]) => [tier, all.filter(s => !samples.some(sample => isSameSample(s, sample)))]))
+  const ownDurations: Record<string, number[]> = {}
+  for (const { tier, ms } of [...own.values()].sort((a, b) => a.endedAt - b.endedAt)) ownDurations[tier] = [...(ownDurations[tier] ?? []), ms]
+  const sizeDurations: Partial<Record<Size, number[]>> = {}
+  for (const { size, ms } of [...Object.values(others).flat(), ...own.values()]) if (size) sizeDurations[size] = [...(sizeDurations[size] ?? []), ms]
+  return { durations: durationsOf(others), ownDurations, ...(Object.keys(sizeDurations).length ? { sizeDurations } : {}) }
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -24,12 +38,18 @@ const isTime = (value: unknown): value is number => typeof value === 'number' &&
 const isSample = (value: unknown): value is RunSample => isObject(value) && typeof value.model === 'string' &&
   [value.at, value.ms, value.usd, value.rounds, value.sentBack].every(isTime)
 
+/** A sample is good for its time whatever its size says. */
+const withKnownSize = ({ size, ...sample }: RunSample): RunSample => {
+  const known = sizeFrom(size)
+  return known ? { ...sample, size: known } : sample
+}
+
 /** The store's value read as runs; what is no sample is left out. */
 export const runsFrom = (value: unknown): Runs => isObject(value)
-  ? Object.fromEntries(Object.entries(value).map(([tier, samples]) => [tier, Array.isArray(samples) ? samples.filter(isSample) : []])) : {}
+  ? Object.fromEntries(Object.entries(value).map(([tier, samples]) => [tier, Array.isArray(samples) ? samples.filter(isSample).map(withKnownSize) : []])) : {}
 
 const isSameSample = (a: RunSample, b: RunSample): boolean => a.at === b.at && a.ms === b.ms && a.usd === b.usd &&
-  a.model === b.model && a.rounds === b.rounds && a.sentBack === b.sentBack
+  a.model === b.model && a.rounds === b.rounds && a.sentBack === b.sentBack && a.size === b.size
 
 /** The runs with a task's sample in, in place of the one its earlier attempts left. */
 export const withSample = (runs: Runs, tier: string, sample: RunSample, earlier?: Pick<RecordedTask, 'tier' | 'sample'>): Runs => {

@@ -1,19 +1,20 @@
 // The Gantt: the whole plan over time, a row per task, what happened solid and what is still to come dashed. Pure, as
 // the circuit: the panel hands it rows already put into words, colors and figures, and the time. When the flow works on a
 // backlog entry, the entry's own drawings go around it.
-import type { BacklogOverview, EntryBoard, PhasePress } from '../types'
+import type { BacklogOverview, EntryBoard, PhasePress, Size } from '../types'
 import type { CircuitRun, CircuitTask, CircuitWords, RunState } from './circuit'
 import { currentOf, inOrder, isOpen, lettersOf, linksOf } from './crew'
-import { forecast } from './forecast'
-import type { Durations, Forecast, Slot } from './forecast'
+import { endRange, forecast } from './forecast'
+import type { Durations, Forecast, SizeDurations, Slot } from './forecast'
 import { ENTRY_WORDS, entryCard, FRAME, frameHeading, nameOf, nextList, overviewList, pathOf, phaseFrame, phaseLine } from './phases'
 import type { EntryWords } from './phases'
 import { phasePopup, phaseZones, POPUP_WORDS } from './phase-popup'
 import type { PopupWords } from './phase-popup'
 import { LINE_H, lineMarkup, lineZone } from './round-lines'
 import type { FlowLine } from './round-lines'
-import { COLOR, coversMarkup, cut, dashedBar, endingOf, entranceOf, forecastAt, HEADING, isWithinLimit, joinPixels, LABEL, lasted, layStats, MINUTE_MS, num, pill, pillWidth, rect, STAT_H, text, tick, TIME_WORDS, widthOf, wrapped } from './sketch'
+import { COLOR, coversMarkup, cut, dashedBar, endingOf, entranceOf, forecastAt, HEADING, isWithinLimit, joinPixels, LABEL, lasted, layStats, MINUTE_MS, num, pill, pillWidth, rect, STAT_H, steadyWidth, text, tick, TIME_WORDS, widthOf, wrapped } from './sketch'
 import type { Actors, Cover, Layers, SketchLook, Stat, TimeWords } from './sketch'
+import { SIZES } from './size'
 import { FONT, xml } from './text'
 import { zonesUnder } from './zones'
 import type { Zone } from './zones'
@@ -24,6 +25,8 @@ export type GanttWords = TimeWords & EntryWords & PopupWords & {
   planEnds: string
   ended: string
   redo: string
+  /** Waits for no task, but for a place. */
+  inLine: string
   finishedKey: string
   busyKey: string
   notStartedKey: string
@@ -38,13 +41,13 @@ export type GanttWords = TimeWords & EntryWords & PopupWords & {
 export const GANTT_WORDS: Readonly<Record<'en' | 'it', GanttWords>> = {
   en: {
     ...TIME_WORDS.en, ...ENTRY_WORDS.en, ...POPUP_WORDS.en, overTime: 'Plan over time', deliveredCount: 'Delivered', planEnds: 'Plan ends', ended: 'Ended',
-    redo: 'to do again', finishedKey: 'done', busyKey: 'under way', notStartedKey: 'not started', decidesKey: 'decides when we finish',
+    redo: 'to do again', inLine: 'in line', finishedKey: 'done', busyKey: 'under way', notStartedKey: 'not started', decidesKey: 'decides when we finish',
     late: (first, chain) => `If ${first} is late, so is the end${chain ? `: ${chain}` : ''}`,
     orderOnly: 'No times yet, only the order: they come once a task is finished', empty: 'Nothing to show yet',
   },
   it: {
     ...TIME_WORDS.it, ...ENTRY_WORDS.it, ...POPUP_WORDS.it, overTime: 'Piano nel tempo', deliveredCount: 'Consegnati', planEnds: 'Fine del piano', ended: 'Finito alle',
-    redo: 'da rifare', finishedKey: 'fatto', busyKey: 'in corso', notStartedKey: 'da iniziare', decidesKey: 'decide quando finiamo',
+    redo: 'da rifare', inLine: 'in coda', finishedKey: 'fatto', busyKey: 'in corso', notStartedKey: 'da iniziare', decidesKey: 'decide quando finiamo',
     late: (first, chain) => `Se il ${first} tarda, tarda anche la fine${chain ? `: ${chain}` : ''}`,
     orderOnly: 'Ancora nessun tempo, solo l\'ordine: arrivano quando un compito finisce', empty: 'Ancora niente da mostrare',
   },
@@ -54,6 +57,10 @@ export type GanttInput = {
   tasks: CircuitTask[]
   runs: CircuitRun[]
   durations: Durations
+  /** How long this flow's own tasks took; none of them is in `durations`. */
+  ownDurations?: Durations
+  /** Of the tasks of both, those that had a size, by size. */
+  sizeDurations?: SizeDurations
   /** The orchestrator's model, and what the flow has cost so far. */
   lead: string
   cost?: string
@@ -66,7 +73,8 @@ export type GanttInput = {
   lines?: readonly FlowLine[]
 }
 
-export type GanttLook = SketchLook & { words: CircuitWords & GanttWords }
+/** `day` is the day of a time, in a word. */
+export type GanttLook = SketchLook & { words: CircuitWords & GanttWords; day: (at: number) => string }
 
 /** `zones` are the rows that open their worker's card, the lines, the stops of the phases and their popup, which is a
  * drawing of its own, over what moves too: that is as it was before the press. */
@@ -76,6 +84,7 @@ type Stretch = { from: number; to: number; state: RunState }
 type Row = {
   id: string
   n?: number
+  size?: Size
   title: string
   figure: string
   color: string
@@ -127,12 +136,12 @@ const TITLE = { size: 10.5, isBold: true }
 const NOTE = { size: 9.5 }
 const TICK_MINUTES = [1, 2, 5, 10, 15, 30, 60, 120, 240, 480, 1440, 2880, 10_080, 43_200]
 
-const planOf = ({ tasks, runs, durations, lines = [] }: GanttInput, at: number): Plan => {
+const planOf = ({ tasks, runs, durations, ownDurations, sizeDurations, lines = [] }: GanttInput, at: number): Plan => {
   const outsideLine = lines.find(l => l.isOutside)
   const outside = new Set(outsideLine?.runs)
   const ordered = inOrder(runs.filter(r => !outside.has(r)))
   const now = forecastAt(ordered, at)
-  const seen = forecast(tasks, ordered, durations, now)
+  const seen = forecast(tasks, ordered, durations, now, ownDurations, sizeDurations)
   const letters = lettersOf(runs)
   const links = linksOf(tasks)
   const stretch = (r: CircuitRun, until: number): Stretch => ({ from: r.startedAt, to: Math.max(r.startedAt, isOpen(r) ? until : r.endedAt ?? r.startedAt), state: r.state })
@@ -144,7 +153,7 @@ const planOf = ({ tasks, runs, durations, lines = [] }: GanttInput, at: number):
     const run = currentOf(own)
     const slot = seen.slots[i]
     return {
-      id: `task:${i + 1}`, n: i + 1, title: task.title, figure: run?.figure ?? task.figure, color: run?.color ?? task.color, state: run?.state ?? 'planned', run,
+      id: `task:${i + 1}`, n: i + 1, size: task.size, title: task.title, figure: run?.figure ?? task.figure, color: run?.color ?? task.color, state: run?.state ?? 'planned', run,
       letter: letters.get(run?.worker ?? '') ?? '', waitsFor: (links[i] ?? []).filter(n => !isDelivered(n)), isKey: seen.chain.includes(i + 1), real: stretches(own),
       ...(slot?.isEstimate ? { next: { ...slot, from: run && isOpen(run) ? now : slot.from } } : {}),
     }
@@ -254,7 +263,7 @@ const spanOf = (barsOf: (row: Row) => Bars) => (rows: Row[]): { x: number; w: nu
   return { x, w: all.reduce((most, b) => Math.max(most, b.r), -Infinity) - x }
 }
 
-const timedChart = ({ charted: all, now, seen }: Plan, left: number, right: number, markGap: number): Chart => {
+const timedChart = ({ charted: all, now }: Plan, left: number, right: number, markGap: number): Chart => {
   if (!all.length) return { barsOf: () => ({ solid: [] }), span: spanOf(() => ({ solid: [] })), marks: [] }
   const isLive = all.some(r => r.next || r.state === 'running' || r.state === 'waiting')
   const times = [...(isLive ? [now] : []), ...all.flatMap(r => [...r.real, ...(r.next ? [r.next] : [])].flatMap(s => [s.from, s.to]))]
@@ -271,7 +280,7 @@ const timedChart = ({ charted: all, now, seen }: Plan, left: number, right: numb
   const step = TICK_MINUTES.find(m => wide(m) >= markGap)
   const marks = step ? Array.from({ length: Math.floor(span / (step * MINUTE_MS)) + 1 }, (_, i) => start + i * step * MINUTE_MS) : [start]
   const mark = (at: number): Mark => ({ x: X(at), at })
-  const hasEnd = isLive ? last > now && seen.end !== null : true
+  const hasEnd = !isLive || last > now
   return { barsOf, span: spanOf(barsOf), ...(isLive ? { nowX: X(now) } : {}), marks: marks.map(mark), ...(hasEnd ? { end: mark(last) } : {}) }
 }
 
@@ -293,6 +302,13 @@ const orderChart = ({ links }: Plan, left: number, right: number): Chart => {
   return { barsOf, span: spanOf(barsOf), marks: [], turnOf }
 }
 
+/** The end of a plan under way, each day named where it is not the one before; a narrow panel has room for the times alone. */
+const endText = (end: number, now: number, W: number, { clock, day }: GanttLook): string => {
+  const { from, to } = endRange(end, now)
+  const at = (time: number, before: number): string => (W < NARROW || day(time) === day(before) ? clock(time) : `${day(time)} ${clock(time)}`)
+  return `${at(from, now)}–${at(to, from)}`
+}
+
 const CHAIN_SHOWN = 6
 const chainText = (chain: number[]): string => {
   const names = chain.length > CHAIN_SHOWN ? [...chain.slice(0, 3), '…', ...chain.slice(-2)] : chain
@@ -302,29 +318,28 @@ const chainText = (chain: number[]): string => {
 const noteOf = (row: Row, words: GanttLook['words']): { note: string; fill: string } => {
   if (row.state === 'done') return { note: words.delivered, fill: COLOR.done }
   if (row.state === 'failed') return { note: row.n ? words.redo : words.failed, fill: COLOR.failed }
-  if (row.state === 'planned') return { note: row.waitsFor.length ? words.waitsFor(row.waitsFor.join(', ')) : words.ready, fill: COLOR.quiet }
-  return { note: row.state === 'waiting' ? words.parked : words.atWork, fill: COLOR.quiet }
+  if (row.state === 'planned') return { note: row.waitsFor.length ? words.waitsFor(row.waitsFor.join(', ')) : row.next?.isInLine ? words.inLine : words.ready, fill: COLOR.quiet }
+  return { note: row.state === 'waiting' ? words.parked : row.next?.isLate ? words.overdue : words.atWork, fill: COLOR.quiet }
 }
 const SEPARATOR = ' · '
 const joined = (...parts: string[]): string => parts.filter(Boolean).join(SEPARATOR)
 // Every clock label gets room for wide digits so it cannot resize the chart as the time changes.
-const clockLabelWidth = (label: string): number => widthOf(label.replace(/\d/g, '0'), NOTE)
+const clockLabelWidth = (label: string): number => steadyWidth(label, NOTE)
 
 const subtitleOf = (row: Row, look: GanttLook) => {
   const { note, fill } = noteOf(row, look.words)
   const identity = joined(row.n === undefined ? '' : String(row.n), row.letter)
-  const ending = endingOf(row.next, row.n, look)
-  const full = joined(identity, note, ending)
-  return { identity, note, ending, full, fill }
+  // One with the number, since a worker's letter can be an S, an M or an L as well.
+  const sized = row.size ? joined(`${row.n} ${row.size}`, row.letter) : identity
+  const ending = endingOf(row.next, look)
+  return { identity, sized, ending, full: joined(sized, note, ending), fill }
 }
 
-const fitSubtitle = ({ identity, note, ending, full }: ReturnType<typeof subtitleOf>, room: number): string => {
+const fitSubtitle = ({ identity, sized, ending, full }: ReturnType<typeof subtitleOf>, room: number): string => {
   if (!ending || widthOf(full, NOTE) <= room) return cut(full, room, NOTE)
+  // A state cut to a stub says nothing, and the figure and the wires show it already; then the size gives way to the time.
   const identityRoom = room - widthOf(SEPARATOR + ending, NOTE)
-  const fitted = cut(identity, identityRoom, NOTE)
-  // A state cut to a stub says nothing, and the figure and the wires show it already.
-  const isNoteWhole = widthOf(joined(fitted, note), NOTE) <= identityRoom
-  return joined(fitted, isNoteWhole ? note : '', ending)
+  return joined(widthOf(sized, NOTE) <= identityRoom ? sized : cut(identity, identityRoom, NOTE), ending)
 }
 
 const PULSE_CSS = '.gt-now{animation:gt-now 2s ease-in-out infinite}@keyframes gt-now{50%{opacity:.7}}'
@@ -412,7 +427,7 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
   const cost = entry ? entry.cost : input.cost
   const stats: Stat[] = [
     hasPhases ? [words.phases, words.of(path.done, path.stops.length)] : [words.deliveredCount, words.of(delivered, counted.length)],
-    ...(seen.end === null ? [] : [[isAllDone ? words.ended : hasPhases ? words.phaseEnds : words.planEnds, look.clock(seen.end)] satisfies Stat]),
+    ...(seen.end === null ? [] : [[isAllDone ? words.ended : hasPhases ? words.phaseEnds : words.planEnds, isAllDone ? look.clock(seen.end) : endText(seen.end, plan.now, W, look)] satisfies Stat]),
     ...(cost ? [[entry ? words.entryCost : words.cost, cost] satisfies Stat] : []),
   ]
   const isBusy = input.runs.some(isOpen)
@@ -436,9 +451,14 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
   const field = !frame ? OPEN : W < NARROW ? FRAMED_NARROW : FRAMED
 
   const altOf = (): string => {
-    const figures = [...stats.map(s => s.join(' ')), toVerify].filter(Boolean).join(', ')
+    const figures = [entry?.size ? words.sized(entry.size) : '', ...stats.map(s => s.join(' ')), toVerify].filter(Boolean).join(', ')
     const phase = current ? nameOf(current) : entry?.current
-    return [entry ? `${entry.id} ${entry.title}: ${figures}` : `${words.overTime}: ${figures}`, phase, missing, chainText(seen.chain)].filter(Boolean).join(' · ')
+    const drawnRows = groups.flatMap(g => g.rows)
+    const sizes = SIZES.flatMap(size => {
+      const numbers = drawnRows.flatMap(r => (r.size === size && r.n !== undefined ? [r.n] : []))
+      return numbers.length ? [`${words.sized(size)}: ${numbers.join(', ')}`] : []
+    })
+    return [entry ? `${entry.id} ${entry.title}: ${figures}` : `${words.overTime}: ${figures}`, phase, missing, chainText(seen.chain), ...sizes].filter(Boolean).join(' · ')
   }
   // `y` is the lowest line written, `room` the space under it when nothing comes next.
   const finish = (upper: string, y: number, room: number, zones: Zone[]): GanttDrawing => {
@@ -499,7 +519,7 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
   }
   const [start, ...between] = chart.marks
   const first = start && slotOf(start)
-  // In a frame, whose sides take room, the end's time gives way to the present: the card says it too.
+  // In a frame, whose sides take room, the end's time gives way to the present: the row that ends last says it too.
   const isCovered = (end: LabelSlot): boolean => frame !== undefined && nowX !== undefined && first !== undefined && end.x - first.r < nowW + 2 * LABEL_GAP
   const last = chart.end && first && !isClash(first, slotOf(chart.end)) && !isCovered(slotOf(chart.end)) ? slotOf(chart.end) : undefined
   const pillX = nowX === undefined ? undefined

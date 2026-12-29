@@ -65,8 +65,8 @@ Task from the user: $ARGUMENTS
 ## Progress bar
 
 If the tool `mcp__savvy-progress__progress` is available, keep it current; skip silently if it is not. Call it:
-- after presenting the plan: `title` (a few words), `total` (number of worker tasks), `tasks` (`[{ title, tier, after }]` in plan order; `tier` without the `savvy-` prefix (`tools` included), `after` the numbers of the tasks it waits for; plus `effort`, `model` and `agent` where section "Models" says so, and `check`, all repeated every time the task is sent again), `phase: "delegate"` (or `"design"` while in section 2);
-- `check`: on a task that changes code, the one command that proves it, exactly as its brief gives it, a few minutes long at most. The panel sends the worker's report back until it has passed after the last change, and the report ends with the outcome. Leave it out when no command proves the task;
+- after presenting the plan: `title` (a few words), `total` (number of worker tasks), `tasks` (`[{ title, tier, size, after }]` in plan order; `tier` without the `savvy-` prefix (`tools` included), `after` the numbers of the tasks it waits for; plus `effort`, `model` and `agent` where section "Models" says so, and `check`, all repeated every time the task is sent again), `phase: "delegate"` (or `"design"` while in section 2);
+- `check`: on a task that changes code, the one command that proves it, exactly as its brief gives it, a few minutes long at most. The panel sends the worker's report back until it has passed after the last change, and the report ends with the outcome. One that has not passed yet in this flow you first run yourself on the unchanged tree: if its setup fails, the command is wrong. Leave it out when no command proves the task;
 - each time a task is accepted in review: `done` (accepted so far); switch `phase` to `"review"` while reviewing;
 - in that same call, drop the accepted task from `tasks` and pass `total` and `done` again (`tasks` alone resets `total` to its length): an accepted task left in the list reads as "Planned", work not started. `tasks` holds only the open tasks, numbered again from 1, with `after` renumbered to match;
 - if re-planning changes the tasks: the new `tasks` and `total`, which replace the bar's plan, under the same `title` (a new title starts a new flow); work not in the plan means re-planning first: the plan gate refuses a launch whose `description` is not a task title;
@@ -205,12 +205,12 @@ Pick the cheapest tier that will get the task right the first time. Two axes: **
 | Codex Sol | `savvy-codex-sol` | Sol family, effort high | Careful- or Heavy-sized work; the default for a **second opinion** from another model family (a review of a risky diff, a second diagnosis of a hard bug) |
 | Codex Astra | `savvy-codex-astra` | Astra family, effort high | **Plans only**, each launch on the user's explicit yes, as for Fable (section "Models"); other Fable-sized work goes to Sol |
 
-Light and Medium carry **lean tools**: files, the shell and progress reporting, nothing else (no skills, browser, web
-or other connected tools). Most of a fresh worker's fixed context is the listing of every tool and skill it may call:
-lean, it starts at a fraction of that, and the cheaper model halves what is left. A task that needs a skill or the
-web goes to Careful or above, or its brief states the rule it needs in a few lines; a task that needs a connected
-tool (an MCP server, an app the session drives) follows section "Connected tools". With quality skills in the
-session, only purely mechanical code stays on Light and Medium (section "Quality skills").
+**Launch Heavy and Careful as `savvy-heavy-lean` and `savvy-careful-lean`**: same model, effort and skills, no connected
+tools, a third of the starting context. The full ones are for a brief that needs a connected tool, and for doubt. In the
+bar both are `heavy` or `careful`. Light and Medium carry files, the shell and progress reporting only: a task that
+needs a skill or the web goes to Careful or above, or its brief states the rule in a few lines; one that needs a
+connected tool follows section "Connected tools". With quality skills in the session, only purely mechanical code stays
+on Light and Medium (section "Quality skills").
 
 Heuristics:
 - Uncertain between two tiers → take the higher one. Exception: never up to Fable or Codex Astra (section "Models").
@@ -269,11 +269,10 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
 - *Mechanical*: run a ready recipe and return what it produces (a capture, an export, a check, a set of screenshots).
   It goes to Tools (`savvy-tools`), or to Codex Luna or Terra when Codex has that tool (above).
 - *Investigation or repair inside the tool*: find why it renders wrong, fix a broken scene or page, write a new
-  recipe. It goes to Careful or Heavy (or Sol).
+  recipe. It goes to the full Careful or Heavy (or Sol).
 - *Judgment from what the tool shows*: does it match the reference, does it look right. It stays with you (section
   5); the worker returns the artefacts.
-- Light and Medium cannot take any of these: their lean tools have no connected tools. Check the agent type's tool
-  list before launching.
+- Light, Medium and the `-lean` workers have no connected tools: none of these goes to them.
 - The panel's fit gate refuses a Fable, Heavy or Careful launch whose brief reads as a ready run through a connected
   tool: relaunch it as Tools, or put a line `why-not-tools: <reason>` in the prompt.
 
@@ -378,7 +377,6 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
   inputs, run a cheap preflight (one command, or a Light or Medium worker): the input files against the recipe's own
   rules, the target records against the known constraints of the tool or app (required fields, states,
   permissions). The brief carries the preflight's result; its questions go to the user first, all together.
-- Section "Connected tools" routes and briefs a connected-tool task.
 - **A piece that reuses another piece's scripts works on copies.** The brief tells the worker to copy them into its
   own work folder, repoint every output there, and make its runner refuse to run when a module loads from outside
   that folder: a script run from where it lives writes to its own output paths, over the other piece's results.
