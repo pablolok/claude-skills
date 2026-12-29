@@ -35,7 +35,7 @@ marketplace only once it contains at least one skill.
 | :--- | :--- | :--- |
 | [gamedev-hair](./skills/gamedev-hair/) | Hair and beard strand grooms. | strand-groom, strand-rendering, hair-reference-review |
 | [gamedev-assets](./skills/gamedev-assets/) | 3D assets from concept art and the iteration loop that matches them to it. | concept-to-asset, concept-match-loop, anatomy-study |
-| [gamedev-animation](./skills/gamedev-animation/) | Character animation, rigging, armour and gear fitting. | character-animation, armor-rigging, gear-fitting (its two Blender scripts are untested) |
+| [gamedev-animation](./skills/gamedev-animation/) | Character animation, clips from generated motion, rigging, armour and gear fitting. | character-animation, generated-motion, armor-rigging, gear-fitting (its two Blender scripts are untested) |
 | [gamedev-cinematics](./skills/gamedev-cinematics/) | Scene scripts, in-engine cutscene direction and story coherence. | scene-script, cutscene-direction, story-coherence |
 | [gamedev-design](./skills/gamedev-design/) | Visual and audio quality, game-feel and design review, UI screen design. | quality-bar, game-design-review, ui-screen-design |
 

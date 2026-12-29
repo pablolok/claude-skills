@@ -54,14 +54,15 @@
     {
       "name": "gamedev-animation",
       "source": "./published/gamedev/gamedev-animation",
-      "description": "Character animation, rigging, and armour and gear fitting for game development.",
-      "version": "0.1.2",
+      "description": "Character animation, clips from generated motion, rigging, and armour and gear fitting for game development.",
+      "version": "0.2.0",
       "category": "gamedev",
       "strict": false,
       "skills": [
         "./skills/armor-rigging",
         "./skills/character-animation",
-        "./skills/gear-fitting"
+        "./skills/gear-fitting",
+        "./skills/generated-motion"
       ]
     },
     {

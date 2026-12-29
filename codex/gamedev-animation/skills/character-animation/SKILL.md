@@ -186,7 +186,8 @@ the views a coach uses, and render the same views side by side.
 | `references/walk-arms.md` | the arms and the relaxed hand in a walk |
 | `references/styled-gait.md` | a body that must not move like an average person (a hunched skeleton warrior) |
 
-Also: `references/checks.md` (every check), `references/rig.md` (bones, twist, grip, joints, skinning).
+Also: `references/checks.md` (every check), `references/rig.md` (bones, twist, grip, joints, skinning). A clip that
+starts from a motion model or another body's motion file: the `generated-motion` skill.
 
 Scripts (untested, see the bundle README): `scripts/foot_slip.py` (check 3) and `scripts/edge_strain.py`
 (check 6, the first half).
