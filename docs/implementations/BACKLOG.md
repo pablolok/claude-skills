@@ -43,9 +43,25 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 ## Open
 
+## BKLG-011 — backlog: the dashboard pane finds the register from a subfolder
+
+- **Status**: open — cause found and reproduced on 2026-12-29 with 1.17.0; not started
+- **Priority**: medium
+- **Size**: S — one place, a known cause, one check
+- **Added**: 2026-12-29
+- **Manual**: no
+- **Architecture**: —
+- **Doc**: —
+- **Summary**: when the session's shell moves into a subfolder of the project, `/backlog-dashboard` says that the register is missing:
+  `load` in `skills/backlog/hooks/backlog-mod.js` passes `$.session.cwd()` to `scripts/dashboard.mjs --root` as it is, and the script
+  looks for it only there. Seen in VetrinaKarate: from `VetrinaKarate.Client/src/app` the script answers `missing`, from the root it reads all
+  the entries. The fix: go up from that folder to the project's root, as `projectRoot` in `scripts/project.mjs` already does with git.
+- **Acceptance**: a test opens the pane with the session in a subfolder and sees the entries, red before the fix; a project with no
+  register still gets the "no register yet" state.
+
 ## BKLG-010 — savvy-flow, savvy-progress and backlog: times that hold, and a size for each task
 
-- **Status**: in-progress — design agreed with the owner on 2026-12-29; all three phases are built and tested, to publish and then to see in a real flow
+- **Status**: in-progress — design agreed with the owner on 2026-12-29; all three phases are built and published, to see in a real flow
 - **Priority**: high
 - **Size**: L — three plugins, tried on past plans
 - **Added**: 2026-12-29
@@ -59,7 +75,7 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 ## BKLG-009 — savvy-flow: the same work for fewer tokens
 
-- **Status**: in-progress — P1, the lean Careful and Heavy, is written and tried on 2026-12-29, to publish; P2, the output of commands, is next
+- **Status**: in-progress — P1, the lean Careful and Heavy, is written, tried and published on 2026-12-29; the workers no longer call the advisor, published; P2, the output of commands, measures 0.4% and P4, a summary at a flow's end, 2%: both to drop if the owner agrees; the connected tools a project never uses measure about 6%: P5, a proposal to block them in the project at the start of a flow, is published, to see in a real flow
 - **Priority**: high
 - **Size**: L — four parts, each with its trial
 - **Added**: 2026-12-29
@@ -72,10 +88,11 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
   they are. The measures and the trials are in the doc.
 - **Acceptance**: each point is tried alone, on the same tasks before and after, and kept only if the checks pass, returns and defects found
   in review do not rise, and the cost falls. One that makes the work worse is taken back.
+- **Spent**: 9 min · $5.00
 
 ## BKLG-008 — backlog: the skill says that a commit names its entry in the subject
 
-- **Status**: in-progress — written and tested on 2026-12-29, to publish: the rule is one line of the skill, and a commit with no id in its subject counts for the one entry whose documents it changed
+- **Status**: in-progress — written and published on 2026-12-29: the rule is one line of the skill, and a commit with no id in its subject counts for the one entry whose documents it changed
 - **Priority**: medium
 - **Size**: S
 - **Added**: 2026-12-29
@@ -89,7 +106,7 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 ## BKLG-007 — savvy-flow: a task's check is run once before a worker gets it
 
-- **Status**: in-progress — written and tested on 2026-12-29, to publish: the orchestrator runs a new check once before the worker, and the panel tells it when a check could not start
+- **Status**: in-progress — written and published on 2026-12-29: the orchestrator runs a new check once before the worker, and the panel tells it when a check could not start
 - **Priority**: medium
 - **Size**: M
 - **Added**: 2026-12-29

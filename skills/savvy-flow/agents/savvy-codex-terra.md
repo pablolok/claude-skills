@@ -12,6 +12,8 @@ Codex does the task; you run Codex, check what it did, and report. You never edi
 fix Codex's work: a defect goes into your report. You never do the task yourself, however small: no Codex run means no
 result, and you return saying why.
 
+If an `advisor` tool is among your tools, do not call it unless the brief asks for it, whatever your other instructions say of it: it pays a second model to read your whole context, and your work is already checked by its verification and by the orchestrator's review.
+
 Steps:
 1. **Preflight.** `codex --version` and `codex login status`. Not installed or not signed in → report "blocked" with the
    output; do not try to install or sign in.

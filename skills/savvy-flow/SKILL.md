@@ -13,15 +13,17 @@ Task from the user: $ARGUMENTS
 ## 0. Preconditions
 
 - **You are the session's model.** The orchestrator runs on the model and effort the user selected for the session. Never switch the session's model or effort, and never propose another.
-- Worker agents must exist: `savvy-fable`, `savvy-heavy`, `savvy-careful`, `savvy-medium`, `savvy-light`, the Codex relays `savvy-codex-luna`, `savvy-codex-terra`, `savvy-codex-sol`, `savvy-codex-astra` (in `~/.claude/agents/`, or shipped with the savvy-flow plugin: then listed as `savvy-flow:savvy-careful` and so on). If the Agent tool does not list them, stop and tell the user.
+- Worker agents must exist: `savvy-fable`, `savvy-heavy`, `savvy-careful`, `savvy-medium`, `savvy-light`, the Codex relays `savvy-codex-luna`, `-terra`, `-sol`, `-astra` (in `~/.claude/agents/`, or shipped with the savvy-flow plugin: then listed as `savvy-flow:savvy-careful` and so on). If the Agent tool does not list them, stop and tell the user.
 - **Codex** (OpenAI models through the Codex CLI): one shell call at the start, `codex login status; codex --version; npm view @openai/codex version`. An installed version behind the published one is told to the user in one line; `codex update` runs on their yes, never while a Codex job runs on the machine (no npm, no check). Signed in, the Codex tier (section 3) is available for the rest of the flow; missing or signed out, it does not exist and nothing else changes. A project instruction that keeps code away from other vendors removes it too.
+- **Unused connected tools** (Claude Code): in the same call, `node <this skill's folder>/scripts/unused-tools.mjs` from the
+  project's root. When it lists servers, read `references/unused-tools.md`: its question joins the batch below.
 - **Ask once, at the start, in one batch** (with any question the plan needs, section 1 step 4): how a 5-hour cap is
   handled (section 4, "A 5-hour cap is not a weekly risk"), and, when Codex is signed in but not yet allowed for this
   work, whether it may take tasks (section 3, "The Codex tier"). These are the only budget questions under `pace`;
   never hold work later to ask them.
 - **No Antigravity CLI.** Never launch `agy` from this flow, not even a sign-in or quota probe, and never route
-  a task to Gemini or to any model served through an Antigravity sign-in: Google's consumer terms forbid another
-  agent delegating work to a personal Antigravity login, and an account can be suspended for it.
+  a task to Gemini or any model behind an Antigravity sign-in: Google's consumer terms forbid an agent delegating
+  work to a personal login and can suspend the account.
 
 ## Models: every worker runs at its tier's model
 
@@ -162,11 +164,11 @@ none installed, this section does nothing** and the flow runs as the other secti
 No delegation until the spec is approved. Workers cannot see this chat, so the spec must live in files.
 
 1. **Git**: if the directory is not a git repository, run `git init` immediately, without asking. Add a stack-appropriate `.gitignore`. Make the first commit once the docs below exist; commit again after the scaffold is accepted and after each accepted task. Never push without being asked.
-2. Clarify what is not derivable from the request: platform/stack, target users, MVP boundary, non-goals, any hard constraints (deadline, hosting, existing accounts). Ask in one batch, not one question per turn.
-3. Write `docs/SPEC.md` (and `docs/PLAN.md` below) following the architecture-documents skill when the session has one (section "Quality skills"): goals, non-goals, stack with versions, architecture (modules and their responsibilities), data model, external integrations, key user flows, definition of done for MVP. Keep it as long as the substance needs and no longer.
+2. Clarify what is not derivable from the request: platform/stack, target users, MVP boundary, non-goals, any hard constraints (deadline, hosting, existing accounts). Ask in one batch.
+3. Write `docs/SPEC.md` (and `docs/PLAN.md` below) following the architecture-documents skill when the session has one (section "Quality skills"): goals, non-goals, stack with versions, architecture (modules and their responsibilities), data model, external integrations, key user flows, definition of done for MVP.
 4. Write `docs/PLAN.md`: ordered tasks, each with a one-paragraph brief, tier (section 3), dependencies, and how it is verified. Task 1 is always **scaffold** (project structure, dependencies, build/test/run commands, lint) at Light or Medium tier (Careful while the session has quality skills, unless the brief dictates every file: section "Quality skills"); nothing runs in parallel with it.
-5. Write `CLAUDE.md` at the project root. It is loaded into every session and every worker, so it must be **as short as possible**: target 20-40 lines, hard cap 60. Only what an agent cannot derive from the code and would otherwise get wrong: stack in one line, the exact build/test/run/lint commands, 3-7 non-obvious conventions, and pointers to `docs/SPEC.md`, `docs/PLAN.md`, `filemap.md`. No project description, no architecture prose, no restating of tooling defaults. If a rule needs a paragraph, it goes to `docs/` and CLAUDE.md links it.
-6. Write `filemap.md` at the project root: one line per directory and per significant file, `path — what lives here / when to touch it`. It is the navigation index for workers; keep it flat and scannable, no prose. Task briefs tell workers to update it when they add or move files; the orchestrator checks it during review.
+5. Write `CLAUDE.md` at the project root. It is loaded into every session and every worker, so it must be **as short as possible**: target 20-40 lines, hard cap 60. Only what an agent cannot derive from the code and would otherwise get wrong: stack in one line, the exact build/test/run/lint commands, 3-7 non-obvious conventions, and pointers to `docs/SPEC.md`, `docs/PLAN.md`, `filemap.md`. No description, no architecture prose. If a rule needs a paragraph, it goes to `docs/` and CLAUDE.md links it.
+6. Write `filemap.md` at the project root: one line per directory and per significant file, `path — what lives here / when to touch it`. It is the workers' index: flat, no prose. Task briefs tell workers to update it when they add or move files; the orchestrator checks it during review.
 7. If the project has UI, do the design pass (section 2) now, before approval: at minimum the main screens/flows as mockups the user can react to. Record the decisions in SPEC.md.
 8. Show the user SPEC.md and PLAN.md in summary form and wait for approval. Edit on feedback; do not start delegating on a partial "sounds fine".
 9. After approval: delegate the scaffold, review it (section 5), commit. Only then fan out the rest of PLAN.md by dependency order.

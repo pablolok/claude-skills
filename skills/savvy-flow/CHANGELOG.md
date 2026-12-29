@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.10.0] - 2026-12-29
+- At the start of a flow, a script reads the project's own transcripts and lists the connected servers it never or hardly uses; the orchestrator asks once whether to block them in that project only. Workers no longer call the advisor unless their brief asks for it.
+
+
 ## [2.9.0] - 2026-12-29
 - Lean Careful and Heavy workers, without the session's connected tools, start with far fewer tokens; the full ones stay for a brief that needs such a tool. A task may carry a size (S, M, L, XL). A check that has not passed yet in the flow is first run on the unchanged tree, so that a wrong command is found before a worker gets it
 

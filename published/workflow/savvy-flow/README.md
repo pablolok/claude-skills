@@ -23,9 +23,11 @@ plugin (its `agents/` folder): a managed copy under `.claude/skills/savvy-flow/`
 | :--- | :--- |
 | `SKILL.md` | The orchestrator's playbook: the model rule (every worker a savvy type, so none inherits the orchestrator's model), plan (tasks grouped by topic), quality skills (required in every code brief when the session has any), design (never delegated), tiering, delegation (one persistent worker per topic, rotated by context size), adversarial review, close; a host's own task list, turn summary and sessions run alongside it. |
 | `scripts/codex-status.mjs` | Bounded atomic status snapshots from JSON stdout and positioned rollout tails; no dependencies. |
+| `scripts/unused-tools.mjs` | Reads this project's own transcripts (Claude Code) and lists the connected servers it has not called in 30 days, or hardly: server names and counts, nothing else. `block`, `unblock` and `keep` record the user's answer; `block` writes deny rules in the project's `.claude/settings.local.json`. |
 | `references/codex-review.md`, `codex-review.schema.json` | The prompt and the answer's JSON schema of the critical review a Codex relay runs on a diff: a verdict, and findings with file, lines, scenario, evidence, confidence and fix. |
 | `references/backlog.md` | Working from the project's backlog: finding the entry, planning from its phase, the panel's `entry`, what is written back and when. Read once per flow, only where the project has a register and the session the `backlog` skill. |
 | `references/rounds.md` | Long work in rounds: the goal that ends the flow, findings gathered in a list, one check per round, a single last round for the minor ones, the panel's `round`. Read once, when a second round is in sight. |
+| `references/unused-tools.md` | What to ask at the start of a flow when that script lists servers, and what to do with the answer. |
 | `references/themes.md` | The chat themes, one section per month: each theme's window, its mascot per tier, the orchestrator's mark, the review marks and the closing line. The orchestrator reads the current month's section, or one theme's row. |
 | `agents/savvy-fable.md` | Fable / high: plans only, on the user's yes for each launch. |
 | `agents/savvy-heavy.md` | Opus / xhigh: unfamiliar code, unclear root cause. |

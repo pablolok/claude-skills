@@ -311,6 +311,14 @@ class TestWorkers(unittest.TestCase):
                               "command", body)
                 self.assertNotIn("never \"working\", as each step finishes", body)
 
+    def test_every_worker_leaves_the_advisor_to_a_brief_that_asks_for_it(self) -> None:
+        # Some setups give every agent a second model to consult. It was a fifth of the Careful runs' cost, and denying the
+        # tool in the definition does not take it away.
+        for name in WORKERS:
+            with self.subTest(worker=name):
+                body = _flat(_read(PUBLISHED / "agents" / f"{name}.md"))
+                self.assertIn("If an `advisor` tool is among your tools, do not call it unless the brief asks for it", body)
+
     def test_every_worker_leaves_no_background_command_running_after_its_report(self) -> None:
         # The host moves a long foreground command to the background, and a polling loop with it; both outlive the
         # report, and the host keeps a worker that owns live background work listed as waiting, not finished.
@@ -424,6 +432,16 @@ class TestModels(unittest.TestCase):
         self.assertIn("`codex update` runs on their yes, never while a Codex job runs on the machine", self.text)
         self.assertIn("A Codex task is marked as such in the plan you present before it is delegated, with its intensity.", self.text)
         self.assertIn("Its work gets the same adversarial review as any other tier.", self.text)
+
+    def test_the_unused_connected_tools_are_proposed_once_and_blocked_on_a_yes(self) -> None:
+        # The names of tools nobody calls are read again at every turn. Only the person says whether they go, and only here.
+        self.assertIn("scripts/unused-tools.mjs", self.text)
+        self.assertIn("read `references/unused-tools.md`: its question joins the batch below", self.text)
+        rules = _flat(_read(PUBLISHED / "references" / "unused-tools.md"))
+        self.assertIn("Only the user's answer to this question allows `block`", rules)
+        self.assertIn("in this project only", rules)
+        self.assertIn("Never use a switch that turns a connector off for the whole account", rules)
+        self.assertTrue((PUBLISHED / "scripts" / "unused-tools.mjs").is_file())
 
     def test_the_flow_never_launches_the_antigravity_cli(self) -> None:
         self.assertIn("**No Antigravity CLI.** Never launch `agy` from this flow", self.text)
