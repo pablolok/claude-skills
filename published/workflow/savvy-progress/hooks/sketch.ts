@@ -7,7 +7,7 @@ import { fitText, textWidth, xml } from './text'
 export const COLOR = {
   board: '#08201c', panel: '#0c1220', screen: '#05080f', screenBar: '#161e33', frame: '#2b3550', tile: '#101829', track: '#26304a',
   strong: '#ffffff', text: '#e8eaf0', soft: '#b9c3de', quiet: '#8d97b5', model: '#8fc4ff', ink: '#0c1220', letter: '#f2f4f8', dashed: '#6f7f86', planned: '#93a29f',
-  done: '#4fd69c', delivered: '#3aa97c', failed: '#ff7d72', gold: '#f0b849', read: '#5b9bea', think: '#4a5573',
+  done: '#4fd69c', delivered: '#3aa97c', failed: '#ff7d72', gold: '#f0b849', verify: '#b79cff', read: '#5b9bea', think: '#4a5573',
 } as const
 
 /** The words both drawings use. */
@@ -57,6 +57,38 @@ export const cut = (s: string, room: number, face: Face = {}): string => {
 
 export const text = (x: number, y: number, s: string, { size = TEXT_PX, fill = COLOR.text, isBold = false, isMono = false, end }: TextLook = {}): string =>
   s && `<text x="${num(x)}" y="${num(y)}" font-size="${size}"${isBold ? ' font-weight="700"' : ''}${isMono ? ` font-family="${MONO}"` : ''}${end ? ` text-anchor="${end}"` : ''} fill="${xml(fill)}">${xml(s)}</text>`
+
+export const HEADING = { size: 12, isBold: true, fill: COLOR.strong }
+export const LABEL = { size: 10.5, fill: COLOR.quiet }
+const VALUE = { size: 14, isBold: true, fill: COLOR.strong }
+const LISTED_VALUE = { ...VALUE, size: 12 }
+
+/** What a header says: a label and its figure. */
+export type Stat = [label: string, value: string]
+/** Where the stats go: `y` is the line of the labels, `colW` the room of each one side by side. */
+export type StatBox = { x: number; right: number; y: number; colW: number }
+export type LaidStats = {
+  markup: string
+  /** One under another, since one of them is wider than a column. */
+  isListed: boolean
+  hasRoomFor: (value: string) => boolean
+}
+
+export const STAT_H = 18
+export const layStats = (stats: readonly Stat[], { x, right, y, colW }: StatBox): LaidStats => {
+  const isListed = stats.some(([label, value]) => Math.max(widthOf(label, LABEL), widthOf(value, VALUE)) + 5 > colW)
+  if (!isListed) {
+    return { isListed, hasRoomFor: value => widthOf(value, VALUE) + 5 <= colW,
+      markup: stats.map(([label, value], i) => text(x + i * colW, y, label, LABEL) + text(x + i * colW, y + 19, value, VALUE)).join('') }
+  }
+  const most = (right + 6 - x) * .6
+  const rows = stats.map(([label, value], i) => {
+    const valueW = Math.min(widthOf(value, LISTED_VALUE), most)
+    const rowY = y - 3 + i * STAT_H
+    return text(x, rowY, cut(label, right - x - valueW - 6, LABEL), LABEL) + text(right, rowY, cut(value, valueW, LISTED_VALUE), { ...LISTED_VALUE, end: 'end' })
+  })
+  return { isListed, hasRoomFor: value => widthOf(value, LISTED_VALUE) <= most, markup: rows.join('') }
+}
 
 /** `s` over at most `most` lines, broken at spaces where there are any; the last one is cut. */
 export const wrapped = (s: string, room: number, most: number, face: Face = {}): string[] => {

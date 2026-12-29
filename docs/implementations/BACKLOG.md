@@ -19,20 +19,37 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
   "longer than usual" and the ones after it "after N"
 - **Desktop session**: [[BKLG-004]] P1 — a flow started from an entry leaves its phase, `Spent` and commit subject right, with the
   planning in `Spent`; the dashboard shows the phase under "Working on now"
+- **Real panel**: [[BKLG-004]] P2 — in a flow started from an entry the Gantt shows its phases, the one under way in the frame and
+  "Next, in the backlog"; an edit of the register shows within about five seconds; with no entry the Gantt is as before
 - **Codex run**: [[BKLG-004]] P1 — a relay's Codex has no computer use, browser or connected apps, and fewer of its commands fail
 - **Desktop session**: [[BKLG-002]] P1 — a worker whose check has not passed gets its report back, at most twice, then runs it
 - **Codex run**: [[BKLG-001]] P6 — the card of a relay shows what its Codex session did
 
 ## Open
 
+## BKLG-005 — savvy-flow and savvy-progress: failed commands told right, and fewer of them
+
+- **Status**: open — wanted by the owner on 2026-12-29, after P2 of [[BKLG-004]]
+- **Priority**: medium
+- **Added**: 2026-12-29
+- **Manual**: yes (look at the marks on a worker's card)
+- **Architecture**: —
+- **Doc**: —
+- **Summary**: a worker's card marks a command by its exit code alone, so a Claude worker that pipes its test run shows green over red
+  tests, while Codex passes the exit code on and shows a cross. Three marks for both families, read from the output with no tokens:
+  passed, ran with red tests, did not run. Then at most five generic rules in the workers' definitions, the same for both (check that a
+  path exists, never run a failed command unchanged, stop after the same failure twice, do not work around the environment,
+  group fixes before a slow run), never one rule per error seen; failures and tokens measured before and after.
+
 ## BKLG-004 — savvy-flow and savvy-progress: work from the project's backlog, when it has one
 
-- **Status**: in-progress — design approved on 2026-12-29; P1, the link, is built and proven in a command-line session; P2, the panel, is next
+- **Status**: in-progress — design approved on 2026-12-29; P1, the link, is proven in a command-line session; P2, the panel, is shipped in savvy-progress 1.37.0, to see in the real panel; P3, the trial, is next
 - **Priority**: medium
 - **Added**: 2026-12-28
 - **Manual**: yes (look at the panel during the trial of P3)
 - **Architecture**: —
 - **Doc**: [spec.md](features/flow-from-backlog/spec.md)
+- **Spent**: 42 min · $18.2
 - **Summary**: where a project uses both the `backlog` skill and savvy-flow, a flow starts from an entry, follows its phases and leaves it
   up to date, with time and cost. The panel shows the entry's phases, the one under way opened into the workers' tasks, and what comes
   next; it reads the register itself, read-only, so it costs no tokens. Without a register nothing changes.

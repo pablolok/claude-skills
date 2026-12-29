@@ -273,6 +273,16 @@ the mod needs.
   That is a total as well: the next one takes the place of the one before. The
   folder and the field's name come from the project's `.claude/backlog.json`. An `entry` whose `id` has another form is
   ignored, and the answer says so. With no `entry`, nothing is read and the answer has none of this.
+
+  In the Gantt, an entry has its title, a line of phase stops, the Gantt for the phase the flow named, and up to three
+  entries that come next in the backlog. The entry's cost follows the `spent:` line and appears when the previous cost is
+  known. The same first read supplies both the `Spent` field and the board from `BACKLOG.md`, `.claude/backlog.json`, and
+  the entry's linked docs in the backlog folder. The panel skips linked docs it cannot read. When the Gantt opens and
+  every five seconds while the pane is up and showing it, the panel checks file times and sizes, including docs that
+  appear or disappear. It refreshes the board when the files change and the cost at every check and progress call.
+  The Gantt says when the entry is missing. An unreadable register or config, or an entry moved to
+  `BACKLOG-HISTORY.md`, leaves the last good board in place.
+  The finished flow keeps its board until a new flow starts. A re-plan that names the same entry keeps it.
 - `mcp__savvy-progress__budget`: returns the string `budget: <compact JSON>` with the same summary, without changing
   the bar or state. Once a savvy Claude tier has a finished run, both tools add a last line,
   `estimates: <compact JSON>`: per tier its `runs`, mean `usd`, and that cost as a percent of `fiveHour` and `week`
@@ -383,6 +393,10 @@ payload and timing are unconfirmed, and that transition order is a tested race s
 | `hooks/register.tsx` | The module: the four tools, the gates on Agent calls, `/agents-info`, `/savvy-theme`, `/savvy-budget`, usage projections, the bar and the panel with its theme picker. |
 | `hooks/circuit.ts` | The circuit view: rows to chips, wires and messages, their layout, the drawing; its tests are in `circuit.test.ts`. |
 | `hooks/card.ts`, `gantt.ts` | A worker's card and the plan over time, each with its tests beside it. |
+| `hooks/backlog.ts` | The pure reader for an entry, its linked phases, and what comes next in the register. |
+| `hooks/entry-board.ts` | The shared entry and `Spent` reading, and the Gantt's file checks. |
+| `hooks/phases.ts` | The phase stops and entry details drawn around the Gantt, with tests beside it. |
+| `hooks/spent.ts` | The entry's time and cost calculation for the Gantt and the tool's answer. |
 | `hooks/zones.ts` | The pressable parts of a drawing, and the grid that lays a button over each. |
 | `hooks/sketch.ts` | What the drawings share: shapes, measured text, the two layers, the entrance. |
 | `hooks/crew.ts`, `forecast.ts` | Who worked on what, and when the rest should end. |

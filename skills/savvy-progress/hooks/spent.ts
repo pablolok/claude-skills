@@ -55,13 +55,23 @@ export const spentFrom = (field: string | undefined): Spent | undefined => {
   return usd === undefined ? undefined : { ms: (Number(hours) * 60 + Number(minutes)) * MINUTE_MS, usd: Number(usd) }
 }
 
-/** The answer's line for a settled work; none when it added nothing. */
-export const spentLine = ({ id, before, added }: EntryWork): string | undefined => {
-  if (!added.ms && !added.usd) return undefined
-  return 'unread' in before
-    ? `spent: ${id} "${formatSpent(added, '+')}" (${before.unread}, total since the entry was named: add it to the entry's own)`
-    : `spent: ${id} "${formatSpent({ ms: before.ms + added.ms, usd: before.usd + added.usd })}"`
+const totalSpent = ({ before, added }: EntryWork): Spent | undefined =>
+  'unread' in before ? undefined : { ms: before.ms + added.ms, usd: before.usd + added.usd }
+
+export const entryCost = (work: EntryWork): string | undefined => {
+  const total = totalSpent(work)
+  return total && cost(total.usd)
 }
+
+/** The answer's line for a settled work; none when it added nothing. */
+const lineFor = (work: EntryWork, total: Spent | undefined): string | undefined => {
+  const { id, before, added } = work
+  if (!added.ms && !added.usd) return undefined
+  if (total) return `spent: ${id} "${formatSpent(total)}"`
+  if ('unread' in before) return `spent: ${id} "${formatSpent(added, '+')}" (${before.unread}, total since the entry was named: add it to the entry's own)`
+}
+
+export const spentLine = (work: EntryWork): string | undefined => lineFor(work, totalSpent(work))
 
 type EntryName = Pick<EntryWork, 'id' | 'project'>
 
@@ -75,7 +85,7 @@ export const entriesOf = (log: EntryLog | null): EntryWork[] => (log ? [...(log.
 export type EntryCall = { entry?: EntryName & { phase?: string }; before?: EntryWork['before']; isNew: boolean; isFinished: boolean }
 
 /** The log after `call`, and the lines its answer gains: of an entry left, one whose phase changed or whose flow is over. */
-export const followed = (log: EntryLog | null, { entry, before, isNew, isFinished }: EntryCall, reading: EntryReading): { log: EntryLog | null; lines: string[] } => {
+export const followed = (log: EntryLog | null, { entry, before, isNew, isFinished }: EntryCall, reading: EntryReading): { log: EntryLog | null; lines: string[]; display?: { phase?: string; cost?: string } } => {
   const current = log?.current
   const kept = current && (entry ? isSameEntry(current, entry) : !isNew) ? current : undefined
   const closed = current && !kept ? settled(current, reading) : undefined
@@ -88,8 +98,10 @@ export const followed = (log: EntryLog | null, { entry, before, isNew, isFinishe
   const now = work && { ...work, ...(entry?.phase === undefined ? {} : { phase: entry.phase }) }
 
   const isNextPhase = kept !== undefined && now?.phase !== kept.phase
-  const told = [closed, now && (isFinished || isNextPhase) ? settled(now, reading) : undefined]
-  const lines = told.flatMap(each => (each && spentLine(each)) ?? [])
+  const measured = now && settled(now, reading)
+  const total = measured && totalSpent(measured)
+  const lines = [closed && spentLine(closed), measured && (isFinished || isNextPhase) && lineFor(measured, total)].flatMap(line => line || [])
+  const display = measured && { phase: measured.phase, cost: total && cost(total.usd) }
   const left = [...(log?.left ?? []).filter(each => each !== earlier), ...(closed ? [closed] : [])]
-  return { log: isFinished || !(now || left.length) ? null : { ...(now ? { current: now } : {}), left }, lines }
+  return { log: isFinished || !(now || left.length) ? null : { ...(now ? { current: now } : {}), left }, lines, ...(display ? { display } : {}) }
 }

@@ -52,12 +52,12 @@ test('an entry left and taken up again goes on from what it had, without the tim
   const back = followed(away.log, { ...call, entry: HERE }, reading(30 * MIN, { claudeUsd: 5, runs }))
   expect(back.lines).toEqual(['spent: BKLG-013 "20 min · $4.00"'])
   expect(followed(back.log, { ...call, isFinished: true }, reading(35 * MIN, { claudeUsd: 6, runs })))
-    .toEqual({ log: null, lines: ['spent: BKLG-012 "1 h 15 min · $12"'] })
+    .toEqual({ log: null, lines: ['spent: BKLG-012 "1 h 15 min · $12"'], display: { cost: '$12' } })
 })
 
 test('a root in another case is the same project', () => {
   const { log } = followed(null, { ...call, entry: { id: 'BKLG-012', project: 'F:/Work' }, before: KNOWN }, reading(0))
-  expect(followed(log, { ...call, entry: { id: 'BKLG-012', project: 'f:/work' } }, reading(MIN, { claudeUsd: 1 }))).toEqual({ log, lines: [] })
+  expect(followed(log, { ...call, entry: { id: 'BKLG-012', project: 'f:/work' } }, reading(MIN, { claudeUsd: 1 }))).toEqual({ log, lines: [], display: { cost: '$11' } })
 })
 
 test('the line adds what was spent before', () => {

@@ -1,21 +1,26 @@
 import { expect, test } from 'claude-code/testing'
 
-import { entryIn, registerFile } from './backlog'
+import { entryIn, entryPhases, nextEntriesIn, openEntriesIn, registerFile } from './backlog'
 import { REGISTER_CASES } from './register-cases.fixture'
 
-for (const { name, config, register, id, entry } of REGISTER_CASES) {
+for (const { name, config, register, id, entry, docPaths, docTexts, phases, open } of REGISTER_CASES) {
   test(`shared case: ${name}`, () => {
     const file = registerFile(config === null ? undefined : JSON.stringify(config))
-    expect(file && entryIn(register, id, file)).toEqual(entry ?? undefined)
+    if (!file) throw new Error('Expected a register')
+    const found = entryIn(register, id, file)
+    expect(found && { title: found.title, ...(found.spent === undefined ? {} : { spent: found.spent }) }).toEqual(entry ?? undefined)
+    if (docPaths) expect(found?.docs).toEqual(docPaths)
+    if (phases) expect(found && entryPhases(found, new Map(docTexts?.map(({ path, text }) => [path, text])))).toEqual(phases)
+    if (open) expect(openEntriesIn(register, file)).toEqual(open)
   })
 }
 
 test('with no config the register is where the backlog skill puts it', () => {
-  expect(registerFile(undefined)).toEqual({ path: 'docs/implementations/BACKLOG.md', spentName: 'Spent' })
+  expect(registerFile(undefined)).toMatchObject({ path: 'docs/implementations/BACKLOG.md', docsDir: 'docs/implementations', spentName: 'Spent', openWord: 'Open' })
 })
 
 test('the config moves the register, its slashes in either direction', () => {
-  expect(registerFile('{"docsDir":"docs\\\\work/"}')).toEqual({ path: 'docs/work/BACKLOG.md', spentName: 'Spent' })
+  expect(registerFile('{"docsDir":"docs\\\\work/"}')).toMatchObject({ path: 'docs/work/BACKLOG.md', docsDir: 'docs/work', spentName: 'Spent' })
   expect(registerFile('{"docsDir":"docs/../work"}')?.path).toBe('docs/../work/BACKLOG.md')
 })
 
@@ -26,8 +31,91 @@ for (const docsDir of ['../other', 'docs/../../other', '/etc', '\\\\server\\shar
 }
 
 for (const [name, text] of [['no JSON', '{'], ['no object', '[]'], ['a docsDir that is no text', '{"docsDir":7}'], ['an empty docsDir', '{"docsDir":" "}'],
-  ['field names that are no object', '{"fieldNames":"Speso"}'], ['a field name that is no text', '{"fieldNames":{"Spent":7}}']] as const) {
+  ['field names that are no object', '{"fieldNames":"Effort"}'], ['a field name that is no text', '{"fieldNames":{"Spent":7}}'],
+  ['a renamed Doc field that is no text', '{"fieldNames":{"Doc":null}}'], ['words that are no object', '{"words":[]}'],
+  ['an open section name that is no text', '{"words":{"open":true}}'], ['an empty open section name', '{"words":{"open":" "}}'],
+  ['GitHub settings that are no object', '{"github":null}'], ['status words that are no map', '{"github":{"statusWords":[]}}'],
+  ['priority words that are no map', '{"github":{"priorityWords":true}}'],
+  ['an unknown canonical status', '{"github":{"statusWords":{"ready":"available"}}}'],
+  ['a canonical priority that is no text', '{"github":{"priorityWords":{"urgent":7}}}']]) {
   test(`a config that cannot be trusted gives no register: ${name}`, () => {
     expect(registerFile(text)).toBeUndefined()
   })
 }
+
+const defaultFile = () => {
+  const file = registerFile(undefined)
+  if (!file) throw new Error('Expected the default register')
+  return file
+}
+
+test('only normalized paths inside the docs folder belong to the entry', () => {
+  const register = '### BKLG-001 — Reports\n- **Doc**: [spec](features/../spec.md#plan) [same](spec.md)'
+    + ' [other](../architecture/other.md) [sibling](../implementations-old/spec.md) [old](./archive/old.md)'
+    + ' [old Windows path](archive\\old.md) [Windows escape](..\\other.md) [local](file+v1:spec.md)'
+    + ' [drive](C:/outside.md) [root](/outside.md) [section](#phases)\n- **Summary**: [example](example.md)'
+  expect(entryIn(register, 'BKLG-001', defaultFile())?.docs).toEqual(['docs/implementations/spec.md'])
+})
+
+test('next is capped at three and ordered by priority, progress and register order', () => {
+  const register = `## Open
+### BKLG-009 — Current
+- **Priority**: high
+### BKLG-006 — First high
+- **Priority**: high
+- **Status**: unknown
+### BKLG-002 — Second high
+- **Priority**: high
+### BKLG-003 — Blocked high
+- **Priority**: high
+- **Status**: blocked — waiting for input
+### BKLG-004 — Active medium
+- **Priority**: medium
+- **Status**: in-progress
+### BKLG-005 — Active high
+- **Priority**: high
+- **Status**: in-progress
+## Done
+### BKLG-007 — Outside
+- **Priority**: high
+- **Status**: in-progress`
+
+  expect(nextEntriesIn(register, 'BKLG-009', defaultFile())).toEqual([
+    { id: 'BKLG-005', title: 'Active high', priority: 'high' },
+    { id: 'BKLG-006', title: 'First high', priority: 'high' },
+    { id: 'BKLG-002', title: 'Second high', priority: 'high' },
+  ])
+})
+
+test('next keeps unknown priorities last and leaves their priority absent', () => {
+  const register = `## Open
+### BKLG-001 — Active unknown
+- **Status**: in-progress
+- **Priority**: someday
+### BKLG-002 — Low
+- **Priority**: low
+### BKLG-003 — Medium
+- **Priority**: medium`
+
+  expect(nextEntriesIn(register, 'BKLG-000', defaultFile())).toEqual([
+    { id: 'BKLG-003', title: 'Medium', priority: 'medium' },
+    { id: 'BKLG-002', title: 'Low', priority: 'low' },
+    { id: 'BKLG-001', title: 'Active unknown' },
+  ])
+})
+
+test('next is empty without an open section even when a card can be found', () => {
+  const register = '## Pending\n### BKLG-001 — Tidy reports\n- **Priority**: high'
+  const file = defaultFile()
+  expect(entryIn(register, 'BKLG-001', file)?.title).toBe('Tidy reports')
+  expect(nextEntriesIn(register, 'BKLG-000', file)).toEqual([])
+})
+
+test('a 47-row table is returned whole and in order', () => {
+  const numbers = Array.from({ length: 47 }, (_, i) => i + 1)
+  const rows = numbers.map(n => `| **P${n}** Step ${n} | 📋 |`)
+  const register = ['### BKLG-001 — Import', '| Phase | State |', '|---|---|', ...rows].join('\n')
+  const entry = entryIn(register, 'BKLG-001', defaultFile())
+  if (!entry) throw new Error('Expected the entry')
+  expect(entryPhases(entry)).toEqual(numbers.map(n => ({ name: `P${n}`, label: `Step ${n}`, state: 'planned' })))
+})

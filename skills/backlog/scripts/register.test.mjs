@@ -3,6 +3,8 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { canonicalField } from "./backlog-github-sync.mjs";
+import { buildBoard, docsToRead } from "./dashboard-board.mjs";
 import { closedIds, closedLines, entryBlock, entryFields, entryIdOfLine, openEntries, openIds } from "./register.mjs";
 import { parseConfig } from "./project.mjs";
 import { REGISTER_CASES } from "./register-cases.fixture.mjs";
@@ -187,11 +189,29 @@ test("open entries: the section is the project's `words.open`", () => {
 });
 
 // The same cases hold the reader of savvy-progress's panel, a plugin that cannot load this one's files.
-for (const { name, config, register, id, entry } of REGISTER_CASES) {
+for (const { name, config, register, id, entry, docPaths, docTexts, phases, open } of REGISTER_CASES) {
   test(`a case shared with the panel's reader: ${name}`, () => {
+    const settings = parseConfig(JSON.stringify(config ?? {}));
     const block = entryBlock(register, id);
     if (!entry) return assert.equal(block, "");
-    const { Spent: spent } = entryFields(block, parseConfig(JSON.stringify(config ?? {})));
+    const { Spent: spent } = entryFields(block, settings);
     assert.equal(spent, entry.spent);
+    if (docPaths) assert.deepEqual(docsToRead(register, settings), docPaths);
+    if (phases) {
+      const board = buildBoard({
+        backlog: register,
+        history: "",
+        config: settings,
+        docTexts: new Map(docTexts?.map(({ path, text }) => [path, text])),
+      });
+      const card = board.entries.find((candidate) => candidate.id === id);
+      assert.deepEqual(card?.phases.map(({ name, label, state }) => ({ name, label, state })), phases);
+    }
+    if (open) assert.deepEqual(openEntries(register, settings).map(({ id, title, fields }) => ({
+      id,
+      title,
+      status: canonicalField(fields, "Status", settings),
+      priority: canonicalField(fields, "Priority", settings),
+    })), open);
   });
 }

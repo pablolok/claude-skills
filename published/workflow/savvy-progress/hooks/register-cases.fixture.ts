@@ -92,4 +92,84 @@ export const REGISTER_CASES = [
     id: 'BKLG-012',
     entry: null,
   },
+  {
+    name: 'the card wins over linked docs and archived docs supply no phases',
+    config: null,
+    register: '## Open\n\n### BKLG-014 — Clean export\n\n'
+      + '- **Doc**: [design](features/export.md) [again](./features/export.md#phases) [old](archive/export.md) [web](https://example.test/export)\n'
+      + '  [checks](features/checks.md)\n\n'
+      + '| Phase | Work | Where | State |\n|---|---|---|---|\n'
+      + '| **P1** | the contract | workspace | ✅ |\n| **P2** Verify empty inputs | 🔎 — ready |\n'
+      + '| **Rows** per file | 1200 |\n',
+    id: 'BKLG-014',
+    entry: { title: 'Clean export' },
+    docPaths: ['docs/implementations/features/export.md', 'docs/implementations/features/checks.md'],
+    docTexts: [
+      { path: 'docs/implementations/features/checks.md', text: '| **P5** Try limits | 📋 |\n| **P6** Old format | ⛔ |\n' },
+      { path: 'docs/implementations/features/export.md', text: '| **P1** Earlier contract | 📋 |\n| **P3** Write output | ⏳ |\n| **P4** Add options | 🔨 |\n' },
+      { path: 'docs/implementations/archive/export.md', text: '| **P0** Old output | ✅ |\n' },
+    ],
+    phases: [
+      { name: 'P1', label: 'the contract · workspace', state: 'done' },
+      { name: 'P2', label: 'Verify empty inputs', state: 'verify' },
+      { name: 'P3', label: 'Write output', state: 'active' },
+      { name: 'P4', label: 'Add options', state: 'active' },
+      { name: 'P5', label: 'Try limits', state: 'planned' },
+      { name: 'P6', label: 'Old format', state: 'dropped' },
+    ],
+  },
+  {
+    name: 'the open section, fields and values use the project vocabulary',
+    config: {
+      docsDir: 'notes/work',
+      fieldNames: { Doc: 'Design', Status: 'Stage', Priority: 'Rank' },
+      words: { open: 'Ready (work)' },
+      github: { statusWords: { under: 'open', ' Under way ': 'in-progress', waiting: 'blocked' }, priorityWords: { urgent: 'high', normal: 'medium' } },
+    },
+    register: '## Open\r\n### BKLG-019 — Outside\r\n## ready (work)  \r\n'
+      + '## BKLG-015 — Clean import\r\n- **stage**: ⏳ Under way — parsing\r\n- **rank**: Urgent today\r\n'
+      + '- **design**: [design](features/import.md#plan)\r\n\r\n'
+      + '### Notes\r\n| **P1** Read headers | ✅ |\r\n'
+      + '### BKLG-016 — Cache results\r\n- **Stage**: Waiting for input\r\n- **Rank**: Normal\r\n'
+      + '### BKLG-017 — Trim output\r\n- **Status**: open\r\n- **Priority**: low\r\n'
+      + '### BKLG-018 — Keep a log\r\n- **Stage**: Understudy\r\n- **Rank**: urgentish\r\n'
+      + '## Done\r\n### BKLG-020 — Also outside\r\n',
+    id: 'BKLG-015',
+    entry: { title: 'Clean import' },
+    docPaths: ['notes/work/features/import.md'],
+    docTexts: [{ path: 'notes/work/features/import.md', text: '| **P2** Check fields | 🔎 |\r\n' }],
+    phases: [
+      { name: 'P1', label: 'Read headers', state: 'done' },
+      { name: 'P2', label: 'Check fields', state: 'verify' },
+    ],
+    open: [
+      { id: 'BKLG-015', title: 'Clean import', status: 'in-progress', priority: 'high' },
+      { id: 'BKLG-016', title: 'Cache results', status: 'blocked', priority: 'medium' },
+      { id: 'BKLG-017', title: 'Trim output', status: 'open', priority: 'low' },
+      { id: 'BKLG-018', title: 'Keep a log', status: null, priority: null },
+    ],
+  },
+  {
+    name: 'marked rows inside fenced examples are phases on the open board',
+    config: null,
+    register: '## Open\n### BKLG-021 — Move files\n- **Doc**: [design](move.md)\n\n'
+      + '```md\n| **P0** Card example | 📋 |\n```\n| **P1** Move inputs | ✅ |\n',
+    id: 'BKLG-021',
+    entry: { title: 'Move files' },
+    docTexts: [{ path: 'docs/implementations/move.md', text: '~~~md\n| **P2** Doc example | ⛔ |\n~~~\n' }],
+    phases: [
+      { name: 'P0', label: 'Card example', state: 'planned' },
+      { name: 'P1', label: 'Move inputs', state: 'done' },
+      { name: 'P2', label: 'Doc example', state: 'dropped' },
+    ],
+  },
+  {
+    name: 'an open entry with no table has no phases',
+    config: null,
+    register: '## Open\n### BKLG-022 — Label samples\n- **Status**: ongoing\n',
+    id: 'BKLG-022',
+    entry: { title: 'Label samples' },
+    phases: [],
+    open: [{ id: 'BKLG-022', title: 'Label samples', status: null, priority: null }],
+  },
 ]

@@ -4,6 +4,7 @@ import type { Engine } from 'claude-code/testing'
 
 import type { AgentRun, Flow, PastRun, PlannedTask, PlanUsage, Trail, UsageReadings } from '../types'
 import { budgetGate, budgetSummary, fitGate, planGate, clearFinished, decideBudget, projectPlanWindow, recordPlanUsage, tierEstimates, topTierGate, userWordsOf } from './register'
+import { textsOf } from './drawings.fixture'
 import { activityOf, isCountLeftOpen, textWidth, planTile, formatPlanReset, claudePlanUsage, codexCostOf, codexPlanFrom, codexRun, codexStatusFrom, codexModelName, codexModelsFrom, costOf, figureSvg, fmtTokens, learnClaudeModels, plannedModel, planUsageText, progressOf, runModel, themeNamed, totals, windowOf } from './register'
 import { codexBody, crabBody, pixels, withBody } from './sprite'
 import { DRESSES, FLURRY_MS, THEMES, THEME_CSS, easter, themeOf, themeOn } from './themes'
@@ -75,7 +76,7 @@ const store = (on: On) => {
 const NO_AGENT_ID = 'Start, answering no agentId.'
 
 // The engine beneath the plugin: what its session.start and its hooks call on `$`.
-const engine =(on: On, listed: { infos: AgentInfo[] }, now = 10_000, env: Record<string, string> = {}) => {
+const engine =(on: On, listed: { infos: AgentInfo[] }, now = 10_000, env: Record<string, string> = {}, pane?: { isUp: boolean }) => {
   const clock = mock.clock(on, { now })
   const state = store(on)
   mock.env(on, env)
@@ -99,8 +100,15 @@ const engine =(on: On, listed: { infos: AgentInfo[] }, now = 10_000, env: Record
   // A spawn given NO_AGENT_ID's prompt answers no agentId: a simulation of what
   // upstream issue #57 reports for named subagents (the host types say core sets it).
   on('agent.spawn', ($, e) => (e.prompt === NO_AGENT_ID ? { model: 'claude-opus-5-5' } : { model: 'claude-opus-5-5', agentId: e.resume?.agentId ?? e.description }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('ui.panes', () => ({ value: [] }))
+  on('ui.open', () => {
+    if (pane) pane.isUp = true
+    return { value: { isPlaced: true } }
+  })
+  on('ui.panes', () => ({ value: pane?.isUp ? [{ id: 'savvy-agents', title: 'Agents', isPlaced: true, isShown: true, isFocused: false }] : [] }))
+  if (pane) on('ui.close', () => {
+    pane.isUp = false
+    return { value: undefined }
+  })
   // What the plugin saved in `/config` and told the model, in order.
   const saved: { key: string; value: unknown }[] = []
   const told: string[] = []
@@ -5790,18 +5798,35 @@ const cardOf = (id: string, spent?: string, name = 'Spent'): string => `### ${id
 // The project's files by path, and every path the plugin read.
 const disk = (on: On, files: Record<string, string>) => {
   const reads: string[] = []
+  const stats: string[] = []
+  const probes: string[] = []
+  const mtimes = new Map<string, number>()
+  const unreadable = new Set<string>()
+  const delays = new Map<string, Promise<void>>()
   // An absolute path gains a drive on Windows.
   const pathOf = (path: string): string => path.replace(/\\/g, '/').replace(/^[A-Z]:(?=\/work)/i, '')
   on('session.root', () => ({ value: ROOT }))
-  on('fs.exists', ($, e) => ({ value: files[pathOf(e.path)] !== undefined }))
+  on('fs.exists', ($, e) => {
+    const path = pathOf(e.path)
+    probes.push(path)
+    return { value: files[path] !== undefined }
+  })
   on('fs.read', ($, e) => {
     const path = pathOf(e.path)
     reads.push(path)
     const text = files[path]
-    if (text === undefined) throw new Error(`no file ${path}`)
+    if (text === undefined || unreadable.has(path)) return { deny: `cannot read ${path}` }
     return { value: text }
   })
-  return { files, reads }
+  on('fs.stat', async ($, e) => {
+    const path = pathOf(e.path)
+    stats.push(path)
+    await delays.get(path)
+    const text = files[path]
+    if (text === undefined) return { deny: 'fs.stat failed: ENOENT' }
+    return { value: { kind: 'file', isLink: false, size: new TextEncoder().encode(text).length, mtimeMs: mtimes.get(path) ?? 0 } }
+  })
+  return { files, reads, stats, probes, mtimes, unreadable, delays }
 }
 
 const progress = async ($: Engine, input: Record<string, unknown>): Promise<string> =>
@@ -6011,4 +6036,262 @@ test('the measuring goes on after a reload', async ($, on) => {
   await start($)
   await at(110, 2, [worked('w1', 100, 110)])
   expect(await says({ finished: true })).toEqual(['spent: BKLG-012 "1 h 10 min · $12"'])
+})
+
+const CONFIG = `${ROOT}/.claude/backlog.json`
+const BACKLOG = `${ROOT}/${REGISTER}`
+const ORDER_DOC = `${ROOT}/docs/implementations/orders.md`
+const HISTORY = `${ROOT}/docs/implementations/BACKLOG-HISTORY.md`
+const ORDER = { id: 'BKLG-012', phase: 'P1' }
+const OTHER = { id: 'BKLG-013', phase: 'P2' }
+const orderCard = (spent = '1 h · $148') =>
+  cardOf(ORDER.id, spent) + '- **Doc**: [Plan](orders.md)\n\n| **P1** Count orders | ✅ |\n| **P2** Load orders | 📋 |\n'
+const entryPane = async ($: Engine, on: On, files: Record<string, string> = { [BACKLOG]: orderCard() }) => {
+  const { state, clock } = engine(on, { infos: [] }, undefined, {}, { isUp: false })
+  const project = disk(on, files)
+  await start($)
+  const report = (entry?: typeof ORDER & { project?: string }, title = 'Orders') => progress($, { title, tasks: [{ title: 'Write it', tier: 'light' }], ...(entry ? { entry } : {}) })
+  const open = async () => {
+    await pressed($, 'gantt')
+    await clock.settle()
+  }
+  const words = async () => textsOf((await screenOf($)).board)
+  return { state, clock, project, report, open, words }
+}
+
+test('one reading after the first call supplies the entry, linked phases and next entry to the Gantt', async ($, on) => {
+  const { project, report, open, words } = await entryPane($, on, {
+    [CONFIG]: '{}',
+    [BACKLOG]: '## Open\n\n' + orderCard() + cardOf(OTHER.id).replace('Orders', 'Export'),
+    [ORDER_DOC]: '| **P3** Check the order | 📋 |',
+  })
+  await report(ORDER)
+  expect([...project.reads].sort()).toEqual([CONFIG, BACKLOG, ORDER_DOC].sort())
+  expect(project.stats).toEqual([])
+  await open()
+  const drawn = await words()
+  expect(drawn).toEqual(expect.arrayContaining(['BKLG-012', 'P1 Count orders', '$148', 'Next, in the backlog', 'BKLG-013', 'Export']))
+  expect(drawn.some(word => word.startsWith('P3'))).toBe(true)
+})
+
+test('the Gantt reads the project named by the flow, and remembers it at the next phase', async ($, on) => {
+  on('ui.focus', { plugin: '*' }, () => ({}))
+  const elsewhere = `${OTHER_ROOT}/${REGISTER}`
+  const { project, report, open, words } = await entryPane($, on, { [BACKLOG]: orderCard(), [elsewhere]: orderCard().replace('Orders', 'Blog') })
+  await report({ ...ORDER, project: OTHER_ROOT })
+  await open()
+  expect(await words()).toContain('Blog')
+  await $.ui.focus(clicked('theme'))
+  await progress($, { entry: { ...ORDER, phase: 'P2' } })
+  expect(await words()).toContain('P2 Load orders')
+  expect(project.reads).not.toContain(BACKLOG)
+})
+
+test('on opening, and after five more seconds, the Gantt looks even without a worker', async ($, on) => {
+  const { project, report, open, words, clock } = await entryPane($, on, { [BACKLOG]: orderCard(), [ORDER_DOC]: '| **P3** Check | 📋 |' })
+  await report(ORDER)
+  project.files[BACKLOG] = orderCard().replace('Orders', 'Invoices')
+  await open()
+  expect(await words()).toContain('Invoices')
+  expect([...project.stats].sort()).toEqual([CONFIG, BACKLOG, ORDER_DOC].sort())
+  const reads = project.reads.length
+  await clock.advance(4999)
+  expect(project.stats).toHaveLength(3)
+  await clock.advance(1)
+  expect(project.stats).toHaveLength(6)
+  expect(project.reads).toHaveLength(reads)
+  project.files[BACKLOG] = orderCard().replace('Orders', 'Returns')
+  project.mtimes.set(BACKLOG, 1)
+  await clock.advance(5000)
+  expect(project.stats).toHaveLength(9)
+  expect(project.reads.slice(reads)).toEqual([BACKLOG])
+  expect(await words()).toContain('Returns')
+})
+
+test('the Gantt picks up a linked doc appearing and disappearing, and a size-only edit', async ($, on) => {
+  const { project, report, open, words, clock } = await entryPane($, on)
+  await report(ORDER)
+  await open()
+  expect((await words()).some(word => word.startsWith('P3'))).toBe(false)
+  project.files[ORDER_DOC] = '| **P3** Check | 📋 |'
+  await clock.advance(5000)
+  expect((await words()).some(word => word.startsWith('P3'))).toBe(true)
+  project.files[BACKLOG] = orderCard().replace('Orders', 'Orders for export')
+  delete project.files[ORDER_DOC]
+  await clock.advance(5000)
+  expect(await words()).toContain('Orders for export')
+  expect((await words()).some(word => word.startsWith('P3'))).toBe(false)
+})
+
+test('the list and a closed pane do no backlog work over many ticks', async ($, on) => {
+  const { project, report, open, clock } = await entryPane($, on)
+  await report(ORDER)
+  await clock.advance(15000)
+  expect(project.stats).toEqual([])
+  expect(project.reads.filter(path => path === BACKLOG)).toEqual([BACKLOG])
+  await open()
+  const stats = project.stats.length, reads = project.reads.length
+  expect(stats).toBeGreaterThan(0)
+  expect((await $.command.run({ ...typed(''), command: 'agents-info' })).text).toBe('Agents panel closed.')
+  await clock.advance(15000)
+  expect(project.stats).toHaveLength(stats)
+  expect(project.reads).toHaveLength(reads)
+})
+
+test('reopening the pane checks the Gantt immediately', async ($, on) => {
+  const { project, report, open, words, clock } = await entryPane($, on)
+  await report(ORDER)
+  await open()
+  await $.command.run({ ...typed(''), command: 'agents-info' })
+  project.files[BACKLOG] = orderCard().replace('Orders', 'Invoices')
+  await $.command.run({ ...typed(''), command: 'agents-info' })
+  await clock.settle()
+  expect(await words()).toContain('Invoices')
+})
+
+test('a register read failure or invalid config keeps the last board, and recovery replaces it', async ($, on) => {
+  const { project, report, open, words, clock } = await entryPane($, on)
+  await report(ORDER)
+  await open()
+  project.files[BACKLOG] = orderCard().replace('Orders', 'Returns')
+  project.unreadable.add(BACKLOG)
+  await clock.advance(5000)
+  expect(await words()).toContain('Orders')
+  project.unreadable.delete(BACKLOG)
+  project.files[CONFIG] = '{'
+  await clock.advance(5000)
+  expect(await words()).toContain('Orders')
+  project.files[CONFIG] = '{}'
+  await clock.advance(5000)
+  expect(await words()).toContain('Returns')
+})
+
+test('a name missing from a readable register shows as not found', async ($, on) => {
+  const { report, open, words } = await entryPane($, on, { [BACKLOG]: cardOf(OTHER.id) })
+  await report(ORDER)
+  await open()
+  expect(await words()).toContain('BKLG-012 is not in the backlog')
+})
+
+test('a first reading with invalid config still shows the named entry as not found', async ($, on) => {
+  const { report, open, words } = await entryPane($, on, { [CONFIG]: '{', [BACKLOG]: orderCard() })
+  await report(ORDER)
+  await open()
+  expect(await words()).toContain('BKLG-012 is not in the backlog')
+})
+
+test('moving an open entry to history preserves the last board', async ($, on) => {
+  const { project, report, open, words, clock } = await entryPane($, on)
+  await report(ORDER)
+  await open()
+  project.files[HISTORY] = '- **BKLG-012** Orders — finished'
+  project.files[BACKLOG] = cardOf(OTHER.id).replace('Orders', 'Export')
+  await clock.advance(5000)
+  expect(await words()).toContain('P1 Count orders')
+})
+
+test('removing an entry with only a phase in history shows it as not found', async ($, on) => {
+  const { project, report, open, words, clock } = await entryPane($, on)
+  await report(ORDER)
+  await open()
+  project.files[HISTORY] = '- **BKLG-012 P1** Counted the orders'
+  project.files[BACKLOG] = cardOf(OTHER.id)
+  await clock.advance(5000)
+  expect(await words()).toContain('BKLG-012 is not in the backlog')
+})
+
+test('the finished flow keeps its board and final cost, and new flows choose their own entry', async ($, on) => {
+  const { state, report, open, words, clock } = await entryPane($, on, { [BACKLOG]: orderCard() + cardOf(OTHER.id, '2 h · $20').replace('Orders', 'Export') })
+  await report(ORDER)
+  await open()
+  state.seed('usage', { statuses: {}, spentUsd: { claude: 6 } })
+  expect(spentLines(await progress($, { finished: true }))).toEqual(['spent: BKLG-012 "1 h · $154"'])
+  expect(state.valueOf('entry')).toBeNull()
+  expect(await words()).toEqual(expect.arrayContaining(['BKLG-012', '$154']))
+  await clock.advance(5000)
+  expect(await words()).toContain('$154')
+  await report(undefined, 'Inventory')
+  await open()
+  expect(await words()).not.toContain('BKLG-012')
+  await report(OTHER, 'Export')
+  await open()
+  expect(await words()).toEqual(expect.arrayContaining(['BKLG-013', '$20']))
+})
+
+test('re-planning under a new title keeps the entry and the phase the new plan names', async ($, on) => {
+  const { report, open, words } = await entryPane($, on)
+  await report(ORDER)
+  await open()
+  await report({ ...ORDER, phase: 'P2' }, 'Revised orders')
+  await open()
+  expect(await words()).toContain('P2 Load orders')
+})
+
+test('with no named entry the open Gantt never touches the backlog files', async ($, on) => {
+  const { project, report, open, words, clock } = await entryPane($, on)
+  await report()
+  await open()
+  await clock.advance(15000)
+  expect(await words()).toContain('Plan over time')
+  expect(project.reads).toEqual([])
+  expect(project.stats).toEqual([])
+  expect(project.probes).toEqual([])
+})
+
+test('a spending log saved without a board leaves the Gantt as it was', async ($, on) => {
+  const { state, project, report, open, words, clock } = await entryPane($, on)
+  await report(ORDER)
+  state.seed('entryPanel', null)
+  const reads = project.reads.length
+  await open()
+  await clock.advance(5000)
+  expect(await words()).toContain('Plan over time')
+  expect(await words()).not.toContain('BKLG-012')
+  expect(project.stats).toEqual([])
+  expect(project.reads).toHaveLength(reads)
+})
+
+test('the entry cost changes on a progress call and on an unchanged-file look', async ($, on) => {
+  const { state, project, report, open, words, clock } = await entryPane($, on)
+  await report(ORDER)
+  await open()
+  const reads = project.reads.length
+  state.seed('usage', { statuses: {}, spentUsd: { claude: 2 } })
+  await progress($, { done: 1 })
+  expect(await words()).toContain('$150')
+  state.seed('usage', { statuses: {}, spentUsd: { claude: 4 } })
+  await clock.advance(5000)
+  expect(await words()).toContain('$152')
+  expect(project.reads).toHaveLength(reads)
+})
+
+test('a found entry with unreadable Spent has no entry cost', async ($, on) => {
+  const { state, report, open, words } = await entryPane($, on, { [BACKLOG]: orderCard('two days') })
+  await report(ORDER)
+  await open()
+  state.seed('usage', { statuses: {}, spentUsd: { claude: 6 } })
+  await progress($, { done: 1 })
+  expect(await words()).toContain('BKLG-012')
+  expect(await words()).not.toContain('Entry cost')
+})
+
+test('one slow look runs at a time and its result is discarded after another entry is named', async ($, on) => {
+  const { project, report, open, words, clock } = await entryPane($, on, { [BACKLOG]: orderCard() + cardOf(OTHER.id).replace('Orders', 'Export') })
+  await report(ORDER)
+  await open()
+  let release = () => {}
+  project.delays.set(BACKLOG, new Promise<void>(resolve => { release = resolve }))
+  project.mtimes.set(BACKLOG, 1)
+  const before = project.stats.length
+  await clock.advance(5000)
+  const stats = project.stats.length
+  expect(stats).toBeGreaterThan(before)
+  await clock.advance(10000)
+  expect(project.stats).toHaveLength(stats)
+  await progress($, { entry: OTHER })
+  expect(await words()).toContain('Export')
+  release()
+  await clock.settle()
+  expect(await words()).toContain('Export')
+  expect(await words()).not.toContain('BKLG-012')
 })

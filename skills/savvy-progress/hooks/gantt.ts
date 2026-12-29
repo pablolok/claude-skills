@@ -1,15 +1,19 @@
 // The Gantt: the whole plan over time, a row per task, what happened solid and what is still to come dashed. Pure, as
-// the circuit: the panel hands it rows already put into words, colors and figures, and the time.
+// the circuit: the panel hands it rows already put into words, colors and figures, and the time. When the flow works on a
+// backlog entry, the entry's own drawings go around it.
+import type { EntryBoard } from '../types'
 import type { CircuitRun, CircuitTask, CircuitWords, RunState } from './circuit'
 import { currentOf, inOrder, isOpen, lettersOf, linksOf } from './crew'
 import { forecast } from './forecast'
 import type { Durations, Forecast, Slot } from './forecast'
-import { COLOR, coversMarkup, cut, dashedBar, endingOf, entranceOf, forecastAt, isWithinLimit, joinPixels, lasted, MINUTE_MS, num, pill, pillWidth, rect, text, tick, TIME_WORDS, widthOf, wrapped } from './sketch'
-import type { Actors, Cover, Layers, SketchLook, TimeWords } from './sketch'
+import { ENTRY_WORDS, entryCard, FRAME, frameHeading, nameOf, nextList, pathOf, phaseFrame, phaseLine } from './phases'
+import type { EntryWords } from './phases'
+import { COLOR, coversMarkup, cut, dashedBar, endingOf, entranceOf, forecastAt, HEADING, isWithinLimit, joinPixels, LABEL, lasted, layStats, MINUTE_MS, num, pill, pillWidth, rect, STAT_H, text, tick, TIME_WORDS, widthOf, wrapped } from './sketch'
+import type { Actors, Cover, Layers, SketchLook, Stat, TimeWords } from './sketch'
 import { FONT, xml } from './text'
 import type { Zone } from './zones'
 
-export type GanttWords = TimeWords & {
+export type GanttWords = TimeWords & EntryWords & {
   overTime: string
   deliveredCount: string
   of: (delivered: number, all: number) => string
@@ -29,13 +33,13 @@ export type GanttWords = TimeWords & {
 /** The Gantt's own words; the rest are the circuit's. */
 export const GANTT_WORDS: Readonly<Record<'en' | 'it', GanttWords>> = {
   en: {
-    ...TIME_WORDS.en, overTime: 'Plan over time', deliveredCount: 'Delivered', of: (done, all) => `${done} of ${all}`, planEnds: 'Plan ends', ended: 'Ended',
+    ...TIME_WORDS.en, ...ENTRY_WORDS.en, overTime: 'Plan over time', deliveredCount: 'Delivered', of: (done, all) => `${done} of ${all}`, planEnds: 'Plan ends', ended: 'Ended',
     redo: 'to do again', finishedKey: 'done', busyKey: 'under way', notStartedKey: 'not started', decidesKey: 'decides when we finish',
     late: (first, chain) => `If ${first} is late, so is the end${chain ? `: ${chain}` : ''}`,
     orderOnly: 'No times yet, only the order: they come once a task is finished', empty: 'Nothing to show yet',
   },
   it: {
-    ...TIME_WORDS.it, overTime: 'Piano nel tempo', deliveredCount: 'Consegnati', of: (done, all) => `${done} di ${all}`, planEnds: 'Fine del piano', ended: 'Finito alle',
+    ...TIME_WORDS.it, ...ENTRY_WORDS.it, overTime: 'Piano nel tempo', deliveredCount: 'Consegnati', of: (done, all) => `${done} di ${all}`, planEnds: 'Fine del piano', ended: 'Finito alle',
     redo: 'da rifare', finishedKey: 'fatto', busyKey: 'in corso', notStartedKey: 'da iniziare', decidesKey: 'decide quando finiamo',
     late: (first, chain) => `Se il ${first} tarda, tarda anche la fine${chain ? `: ${chain}` : ''}`,
     orderOnly: 'Ancora nessun tempo, solo l\'ordine: arrivano quando un compito finisce', empty: 'Ancora niente da mostrare',
@@ -49,6 +53,8 @@ export type GanttInput = {
   /** The orchestrator's model, and what the flow has cost so far. */
   lead: string
   cost?: string
+  /** The backlog entry the flow works on. */
+  entry?: EntryBoard
 }
 
 export type GanttLook = SketchLook & { words: CircuitWords & GanttWords }
@@ -86,19 +92,23 @@ const LESS: Detail[] = [
 
 const EDGE = 8
 const PAD = 16
-const RIGHT = 14
 const ROW_H = 38
 // The board under the light wash of every other row.
 const TINTED = '#0f2622'
+/** How the rows lie across the panel: where their ground begins, how far what is on it moves in, how near the side the
+ * bars and the times go, and the colors under them. */
+type Field = { edge: number; shift: number; barsEnd: number; textsEnd: number; ground: string; tinted: string }
+const OPEN: Field = { edge: EDGE, shift: 0, barsEnd: 14, textsEnd: 2, ground: COLOR.board, tinted: TINTED }
+const FRAMED: Field = { edge: 14, shift: 4, barsEnd: 20, textsEnd: 16, ...FRAME }
+// The times need these pixels where the panel is narrow.
+const FRAMED_NARROW: Field = { ...FRAMED, shift: 0, textsEnd: 12 }
+const NARROW = 300
 const BAR_Y = 6
 const BAR_H = 16
 const MID_Y = BAR_Y + BAR_H / 2
 const TITLE_X = 44
 const TITLE = { size: 10.5, isBold: true }
 const NOTE = { size: 9.5 }
-const HEADING = { size: 12, isBold: true, fill: COLOR.strong }
-const LABEL = { size: 10.5, fill: COLOR.quiet }
-const VALUE = { size: 14, isBold: true, fill: COLOR.strong }
 const TICK_MINUTES = [1, 2, 5, 10, 15, 30, 60, 120, 240, 480, 1440, 2880, 10_080, 43_200]
 
 const planOf = ({ tasks, runs, durations }: GanttInput, at: number): Plan => {
@@ -261,6 +271,19 @@ type LabelSlot = { x: number; r: number }
 const isClash = (a: LabelSlot, b: LabelSlot): boolean => a.x < b.r + 3 && b.x < a.r + 3
 const LABEL_GAP = 4
 
+/** The orchestrator: how far, until when, how much. */
+const leadCard = (lead: string, stats: readonly Stat[], W: number, { lead: name }: GanttLook['words']): { markup: string; height: number } => {
+  const textX = W < 400 ? 78 : 100
+  const nameW = widthOf(name, { size: 15, isBold: true })
+  const isModelBeside = textX + nameW + 10 + widthOf(lead) <= W - PAD
+  const down = isModelBeside || !lead ? 0 : 16
+  const laid = layStats(stats, { x: textX, right: W - PAD - 6, y: 56 + down, colW: Math.min(150, (W - PAD - textX) / 3) })
+  const height = laid.isListed ? 44 + down + stats.length * STAT_H : 92 + down
+  return { height, markup: rect(EDGE, EDGE, W - 2 * EDGE, height, COLOR.panel, ` rx="8" stroke="${COLOR.text}" stroke-width="1.200"`)
+    + text(textX, 32, cut(name, W - PAD - textX, { size: 15, isBold: true }), { size: 15, isBold: true, fill: COLOR.strong })
+    + text(isModelBeside ? textX + nameW + 10 : textX, 32 + down, cut(lead, W - PAD - textX), { fill: COLOR.model }) + laid.markup }
+}
+
 const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail: Detail): GanttDrawing => {
   const { words } = look
   const { rows, folded, links, seen, isTimed } = plan
@@ -276,46 +299,64 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
     actors += `<use href="#${id}" transform="translate(${num(x)},${num(y)}) scale(${scale})"/>`
   }
 
-  // The orchestrator: how far, until when, how much.
+  const entry = input.entry?.isFound ? input.entry : undefined
+  const path = entry && pathOf(entry)
+  const hasPhases = path !== undefined && path.stops.length > 0
   const inPlan = [...rows, ...folded].filter(r => r.n !== undefined)
   const counted = inPlan.length ? inPlan : folded.concat(rows)
   const delivered = counted.filter(r => r.state === 'done').length
   const isAllDone = seen.end !== null && !seen.chain.length
-  const stats: [string, string][] = [
-    [words.deliveredCount, words.of(delivered, counted.length)],
-    ...(seen.end === null ? [] : [[isAllDone ? words.ended : words.planEnds, look.clock(seen.end)] satisfies [string, string]]),
-    ...(input.cost ? [[words.cost, input.cost] satisfies [string, string]] : []),
+  const cost = entry ? entry.cost : input.cost
+  const stats: Stat[] = [
+    hasPhases ? [words.phases, words.of(path.done, path.stops.length)] : [words.deliveredCount, words.of(delivered, counted.length)],
+    ...(seen.end === null ? [] : [[isAllDone ? words.ended : hasPhases ? words.phaseEnds : words.planEnds, look.clock(seen.end)] satisfies Stat]),
+    ...(cost ? [[entry ? words.entryCost : words.cost, cost] satisfies Stat] : []),
   ]
   const isBusy = rows.some(r => r.state === 'running' || r.state === 'waiting')
-  const textX = W < 400 ? 78 : 100
-  const colW = Math.min(150, (W - PAD - textX) / 3)
-  const isListed = stats.some(([label, value]) => Math.max(widthOf(label, LABEL), widthOf(value, VALUE)) + 5 > colW)
-  const nameW = widthOf(words.lead, { size: 15, isBold: true })
-  const isModelBeside = textX + nameW + 10 + widthOf(input.lead) <= W - PAD
-  const down = isModelBeside || !input.lead ? 0 : 16
-  const headH = isListed ? 44 + down + stats.length * 18 : 92 + down
-  if (detail.hasFigures) addFigure('other', isBusy, 20, EDGE + (headH - 40) / 2, 1.5)
-  let body = rect(EDGE, EDGE, W - 2 * EDGE, headH, COLOR.panel, ` rx="8" stroke="${COLOR.text}" stroke-width="1.200"`)
-    + text(textX, 32, cut(words.lead, W - PAD - textX, { size: 15, isBold: true }), { size: 15, isBold: true, fill: COLOR.strong })
-    + text(isModelBeside ? textX + nameW + 10 : textX, 32 + down, cut(input.lead, W - PAD - textX), { fill: COLOR.model })
-  stats.forEach(([label, value], i) => {
-    if (isListed) {
-      const y = 53 + down + i * 18
-      const valueW = Math.min(widthOf(value, { ...VALUE, size: 12 }), (W - PAD - textX) * .6)
-      body += text(textX, y, cut(label, W - PAD - 6 - textX - valueW - 6, LABEL), LABEL) + text(W - PAD - 6, y, cut(value, valueW, { ...VALUE, size: 12 }), { ...VALUE, size: 12, end: 'end' })
-    } else body += text(textX + i * colW, 56 + down, label, LABEL) + text(textX + i * colW, 75 + down, value, VALUE)
-  })
+  const toVerify = path?.toVerify ? words.toVerify(path.toVerify) : ''
+  const card = entry ? entryCard(entry, stats, toVerify, W) : leadCard(input.lead, stats, W, words)
+  if (detail.hasFigures) {
+    if (entry) addFigure('other', isBusy, 18, EDGE + (card.height - 36) / 2, 1.2)
+    else addFigure('other', isBusy, 20, EDGE + (card.height - 40) / 2, 1.5)
+  }
+  let body = card.markup
+  const underCard = EDGE + card.height + 24
+  const missing = input.entry && !input.entry.isFound ? words.notFound(input.entry.id) : ''
+  if (missing) body += text(PAD, underCard - 4, cut(missing, W - 2 * PAD), { fill: COLOR.quiet })
+  const line = hasPhases ? phaseLine(path, W, underCard, counted.length ? delivered / counted.length : 0, words) : undefined
+  if (line) {
+    body += line.markup
+    actors += line.actors
+  }
+  const current = path?.current === undefined ? undefined : path.stops[path.current]
+  const frame = line?.currentX !== undefined && current ? { pointsAt: line.currentX, top: line.bottom + 15, phase: current } : undefined
+  const field = !frame ? OPEN : W < NARROW ? FRAMED_NARROW : FRAMED
 
-  const finish = (inner: string, height: number, zones: Zone[]): GanttDrawing => {
+  const altOf = (): string => {
+    const figures = [...stats.map(s => s.join(' ')), toVerify].filter(Boolean).join(', ')
+    const phase = current ? nameOf(current) : entry?.current
+    return [entry ? `${entry.id} ${entry.title}: ${figures}` : `${words.overTime}: ${figures}`, phase, missing, chainText(seen.chain)].filter(Boolean).join(' · ')
+  }
+  // `y` is the lowest line written, `room` the space under it when nothing comes next.
+  const finish = (upper: string, y: number, room: number, zones: Zone[]): GanttDrawing => {
+    const next = entry?.next.length ? nextList(entry.next, W, y + 14, words) : undefined
+    const inner = upper + (next?.markup ?? '')
+    const height = next ? next.bottom + 13 : y + room
     const svgOf = (css: string, shared: string, content: string): string =>
       `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${num(height)}" viewBox="0 0 ${W} ${num(height)}" font-family="${FONT}">${css}<defs>${shared}</defs>${content}</svg>`
     const source = svgOf(`<style>${PULSE_CSS}${STILL_CSS}</style>`, hatch('gt-hatch', '#fff', .22) + arrow('gt-arrow', 7, COLOR.soft) + arrow('gt-arrow-key', 8, COLOR.gold), rect(0, 0, W, height, COLOR.board, ' rx="8"') + inner)
     const actorsAt = (gone: number): Actors => ({ height, source:
-      svgOf(`${look.css}<style>${MOTION_CSS}${STILL_CSS}</style>`, hatch('gt-hatch', COLOR.board, .2) + hatch('gt-hatch-tinted', TINTED, .2) + [...defs.values()].join(''), actors + coversMarkup(covers, entranceOf(gone), 'gt-')) })
-    return { source, actorsAt, height, zones, alt: [`${words.overTime}: ${stats.map(s => s.join(' ')).join(', ')}`, chainText(seen.chain)].filter(Boolean).join(' · ') }
+      svgOf(`${look.css}<style>${MOTION_CSS}${line?.css ?? ''}${STILL_CSS}</style>`, hatch('gt-hatch', field.ground, .2) + hatch('gt-hatch-tinted', field.tinted, .2) + [...defs.values()].join(''), actors + coversMarkup(covers, entranceOf(gone), 'gt-')) })
+    return { source, actorsAt, height, zones, alt: altOf() }
   }
-  let y = EDGE + headH + 24
-  if (!counted.length) return finish(body + text(PAD, y, cut(words.empty, W - 2 * PAD), { fill: COLOR.quiet }), y + 16, [])
+  let y = frame ? frame.top + 22 : line ? line.bottom + 28 : missing ? underCard + 20 : underCard
+  const heading = frame ? frameHeading(frame.phase, W, y) : { markup: text(PAD, y, cut(words.overTime, W - 2 * PAD, HEADING), HEADING), bottom: y }
+  if (!counted.length) {
+    const none = (x: number, at: number): string => text(x, at, cut(words.empty, W - 2 * x), { fill: COLOR.quiet })
+    if (!frame) return finish(body + none(PAD, y), y, 16, [])
+    const bottom = heading.bottom + 34
+    return finish(body + phaseFrame(frame.top, bottom, frame.pointsAt, W) + heading.markup + none(PAD + 2, heading.bottom + 20), bottom, 14, [])
+  }
 
   const subtitles = shown.map(r => subtitleOf(r, look))
   const clockW = clockLabelWidth(look.clock(plan.now))
@@ -323,35 +364,40 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
   const textW = subtitles.reduce((most, note, i) => Math.max(most, widthOf(shown[i]?.title ?? '', TITLE), clockLabelWidth(note.full)), 0)
   const endW = subtitles.reduce((most, { identity, ending }) => ending ? Math.max(most, clockLabelWidth(joined(identity, ending))) : most, 0)
   // Give the row ending room ahead of the optional detail, with room left on the axis for its start and present.
-  const labelEdge = Math.min(W - 2 - nowW - clockW / 2 - LABEL_GAP, TITLE_X + endW + 9)
+  const titleX = TITLE_X + field.shift
+  const labelEdge = Math.min(W - field.textsEnd - nowW - clockW / 2 - LABEL_GAP, titleX + endW + 9)
   const labelShare = endW ? .47 : .43
-  const left = Math.round(Math.max(W * .3, Math.min(W * labelShare, TITLE_X + textW + 10), labelEdge))
-  const right = W - RIGHT
-  const room = left - TITLE_X - 8
+  const left = Math.round(Math.max(W * .3, Math.min(W * labelShare, titleX + textW + 10), labelEdge))
+  const right = W - field.barsEnd
+  const room = left - titleX - 8
   const chart = isTimed ? timedChart(plan, left, right, clockW + 14) : orderChart(plan, left, right)
 
-  // The heading, and the times beside it or, when it is in their way, under it.
-  body += text(PAD, y, cut(words.overTime, W - 2 * PAD, HEADING), HEADING)
+  // The heading, and the times beside it or, when it is in their way or is a phase's, under it.
+  y = heading.bottom
   const hasTimes = chart.marks.length > 0
-  const isBeside = PAD + widthOf(words.overTime, HEADING) + 8 <= left - Math.max(clockW, nowW) / 2
+  const isBeside = !frame && PAD + widthOf(words.overTime, HEADING) + 8 <= left - Math.max(clockW, nowW) / 2
   if (hasTimes && !isBeside) y += 20
   const top = y + 18
   const foldH = folded.length ? ROW_H : 0
   const moreH = shown.length < rows.length ? 20 : 0
   const bottom = top + foldH + shown.length * ROW_H
+  if (frame) body += phaseFrame(frame.top, bottom + moreH + 6, frame.pointsAt, W)
+  body += heading.markup
   // The start and the end keep their times at any width, and the present stands between them; the other times fill in.
   const nowX = chart.nowX
   const slotOf = (mark: Mark): LabelSlot => {
-    const x = Math.min(W - 2 - clockW, mark.x - clockW / 2)
+    const x = Math.min(W - field.textsEnd - clockW, mark.x - clockW / 2)
     return { x, r: x + clockW }
   }
   const [start, ...between] = chart.marks
   const first = start && slotOf(start)
-  const last = chart.end && first && !isClash(first, slotOf(chart.end)) ? slotOf(chart.end) : undefined
+  // In a frame, whose sides take room, the end's time gives way to the present: the card says it too.
+  const isCovered = (end: LabelSlot): boolean => frame !== undefined && nowX !== undefined && first !== undefined && end.x - first.r < nowW + 2 * LABEL_GAP
+  const last = chart.end && first && !isClash(first, slotOf(chart.end)) && !isCovered(slotOf(chart.end)) ? slotOf(chart.end) : undefined
   const pillX = nowX === undefined ? undefined
-    : Math.max(first ? first.r + LABEL_GAP : EDGE, Math.min((last ? last.x - LABEL_GAP : W - EDGE) - nowW, nowX - nowW / 2))
+    : Math.max(first ? first.r + LABEL_GAP : field.edge, Math.min((last ? last.x - LABEL_GAP : W - field.edge) - nowW, nowX - nowW / 2))
   const taken: LabelSlot[] = [first, last, pillX === undefined ? undefined : { x: pillX, r: pillX + nowW }].filter(s => s !== undefined)
-  const isFree = (mark: Mark): boolean => slotOf(mark).r <= W - 2 && !taken.some(s => isClash(s, slotOf(mark)))
+  const isFree = (mark: Mark): boolean => slotOf(mark).r <= W - field.textsEnd && !taken.some(s => isClash(s, slotOf(mark)))
   for (const mark of [...(start ? [start] : []), ...between.filter(isFree), ...(last && chart.end ? [chart.end] : [])]) {
     const { x } = slotOf(mark)
     body += `<path d="M${num(mark.x)} ${top - 6}V${bottom - 4}" stroke="#fff" opacity=".07"/>` + text(x + clockW / 2, y, look.clock(mark.at), { ...NOTE, fill: COLOR.quiet, end: 'middle' })
@@ -363,15 +409,15 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
   const isTintedAt = (i: number): boolean => (i + (folded.length ? 1 : 0)) % 2 === 0
   if (folded.length) {
     const span = chart.span(folded)
-    body += rect(EDGE, top - 4, W - 2 * EDGE, ROW_H, '#fff', ' rx="4" opacity=".028"') + tick(25, top + 14) + text(TITLE_X, top + 18, cut(words.folded(folded.length), room, TITLE), { ...TITLE, fill: COLOR.done })
+    body += rect(field.edge, top - 4, W - 2 * field.edge, ROW_H, '#fff', ' rx="4" opacity=".028"') + tick(25 + field.shift, top + 14) + text(titleX, top + 18, cut(words.folded(folded.length), room, TITLE), { ...TITLE, fill: COLOR.done })
     if (Number.isFinite(span.x)) body += rect(span.x, top + BAR_Y, span.w, BAR_H, COLOR.delivered, ` rx="3" opacity=".6"`)
   }
   shown.forEach((r, i) => {
     const y0 = topOf.get(r) ?? 0
     const isTinted = isTintedAt(i)
-    if (isTinted) body += rect(EDGE, y0 - 4, W - 2 * EDGE, ROW_H, '#fff', ' rx="4" opacity=".028"')
-    covers.push({ x: left - 2, y: y0 - 4, w: W - EDGE - left + 2, h: ROW_H, fill: isTinted ? TINTED : COLOR.board, delay: .1 + i * .07, isWipe: true })
-    if (r.run) zones.push({ key: r.n ? `task:${r.n}` : `outside:${r.run.key}`, worker: r.run.worker, label: `${r.letter}: ${r.title}`, x: EDGE, y: y0 - 4, w: W - 2 * EDGE, h: ROW_H })
+    if (isTinted) body += rect(field.edge, y0 - 4, W - 2 * field.edge, ROW_H, '#fff', ' rx="4" opacity=".028"')
+    covers.push({ x: left - 2, y: y0 - 4, w: W - field.edge - left + 2, h: ROW_H, fill: isTinted ? field.tinted : field.ground, delay: .1 + i * .07, isWipe: true })
+    if (r.run) zones.push({ key: r.n ? `task:${r.n}` : `outside:${r.run.key}`, worker: r.run.worker, label: `${r.letter}: ${r.title}`, x: field.edge, y: y0 - 4, w: W - 2 * field.edge, h: ROW_H })
   })
   if (detail.hasWires) {
     const byNumber = new Map(shown.map(r => [r.n, r]))
@@ -382,7 +428,7 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
       const [x1, x2, y1, y2] = [out.r, into.x, (topOf.get(source) ?? 0) + MID_Y, topOf.get(target) ?? 0]
       const lane = chart.turnOf?.(n)
       const isSide = lane !== undefined || x2 - x1 > 14
-      const turn = lane ?? (isSide ? x1 + 7 : Math.min(W - 6, Math.max(x1 + 5, x2 + 6)))
+      const turn = lane ?? (isSide ? x1 + 7 : Math.min(right + 8, Math.max(x1 + 5, x2 + 6)))
       const end = isSide ? `${num(y2 + MID_Y)}H${num(x2 - 1)}` : num(y2 > y1 ? y2 + BAR_Y - 1 : y2 + BAR_Y + BAR_H + 1)
       return [{ isKey: seen.chain.some((c, i) => c === n && seen.chain[i + 1] === target.n), path: `M${num(x1)} ${num(y1)}H${num(turn)}V${end}` }]
     }))
@@ -396,12 +442,12 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
     const isPlanned = r.state === 'planned'
     const bars = chart.barsOf(r)
     const tone = r.state === 'failed' ? COLOR.failed : r.color
-    if (isPlanned) body += `<circle cx="25" cy="${y0 + 14}" r="8" fill="none" stroke="${COLOR.dashed}" stroke-dasharray="3 3"/>`
-    else if (detail.hasFigures) addFigure(r.figure, r.state === 'running', 12, y0 + 2, .72)
-    else body += `<circle cx="25" cy="${y0 + 14}" r="6" fill="${xml(tone)}"/>`
+    if (isPlanned) body += `<circle cx="${25 + field.shift}" cy="${y0 + 14}" r="8" fill="none" stroke="${COLOR.dashed}" stroke-dasharray="3 3"/>`
+    else if (detail.hasFigures) addFigure(r.figure, r.state === 'running', 12 + field.shift, y0 + 2, .72)
+    else body += `<circle cx="${25 + field.shift}" cy="${y0 + 14}" r="6" fill="${xml(tone)}"/>`
     const subtitle = subtitles[i]
-    body += text(TITLE_X, y0 + 13, cut(r.title, room, TITLE), { ...TITLE, fill: isPlanned ? COLOR.planned : COLOR.strong })
-    if (subtitle) body += text(TITLE_X, y0 + 25, fitSubtitle(subtitle, room), { ...NOTE, fill: subtitle.fill })
+    body += text(titleX, y0 + 13, cut(r.title, room, TITLE), { ...TITLE, fill: isPlanned ? COLOR.planned : COLOR.strong })
+    if (subtitle) body += text(titleX, y0 + 25, fitSubtitle(subtitle, room), { ...NOTE, fill: subtitle.fill })
     if (bars.dashed) body += dashedBar(bars.dashed.x, y0 + BAR_Y, bars.dashed.w, BAR_H, tone)
     for (const b of bars.solid) {
       body += rect(b.x, y0 + BAR_Y, b.w, BAR_H, b.state === 'done' ? COLOR.delivered : b.state === 'failed' ? COLOR.failed : r.color, ' rx="3"')
@@ -422,7 +468,7 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
     body += `<path class="gt-now" d="M${num(nowX)} ${top - 8}V${bottom - 4}" stroke="#fff" stroke-width="1.500"/>${pill(pillX, y - 11, nowW, words.now)}`
   }
   y = bottom + 10 + moreH
-  if (moreH) body += text(TITLE_X, bottom + 10, cut(words.more(rows.length - shown.length), W - TITLE_X - PAD), { fill: COLOR.quiet })
+  if (moreH) body += text(titleX, bottom + 10, cut(words.more(rows.length - shown.length), W - titleX - PAD), { fill: COLOR.quiet })
 
   // What the colors mean, then what the plan hangs on.
   const isDashed = shown.some(r => chart.barsOf(r).dashed)
@@ -433,7 +479,7 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
     ...(seen.chain.length ? [[rect(0, -4, 18, 2.5, COLOR.gold), words.decidesKey] satisfies [string, string]] : []),
   ]
   let x = PAD
-  y += 4
+  y += frame ? 16 : 4
   for (const [mark, label] of keys) {
     const w = 23 + widthOf(label, LABEL)
     if (x > PAD && x + w > W - PAD) { x = PAD; y += 17 }
@@ -447,7 +493,7 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
     y += 16
     body += text(PAD, y, line, { size: 11.5, fill: isTimed ? COLOR.gold : COLOR.soft })
   }
-  return finish(body, y + 18, zones)
+  return finish(body, y, 18, zones)
 }
 
 /** The plan over time, `W` wide, and the rows that open a worker's card. Too long, it drops the figures, the

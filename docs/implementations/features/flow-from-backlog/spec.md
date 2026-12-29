@@ -173,7 +173,7 @@ never counted as done, and only the backlog's own closing rule closes an entry.
 | Phase | State | What it delivers |
 |---|---|---|
 | **P1** The link | 🔎 — proven in a command-line session on 2026-12-29, with a register and without; to see in a real flow | savvy-flow starts from an entry and leaves it up to date, with time and cost; the `🔎` mark and `Spent` in the backlog skill. First phase that gives the owner what was asked |
-| **P2** The panel | 📋 | the line of phases, the Gantt under it, "Next, in the backlog" |
+| **P2** The panel | 🔎 — shipped in savvy-progress 1.37.0 on 2026-12-29; to see in the real panel | the line of phases, the Gantt under it, "Next, in the backlog" |
 | **P3** Trial | 📋 | one real phase done from its entry, with the session open in another folder, measured against a similar one before |
 
 P1 touches the three plugins, P2 savvy-progress alone.

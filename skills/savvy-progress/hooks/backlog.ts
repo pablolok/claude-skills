@@ -2,30 +2,58 @@
 // `register.mjs`); no plugin can load another's files, so this is a second, smaller reader, held to the first by
 // `register-cases.fixture.ts`. Pure: the caller reads the files.
 
-/** The project's own values, under its root. */
+import type { EntryBoard, EntryPhase, PhaseState } from '../types'
+
 export const CONFIG_FILE = '.claude/backlog.json'
 const DOCS_DIR = 'docs/implementations'
-const SPENT = 'Spent'
+const STATUSES = ['open', 'in-progress', 'blocked'] as const
+const PRIORITIES = ['high', 'medium', 'low'] as const
+const NEXT_LIMIT = 3
 
 const ENTRY_ID = /^BKLG-\d+$/
 export const isEntryId = (id: string): boolean => ENTRY_ID.test(id)
 
-/** Where the register is, under the project's root, and the project's name for the `Spent` field. */
-export type RegisterFile = { path: string; spentName: string }
-export type RegisterEntry = { title: string; spent?: string }
+type Status = typeof STATUSES[number]
+type Priority = NonNullable<NextEntries[number]['priority']>
+type Words<T> = ReadonlyArray<readonly [word: string, canonical: T]>
+export type NextEntries = Extract<EntryBoard, { isFound: true }>['next']
+export type RegisterFile = {
+  path: string
+  history: string
+  docsDir: string
+  spentName: string
+  fieldNames: Readonly<Record<string, string>>
+  openWord: string
+  statusWords: Words<Status>
+  priorityWords: Words<Priority>
+}
+export type RegisterEntry = { title: string; spent?: string; block: string; docs: string[] }
+export type OpenEntry = { id: string; title: string; status: Status | null; priority: Priority | null }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+const isStringMap = (value: unknown): value is Record<string, string> => isObject(value) && Object.values(value).every(item => typeof item === 'string')
 
-/** A path that stays under the folder it starts from. */
-const isInside = (path: string): boolean => {
-  if (/^(?:\/|[a-z]:)/i.test(path)) return false
-  let depth = 0
+const projectPath = (path: string): string | undefined => {
+  if (/^(?:\/|[a-z]:)/i.test(path)) return undefined
+  const parts: string[] = []
   for (const part of path.split('/')) {
-    if (part === '..') depth--
-    else if (part && part !== '.') depth++
-    if (depth < 0) return false
+    if (part === '..') {
+      if (!parts.length) return undefined
+      parts.pop()
+    } else if (part && part !== '.') parts.push(part)
   }
-  return true
+  return parts.join('/')
+}
+
+const canonicalWords = <T extends string>(values: unknown, defaults: readonly T[]): Words<T> | undefined => {
+  if (!isObject(values)) return undefined
+  const words = new Map<string, T>(defaults.map(word => [word, word]))
+  for (const [word, value] of Object.entries(values)) {
+    const canonical = defaults.find(item => item === value)
+    if (canonical === undefined) return undefined
+    words.set(word.trim().toLowerCase(), canonical)
+  }
+  return [...words].sort(([a], [b]) => b.length - a.length)
 }
 
 /** The register `config` names, the text of CONFIG_FILE, undefined where there is none; undefined when it cannot be trusted. */
@@ -37,42 +65,180 @@ export const registerFile = (config: string | undefined): RegisterFile | undefin
     return undefined
   }
   if (!isObject(values)) return undefined
-  const { docsDir = DOCS_DIR, fieldNames = {} } = values
-  if (typeof docsDir !== 'string' || !docsDir.trim() || !isObject(fieldNames)) return undefined
-  const { [SPENT]: spentName = SPENT } = fieldNames
+  const { docsDir = DOCS_DIR, fieldNames = {}, words = {}, github = {} } = values
+  if (typeof docsDir !== 'string' || !docsDir.trim() || !isStringMap(fieldNames) || !isObject(words) || !isObject(github)) return undefined
+  const { open: openWord = 'Open' } = words
+  if (typeof openWord !== 'string' || !openWord.trim()) return undefined
   const folder = docsDir.replace(/\\/g, '/')
-  if (typeof spentName !== 'string' || !isInside(folder)) return undefined
-  return { path: `${folder.replace(/\/+$/, '')}/BACKLOG.md`, spentName }
+  const normalized = projectPath(folder)
+  const { statusWords: status = {}, priorityWords: priority = {} } = github
+  const statusWords = canonicalWords(status, STATUSES)
+  const priorityWords = canonicalWords(priority, PRIORITIES)
+  if (normalized === undefined || !statusWords || !priorityWords) return undefined
+  const prefix = normalized ? `${normalized}/` : ''
+  return {
+    path: `${folder.replace(/([^/])\/+$/, '$1')}/BACKLOG.md`, history: `${prefix}BACKLOG-HISTORY.md`, docsDir: normalized || '.', spentName: fieldNames.Spent ?? 'Spent', fieldNames,
+    openWord, statusWords, priorityWords,
+  }
 }
 
 const ENTRY_HEADING = /^(#{2,3}) (BKLG-\d+)\b(?:\s+[—–-]\s+(.*))?/
-const HISTORY_LINE = /^- \*\*BKLG-\d+[^*\n]*\*\*/
+const HISTORY_LINE = /^- \*\*(BKLG-\d+)([^*\n]*)\*\*/
 const HEADING = /^(#{1,6}) /
 const FIELD = /^[-*]\s+\*\*([^*]+)\*\*\s*:\s*(.*)$/
 
-/** The `Spent` of an entry's lines; a value goes on over the indented lines below it, up to the next unindented one. */
-const spentIn = (lines: readonly string[], spentName: string): string | undefined => {
-  let spent: string | undefined
-  let isOpen = false
+export const historyHasEntry = (history: string, id: string): boolean => history.split(/\r?\n/).some(line => {
+  if (ENTRY_HEADING.exec(line)?.[2] === id) return true
+  const [, closed, rest = ''] = HISTORY_LINE.exec(line) ?? []
+  const label = rest.trim()
+  return closed === id && (!label || /^[—–-]/.test(label))
+})
+
+const aliasesOf = (file: RegisterFile): ReadonlyMap<string, string> =>
+  new Map(Object.entries(file.fieldNames).map(([field, name]) => [name.toLowerCase(), field]))
+
+const fieldsIn = (lines: readonly string[], names: ReadonlyMap<string, string>): Map<string, string[]> => {
+  const fields = new Map<string, string[]>()
+  let parts: string[] | undefined
   for (const line of lines) {
-    const [, name = '', value = ''] = FIELD.exec(line) ?? []
-    if (name) {
-      isOpen = name.trim() === SPENT || name.trim().toLowerCase() === spentName.toLowerCase()
-      if (isOpen) spent = value.trim()
-    } else if (isOpen && /^\s+\S/.test(line)) spent = `${spent} ${line.trim()}`.trim()
-    else if (line.trim()) isOpen = false
+    const field = FIELD.exec(line)
+    const text = line.trim()
+    if (field) {
+      const name = (field[1] ?? '').trim()
+      const value = (field[2] ?? '').trim()
+      parts = value ? [value] : []
+      fields.set(names.get(name.toLowerCase()) ?? name, parts)
+    } else if (text) {
+      if (parts && /^\s/.test(line)) parts.push(text)
+      else parts = undefined
+    }
   }
-  return spent
+  return fields
+}
+
+const cardEnd = (lines: readonly string[], start: number, level: number): number => {
+  for (let i = start + 1; i < lines.length; i++) {
+    const line = lines[i] ?? ''
+    if (ENTRY_HEADING.test(line) || HISTORY_LINE.test(line) || (HEADING.exec(line)?.[1]?.length ?? Infinity) <= level) return i
+  }
+  return lines.length
+}
+
+const ownDocs = (value: string, docsDir: string): string[] => {
+  const prefix = docsDir === '.' ? '' : `${docsDir}/`
+  const paths = new Set<string>()
+  const targetText = /[^)\s]*/y
+  let from = 0
+  let end = -1
+  while (from < value.length) {
+    const label = value.indexOf('[', from)
+    if (label < 0) break
+    const close = value.indexOf(']', label + 1)
+    if (close < 0) break
+    from = close + 1
+    if (close === label + 1 || value[from] !== '(') continue
+    const start = from + 1
+    // A malformed target can contain another link. Reuse its end rather than scanning that suffix again.
+    if (start > end) {
+      targetText.lastIndex = start
+      end = start + (targetText.exec(value)?.[0].length ?? 0)
+    }
+    if (start === end || value[end] !== ')') continue
+    from = end + 1
+    const target = (value.slice(start, end).split('#', 1)[0] ?? '').replace(/\\/g, '/')
+    if (!target || /^(?:\/|[a-z][a-z\d+.-]*:)/i.test(target)) continue
+    const path = projectPath(`${prefix}${target}`)
+    if (path && path.startsWith(prefix) && !path.startsWith(`${prefix}archive/`)) paths.add(path)
+  }
+  return [...paths]
 }
 
 /** The entry `id`, found by its heading wherever it is: the name of the section it is under is the project's own. */
-export const entryIn = (register: string, id: string, { spentName }: RegisterFile): RegisterEntry | undefined => {
+export const entryIn = (register: string, id: string, file: RegisterFile): RegisterEntry | undefined => {
   const lines = register.split(/\r?\n/)
   const start = lines.findIndex(line => ENTRY_HEADING.exec(line)?.[2] === id)
   const [, marks = '', , title = ''] = ENTRY_HEADING.exec(lines[start] ?? '') ?? []
   if (!marks) return undefined
-  const after = lines.slice(start + 1)
-  const end = after.findIndex(line => ENTRY_HEADING.test(line) || HISTORY_LINE.test(line) || (HEADING.exec(line)?.[1]?.length ?? Infinity) <= marks.length)
-  const spent = spentIn(end < 0 ? after : after.slice(0, end), spentName)
-  return { title: title.trim(), ...(spent === undefined ? {} : { spent }) }
+  const end = cardEnd(lines, start, marks.length)
+  const fields = fieldsIn(lines.slice(start + 1, end), aliasesOf(file))
+  const spent = fields.get('Spent')?.join(' ')
+  const docs = ownDocs(fields.get('Doc')?.join(' ') ?? '', file.docsDir)
+  return { title: title.trim(), ...(spent === undefined ? {} : { spent }), block: lines.slice(start, end).join('\n'), docs }
+}
+
+const PHASE_MARKS: ReadonlyArray<readonly [string, PhaseState]> = [
+  ['✅', 'done'], ['🔎', 'verify'], ['⏳', 'active'], ['🔨', 'active'], ['📋', 'planned'], ['⛔', 'dropped'],
+]
+
+/** Open-board rows are read as written, including marked examples inside fences. */
+export const entryPhases = (entry: RegisterEntry, docTexts?: ReadonlyMap<string, string>): EntryPhase[] => {
+  const phases = new Map<string, EntryPhase>()
+  for (const text of [entry.block, ...entry.docs.map(path => docTexts?.get(path) ?? '')]) {
+    for (const line of text.split(/\r?\n/)) {
+      const row = line.trim()
+      if (!row.startsWith('|')) continue
+      const [first = '', ...rest] = row.slice(1).replace(/\|$/, '').split('|')
+      const [, bold, inline = ''] = /^\s*\*\*([^*]+)\*\*\s*(.*)$/.exec(first) ?? []
+      if (bold === undefined) continue
+      const name = bold.trim()
+      if (phases.has(name)) continue
+      const between: string[] = []
+      for (const cell of rest) {
+        const content = cell.trim()
+        const state = PHASE_MARKS.find(([mark]) => content.startsWith(mark))?.[1]
+        if (state) {
+          phases.set(name, { name, label: inline.trim() || between.join(' · '), state })
+          break
+        }
+        if (content) between.push(content)
+      }
+    }
+  }
+  return [...phases.values()]
+}
+
+const canonicalValue = <T>(parts: readonly string[] | undefined, words: Words<T>): T | null => {
+  const value = (parts?.join(' ') ?? '').toLowerCase().replace(/^[^\p{L}\p{N}]+/u, '')
+  return words.find(([word]) => value.startsWith(word) && !/[\p{L}\p{N}]/u.test(value.charAt(word.length)))?.[1] ?? null
+}
+
+export const openEntriesIn = (register: string, file: RegisterFile): OpenEntry[] => {
+  const lines = register.split(/\r?\n/)
+  const word = file.openWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const openHeading = new RegExp(`^## ${word}\\s*$`, 'iu')
+  const openAt = lines.findIndex(line => openHeading.test(line))
+  if (openAt < 0) return []
+  const names = aliasesOf(file)
+  const entries: OpenEntry[] = []
+  for (let i = openAt + 1; i < lines.length;) {
+    const line = lines[i] ?? ''
+    const heading = ENTRY_HEADING.exec(line)
+    if (!heading) {
+      if (line.startsWith('## ')) break
+      i++
+      continue
+    }
+    const [, marks = '', id = '', title = ''] = heading
+    const end = cardEnd(lines, i, marks.length)
+    const fields = fieldsIn(lines.slice(i + 1, end), names)
+    entries.push({
+      id, title: title.trim(),
+      status: canonicalValue(fields.get('Status'), file.statusWords),
+      priority: canonicalValue(fields.get('Priority'), file.priorityWords),
+    })
+    i = end
+  }
+  return entries
+}
+
+export const nextEntriesIn = (register: string, currentId: string, file: RegisterFile): NextEntries => {
+  const next: { rank: number; entry: NextEntries[number] }[] = []
+  for (const { id, title, status, priority } of openEntriesIn(register, file)) {
+    if (id === currentId || status === 'blocked') continue
+    const rank = 2 * (priority ? PRIORITIES.indexOf(priority) : PRIORITIES.length) + Number(status !== 'in-progress')
+    const earlier = next.findIndex(candidate => rank < candidate.rank)
+    next.splice(earlier < 0 ? next.length : earlier, 0, { rank, entry: { id, title, ...(priority ? { priority } : {}) } })
+    if (next.length > NEXT_LIMIT) next.pop()
+  }
+  return next.map(({ entry }) => entry)
 }

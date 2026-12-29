@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.37.0] - 2026-12-29
+- the Gantt shows the backlog entry a flow works on: its phases as stops on a line, the phase under way opened into the tasks, its cost, and up to three entries that come next. The panel reads the register itself, only while the Gantt is open. With no entry the Gantt is as before.
+
+
 ## [1.36.0] - 2026-12-29
 - progress takes the backlog entry a flow works on and answers with the time and cost to write in it. Every open task shows its estimated end, the same in the Gantt and on the worker's card; a late one says longer than usual and those waiting on it name its number. A check run under timeout is recognised as the check.
 
