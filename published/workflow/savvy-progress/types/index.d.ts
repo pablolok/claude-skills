@@ -90,6 +90,12 @@ export type EntryLog = { current?: EntryWork; left: EntryWork[] }
 /** A phase's state, by the mark its row's state cell opens with in the backlog. */
 export type PhaseState = 'done' | 'verify' | 'active' | 'planned' | 'dropped'
 export type EntryPhase = { name: string; label: string; state: PhaseState }
+export type BacklogRow = { id: string; title: string; priority?: 'high' | 'medium' | 'low' }
+export type BacklogOverview = {
+  active: (BacklogRow & { phases: EntryPhase[] })[]
+  moreActive: number
+  next: BacklogRow[]
+}
 /** What the Gantt shows of the entry worked on, as last read from its project's register. */
 export type EntryBoard =
   | { id: string; isFound: false }
@@ -104,7 +110,7 @@ export type EntryBoard =
     /** In the table's order, the dropped ones too; empty when the entry has no table. */
     phases: EntryPhase[]
     /** What comes next in the backlog, at most three. */
-    next: { id: string; title: string; priority?: 'high' | 'medium' | 'low' }[]
+    next: BacklogRow[]
   }
 
 /** The last reading for the Gantt, kept after the spending log is cleared on finish. */
@@ -115,6 +121,8 @@ export type EntryPanel = {
   phase?: string
   cost?: string
 }
+
+export type OverviewPanel = { project: string; snapshot: BacklogOverview | null; paths: string[] }
 
 export type AgentStatus = 'running' | 'done' | 'failed'
 
@@ -301,8 +309,8 @@ export type Opened =
   | { kind: 'gantt'; at: number }
   | { kind: 'worker'; worker: string; from: null | 'gantt'; at: number; origin?: { x: number; y: number } }
 
-/** The card's worker trail, the Gantt's entry, and how long each tier's tasks took. */
-export type OpenedData = { trail?: Trail; durations: Record<string, number[]>; entry?: EntryBoard }
+/** The card's worker trail, the Gantt's backlog reading, and how long each tier's tasks took. */
+export type OpenedData = { trail?: Trail; durations: Record<string, number[]>; entry?: EntryBoard; overview?: BacklogOverview }
 
 // What the agents panel shows, copied from the live values once a second: the
 // panel redraws on this alone, so the copy can wait while its theme picker is open.
@@ -342,6 +350,7 @@ declare module 'claude-code' {
       /** The backlog entry the flow works on; null until one is named, and once the flow is finished. */
       entry: EntryLog | null
       entryPanel: EntryPanel | null
+      overviewPanel: OverviewPanel | null
       /** The main session's model and effort; null until one of its model steps is seen. */
       lead: Lead | null
       /** The `view` option's value as last picked. */

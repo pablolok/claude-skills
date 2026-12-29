@@ -141,6 +141,29 @@ The approved look is proposal B: the phases as stops on a line, the Gantt of the
   flow names an entry; then, only while the Gantt is open, looked at every 5 seconds and read again if changed. Nothing is
   written. An unreadable file keeps the last good reading.
 
+**With no entry named** (added on 2026-12-29: the owner opened the panel, found nothing of the backlog and nothing
+saying why), the Gantt shows the backlog of the session's project, under today's Gantt or alone when nothing is planned:
+
+```
+│ (today's Gantt, or "No flow under way")│
+│ This flow is not linked to an entry    │
+│ Under way, in the backlog              │
+│ • BKLG-004  Work from the backlog  med │
+│   ▪▪▫  Phases 0 of 3 · 2 to verify     │
+│ • BKLG-002  A check before a report    │
+│ Next, in the backlog                   │
+│ • BKLG-005  Failed commands told right │
+```
+
+- **Under way**: at most three entries in progress, by priority, then the register's order; the rest as a count. Each has
+  a small strip, one block per phase in its state's colour, and the count; an entry with no table has its title alone.
+- **Next**: at most three entries not started, in the same order. Blocked ones are in neither list.
+- **Titles** take two lines where one is not enough, in both lists: entries of one backlog often start alike.
+- **It never guesses**: a flow that named no entry is said to have none, whatever its title looks like.
+- **Reading**: only while the Gantt is open, by the same look every 5 seconds. A project with no register, or one that
+  cannot be read, shows today's Gantt and nothing else. An entry named later takes the place of all this.
+- The Gantt can be opened with nothing planned from the circuit too, where today only a worker's board leads to it.
+
 ### Phases shipped but still to verify
 
 The backlog's phase table gains a fifth mark: **`🔎` built, still to verify**. Today such a phase is `⏳`, the same as one
@@ -162,7 +185,7 @@ of 21 in another, and the words beside the mark are in each project's language. 
 | 6 | Where the rules are written | `references/backlog.md` of savvy-flow, read only when it is on; `SKILL.md` does not grow | `SKILL.md` is paid at every step |
 | 7 | The user's yes | not asked for updating the entry; asked before closing one that has a Manual step | the entry is a record of what happened |
 
-**What does NOT change**: a flow with no entry, in every view; the Gantt's rows, times and forecast; the gates; the
+**What does NOT change**: a flow with no entry, in the list and the circuit, and in a project with no register; the Gantt's rows, times and forecast; the gates; the
 backlog's use without savvy-flow; the register's existing entries, with no mass edit.
 
 **The main risk**: an entry that says more than is true. Therefore a phase moves only when its tasks are accepted, `🔎` is
@@ -173,7 +196,7 @@ never counted as done, and only the backlog's own closing rule closes an entry.
 | Phase | State | What it delivers |
 |---|---|---|
 | **P1** The link | 🔎 — proven in a command-line session on 2026-12-29, with a register and without; to see in a real flow | savvy-flow starts from an entry and leaves it up to date, with time and cost; the `🔎` mark and `Spent` in the backlog skill. First phase that gives the owner what was asked |
-| **P2** The panel | 🔎 — shipped in savvy-progress 1.37.0 on 2026-12-29; to see in the real panel | the line of phases, the Gantt under it, "Next, in the backlog" |
+| **P2** The panel | 🔎 — shipped in savvy-progress 1.37.0 on 2026-12-29, the Gantt with no entry named in 1.38.0; to see in the real panel | the line of phases, the Gantt under it, "Next, in the backlog"; with no entry named, what is under way and next |
 | **P3** Trial | 📋 | one real phase done from its entry, with the session open in another folder, measured against a similar one before |
 
 P1 touches the three plugins, P2 savvy-progress alone.

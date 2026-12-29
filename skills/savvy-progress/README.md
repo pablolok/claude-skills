@@ -272,7 +272,7 @@ the mod needs.
   `spent: BKLG-012 "+1 h 10 min · +$12.4" (not in the register, total since the entry was named: add it to the entry's own)`.
   That is a total as well: the next one takes the place of the one before. The
   folder and the field's name come from the project's `.claude/backlog.json`. An `entry` whose `id` has another form is
-  ignored, and the answer says so. With no `entry`, nothing is read and the answer has none of this.
+  ignored, and the answer says so. With no named entry, the progress call has no register read or `spent:` line.
 
   In the Gantt, an entry has its title, a line of phase stops, the Gantt for the phase the flow named, and up to three
   entries that come next in the backlog. The entry's cost follows the `spent:` line and appears when the previous cost is
@@ -283,6 +283,14 @@ the mod needs.
   The Gantt says when the entry is missing. An unreadable register or config, or an entry moved to
   `BACKLOG-HISTORY.md`, leaves the last good board in place.
   The finished flow keeps its board until a new flow starts. A re-plan that names the same entry keeps it.
+
+  With no entry named, the Gantt shows the session project's backlog. Up to three entries under way have their phase
+  counts and a strip of phase colors, with a count for any further entries. Up to three entries come next. Each list
+  follows priority, then register order, and leaves out blocked entries. The overview says when the flow is unlinked
+  or when there is no flow under way. Open the Gantt from the list or from an empty circuit to see it with no plan.
+  The overview uses the same five-second check while the Gantt is open and reads linked docs for the entries shown
+  under way. A temporary read failure keeps the last good overview. A missing register or open section leaves the
+  usual Gantt.
 - `mcp__savvy-progress__budget`: returns the string `budget: <compact JSON>` with the same summary, without changing
   the bar or state. Once a savvy Claude tier has a finished run, both tools add a last line,
   `estimates: <compact JSON>`: per tier its `runs`, mean `usd`, and that cost as a percent of `fiveHour` and `week`

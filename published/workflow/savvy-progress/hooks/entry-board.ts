@@ -1,14 +1,19 @@
 import type { EngineInterface } from 'claude-code'
 
-import type { EntryBoard, EntryPanel, EntryWork } from '../types'
-import { CONFIG_FILE, entryIn, entryPhases, historyHasEntry, isEntryId, nextEntriesIn, registerFile } from './backlog'
+import type { EntryBoard, EntryPanel, EntryWork, OverviewPanel } from '../types'
+import { CONFIG_FILE, entryIn, entryPhases, historyHasEntry, isEntryId, nextEntriesIn, overviewEntriesIn, overviewPhases, registerFile } from './backlog'
+import type { RegisterFile } from './backlog'
 import { spentFrom } from './spent'
 
 type EntryName = Pick<EntryWork, 'id' | 'project'>
 type NamedEntry = { id: string; phase?: string; project?: string }
 type Files = Pick<EngineInterface['fs'], 'exists' | 'stat'> & { read: (path: string) => Promise<string> }
 type FileText = { kind: 'read'; text: string } | { kind: 'missing' } | { kind: 'unreadable' }
+type ReadText = (path: string) => Promise<FileText>
 type EntryFiles = { snapshot?: EntryPanel['snapshot']; paths: string[]; before: EntryWork['before'] }
+type OverviewFiles = { snapshot?: OverviewPanel['snapshot']; paths: string[] }
+type ProjectRegister = { paths: string[] } &
+  ({ kind: 'read'; text: string; file: RegisterFile } | { kind: 'missing'; path: string } | { kind: 'unreadable' })
 
 const LOOK_EVERY_MS = 5000
 
@@ -44,17 +49,32 @@ const readText = async (read: Files['read'], path: string): Promise<FileText> =>
   }
 }
 
-async function loadEntry(id: string, previous: EntryPanel | undefined, read: (path: string) => Promise<FileText>): Promise<EntryFiles> {
+async function readRegister(read: ReadText, previous: readonly string[]): Promise<ProjectRegister> {
   const config = await read(CONFIG_FILE)
   const file = config.kind === 'unreadable' ? undefined : registerFile(config.kind === 'read' ? config.text : undefined)
-  const known = new Set([CONFIG_FILE, ...(previous?.paths ?? [])])
-  const unread: EntryWork['before'] = { unread: 'register not read' }
-  if (!file) return { paths: [...known], before: unread }
-  known.add(file.path)
+  const known = new Set([CONFIG_FILE, ...previous])
+  if (!file) return { kind: 'unreadable', paths: [...known] }
   const register = await read(file.path)
-  if (register.kind !== 'read') return { paths: [...known], before: unread }
+  known.add(file.path)
+  if (register.kind === 'missing') return { kind: 'missing', path: file.path, paths: [...known] }
+  if (register.kind === 'unreadable') return { kind: 'unreadable', paths: [...known] }
+  return { ...register, file, paths: [CONFIG_FILE, file.path] }
+}
+
+async function readDocs(docs: readonly string[], read: ReadText): Promise<Map<string, string>> {
+  const texts = new Map<string, string>()
+  await Promise.all(docs.map(async doc => {
+    const reading = await read(doc)
+    if (reading.kind === 'read') texts.set(doc, reading.text)
+  }))
+  return texts
+}
+
+async function loadEntry(id: string, previous: EntryPanel | undefined, read: ReadText): Promise<EntryFiles> {
+  const register = await readRegister(read, previous?.paths ?? [])
+  if (register.kind !== 'read') return { paths: register.paths, before: { unread: 'register not read' } }
+  const { file, paths } = register
   const entry = entryIn(register.text, id, file)
-  const paths = [CONFIG_FILE, file.path]
   if (!entry) {
     const before = { unread: 'not in the register' }
     if (previous?.snapshot.isFound) {
@@ -64,16 +84,22 @@ async function loadEntry(id: string, previous: EntryPanel | undefined, read: (pa
     }
     return { snapshot: missing(id), paths, before }
   }
-  const texts = new Map<string, string>()
-  await Promise.all(entry.docs.map(async doc => {
-    const reading = await read(doc)
-    if (reading.kind === 'read') texts.set(doc, reading.text)
-  }))
+  const texts = await readDocs(entry.docs, read)
   return {
     snapshot: { id, isFound: true, title: entry.title, phases: entryPhases(entry, texts), next: nextEntriesIn(register.text, id, file) },
     paths: [...new Set([...paths, ...entry.docs])],
     before: spentFrom(entry.spent) ?? { unread: 'its Spent not understood' },
   }
+}
+
+async function loadOverview(previous: OverviewPanel, read: ReadText): Promise<OverviewFiles> {
+  const register = await readRegister(read, previous.paths)
+  if (register.kind === 'unreadable') return { paths: register.paths }
+  if (register.kind === 'missing') return { snapshot: null, paths: [CONFIG_FILE, register.path] }
+  const entries = overviewEntriesIn(register.text, register.file)
+  const docs = [...new Set(entries.active.flatMap(({ entry }) => entry?.docs ?? []))]
+  const snapshot = entries.active.length || entries.next.length ? overviewPhases(entries, await readDocs(docs, read)) : null
+  return { snapshot, paths: [...new Set([...register.paths, ...docs])] }
 }
 
 export function readEntry({ id, project }: EntryName, previous: EntryPanel | undefined, { exists, read }: Pick<Files, 'exists' | 'read'>): Promise<EntryFiles> {
@@ -108,7 +134,9 @@ async function stampOf(stat: Files['stat'], path: string): Promise<Stamp> {
   }
 }
 
-async function changedFiles(target: EntryPanel, { stat, read }: Pick<Files, 'stat' | 'read'>, cache: Map<string, CachedFile>, isCurrent: () => boolean) {
+export type LookTarget = (EntryPanel & { kind: 'entry' }) | (OverviewPanel & { kind: 'overview' })
+
+async function changedFiles(target: LookTarget, { stat, read }: Pick<Files, 'stat' | 'read'>, cache: Map<string, CachedFile>, isCurrent: () => boolean) {
   const stamps = new Map<string, Promise<Stamp>>()
   const stamp = (path: string): Promise<Stamp> => {
     const held = stamps.get(path)
@@ -123,7 +151,7 @@ async function changedFiles(target: EntryPanel, { stat, read }: Pick<Files, 'sta
   }))
   if (!isCurrent() || (unchanged.length > 0 && unchanged.every(Boolean))) return undefined
   const texts = new Map<string, Promise<FileText>>()
-  const files = await loadEntry(target.snapshot.id, target, path => {
+  const readChanged = (path: string): Promise<FileText> => {
     const held = texts.get(path)
     if (held) return held
     const reading = (async (): Promise<FileText> => {
@@ -138,26 +166,27 @@ async function changedFiles(target: EntryPanel, { stat, read }: Pick<Files, 'sta
     })()
     texts.set(path, reading)
     return reading
-  })
+  }
+  const files = await (target.kind === 'entry' ? loadEntry(target.snapshot.id, target, readChanged) : loadOverview(target, readChanged))
   for (const path of cache.keys()) if (!files.paths.includes(path)) cache.delete(path)
   return files
 }
 
 type Look = {
   clock: () => Promise<number>
-  target: () => Promise<EntryPanel | undefined>
+  target: () => Promise<LookTarget | undefined>
   isOpen: () => Promise<boolean>
   fs: Pick<Files, 'stat' | 'read'>
-  apply: (files: EntryFiles | undefined, isCurrent: () => boolean) => Promise<void>
+  apply: (target: LookTarget, files: EntryFiles | OverviewFiles | undefined, isCurrent: () => boolean) => Promise<void>
 }
 
-export function entryWatcher() {
+export function backlogWatcher() {
   let generation = 0
   let calls = 0
   let due = 0
   let running = false
   let requested: Look | undefined
-  let cache = new Map<string, CachedFile>()
+  let cache: { project: string; files: Map<string, CachedFile> } | undefined
 
   const resume = (): void => {
     if (running || calls || !requested) return
@@ -174,18 +203,19 @@ export function entryWatcher() {
     }
     running = true
     // Keep the file stamps with the reading that actually reached the panel.
-    const started = generation, held = new Map(cache)
+    const started = generation
     const isCurrent = () => generation === started
     void (async () => {
       const at = await request.clock()
-      if (at < due || !isCurrent()) return
+      if (at < due || !isCurrent() || !await request.isOpen() || !isCurrent()) return
       const target = await request.target()
       if (!target || !isCurrent() || !await request.isOpen() || !isCurrent()) return
+      const held = new Map(cache?.project === target.project ? cache.files : undefined)
       due = at + LOOK_EVERY_MS
       const files = await changedFiles(target, request.fs, held, isCurrent)
       if (isCurrent() && await request.isOpen() && isCurrent()) {
-        await request.apply(files, isCurrent)
-        if (isCurrent()) cache = held
+        await request.apply(target, files, isCurrent)
+        if (isCurrent()) cache = { project: target.project, files: held }
       }
     })().catch(() => undefined).finally(() => {
       running = false
@@ -197,7 +227,7 @@ export function entryWatcher() {
     generation++
     requested = undefined
   }
-  const reset = (): void => { cache = new Map() }
+  const reset = (): void => { cache = undefined }
   const beginCall = (): (() => void) => {
     calls++
     generation++
@@ -209,4 +239,4 @@ export function entryWatcher() {
   return { look, cancel, reset, beginCall }
 }
 
-export type EntryWatcher = ReturnType<typeof entryWatcher>
+export type BacklogWatcher = ReturnType<typeof backlogWatcher>

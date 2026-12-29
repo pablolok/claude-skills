@@ -2,21 +2,20 @@
 // `register.mjs`); no plugin can load another's files, so this is a second, smaller reader, held to the first by
 // `register-cases.fixture.ts`. Pure: the caller reads the files.
 
-import type { EntryBoard, EntryPhase, PhaseState } from '../types'
+import type { BacklogOverview, BacklogRow, EntryPhase, PhaseState } from '../types'
 
 export const CONFIG_FILE = '.claude/backlog.json'
 const DOCS_DIR = 'docs/implementations'
 const STATUSES = ['open', 'in-progress', 'blocked'] as const
 const PRIORITIES = ['high', 'medium', 'low'] as const
-const NEXT_LIMIT = 3
+const LIST_LIMIT = 3
 
 const ENTRY_ID = /^BKLG-\d+$/
 export const isEntryId = (id: string): boolean => ENTRY_ID.test(id)
 
 type Status = typeof STATUSES[number]
-type Priority = NonNullable<NextEntries[number]['priority']>
+type Priority = NonNullable<BacklogRow['priority']>
 type Words<T> = ReadonlyArray<readonly [word: string, canonical: T]>
-export type NextEntries = Extract<EntryBoard, { isFound: true }>['next']
 export type RegisterFile = {
   path: string
   history: string
@@ -231,14 +230,33 @@ export const openEntriesIn = (register: string, file: RegisterFile): OpenEntry[]
   return entries
 }
 
-export const nextEntriesIn = (register: string, currentId: string, file: RegisterFile): NextEntries => {
-  const next: { rank: number; entry: NextEntries[number] }[] = []
-  for (const { id, title, status, priority } of openEntriesIn(register, file)) {
-    if (id === currentId || status === 'blocked') continue
+const firstEntries = (entries: readonly OpenEntry[]): BacklogRow[] => {
+  const first: { rank: number; entry: BacklogRow }[] = []
+  for (const { id, title, status, priority } of entries) {
     const rank = 2 * (priority ? PRIORITIES.indexOf(priority) : PRIORITIES.length) + Number(status !== 'in-progress')
-    const earlier = next.findIndex(candidate => rank < candidate.rank)
-    next.splice(earlier < 0 ? next.length : earlier, 0, { rank, entry: { id, title, ...(priority ? { priority } : {}) } })
-    if (next.length > NEXT_LIMIT) next.pop()
+    const earlier = first.findIndex(candidate => rank < candidate.rank)
+    first.splice(earlier < 0 ? first.length : earlier, 0, { rank, entry: { id, title, ...(priority ? { priority } : {}) } })
+    if (first.length > LIST_LIMIT) first.pop()
   }
-  return next.map(({ entry }) => entry)
+  return first.map(({ entry }) => entry)
 }
+
+export const nextEntriesIn = (register: string, currentId: string, file: RegisterFile): BacklogRow[] =>
+  firstEntries(openEntriesIn(register, file).filter(({ id, status }) => id !== currentId && status !== 'blocked'))
+
+export const overviewEntriesIn = (register: string, file: RegisterFile) => {
+  const entries = openEntriesIn(register, file)
+  const active = entries.filter(({ status }) => status === 'in-progress')
+  const shown = firstEntries(active)
+  return {
+    active: shown.map(row => ({ row, entry: entryIn(register, row.id, file) })),
+    moreActive: active.length - shown.length,
+    next: firstEntries(entries.filter(({ status }) => status !== 'in-progress' && status !== 'blocked')),
+  }
+}
+
+export const overviewPhases = ({ active, moreActive, next }: ReturnType<typeof overviewEntriesIn>, texts: ReadonlyMap<string, string>): BacklogOverview => ({
+  active: active.map(({ row, entry }) => ({ ...row, phases: entry ? entryPhases(entry, texts) : [] })),
+  moreActive,
+  next,
+})

@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.38.0] - 2026-12-29
+- with no flow under way, or a flow linked to no entry, the Gantt shows the project's backlog: up to three entries under way with their phases, and up to three that come next. It opens from an empty circuit too. Entry titles take two lines where one is not enough. A project with no register sees no change.
+
+
 ## [1.37.0] - 2026-12-29
 - the Gantt shows the backlog entry a flow works on: its phases as stops on a line, the phase under way opened into the tasks, its cost, and up to three entries that come next. The panel reads the register itself, only while the Gantt is open. With no entry the Gantt is as before.
 

@@ -20,12 +20,26 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 - **Desktop session**: [[BKLG-004]] P1 — a flow started from an entry leaves its phase, `Spent` and commit subject right, with the
   planning in `Spent`; the dashboard shows the phase under "Working on now"
 - **Real panel**: [[BKLG-004]] P2 — in a flow started from an entry the Gantt shows its phases, the one under way in the frame and
-  "Next, in the backlog"; an edit of the register shows within about five seconds; with no entry the Gantt is as before
+  "Next, in the backlog"; an edit of the register shows within about five seconds
+- **Real panel**: [[BKLG-004]] P2 — with no flow, or one with no entry, the Gantt shows what is under way and next in the backlog, and it
+  opens from an empty circuit; in a project with no register it is as before
 - **Codex run**: [[BKLG-004]] P1 — a relay's Codex has no computer use, browser or connected apps, and fewer of its commands fail
 - **Desktop session**: [[BKLG-002]] P1 — a worker whose check has not passed gets its report back, at most twice, then runs it
 - **Codex run**: [[BKLG-001]] P6 — the card of a relay shows what its Codex session did
 
 ## Open
+
+## BKLG-006 — savvy-flow and savvy-progress: a long flow works in rounds
+
+- **Status**: open — design approved by the owner on 2026-12-29; next in line, before the trial of [[BKLG-004]]
+- **Priority**: high
+- **Added**: 2026-12-29
+- **Manual**: yes (look at the rounds in the real panel, during a long flow)
+- **Architecture**: —
+- **Doc**: [spec.md](features/work-in-rounds/spec.md)
+- **Summary**: a flow that started with 4 tasks reached 36, one or two at a time, and its board 50 workers. With no limit on them
+  and no question asked, the work goes by rounds: what is found is gathered, then opened as a named group with its workers and one
+  check at the end. The panel folds each finished round to a line that opens and closes, and keeps apart what is not the flow's.
 
 ## BKLG-005 — savvy-flow and savvy-progress: failed commands told right, and fewer of them
 
@@ -43,13 +57,13 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 ## BKLG-004 — savvy-flow and savvy-progress: work from the project's backlog, when it has one
 
-- **Status**: in-progress — design approved on 2026-12-29; P1, the link, is proven in a command-line session; P2, the panel, is shipped in savvy-progress 1.37.0, to see in the real panel; P3, the trial, is next
+- **Status**: in-progress — design approved on 2026-12-29; P1, the link, is proven in a command-line session; P2, the panel, is shipped in savvy-progress 1.37.0, and its Gantt with no entry named in 1.38.0; both to see in the real panel; P3, the trial, comes after [[BKLG-006]]
 - **Priority**: medium
 - **Added**: 2026-12-28
 - **Manual**: yes (look at the panel during the trial of P3)
 - **Architecture**: —
 - **Doc**: [spec.md](features/flow-from-backlog/spec.md)
-- **Spent**: 42 min · $18.2
+- **Spent**: 58 min · $26.9
 - **Summary**: where a project uses both the `backlog` skill and savvy-flow, a flow starts from an entry, follows its phases and leaves it
   up to date, with time and cost. The panel shows the entry's phases, the one under way opened into the workers' tasks, and what comes
   next; it reads the register itself, read-only, so it costs no tokens. Without a register nothing changes.

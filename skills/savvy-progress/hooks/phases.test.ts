@@ -300,3 +300,57 @@ test('the source is the same within a minute, and its names are its own', () => 
   expect([...strangers(source, 'gt-'), ...strangers(actorsAt(0).source, 'gt-')]).toEqual([])
   expect(source.match(/<svg/g)).toHaveLength(1)
 })
+
+test('the overview uses the phase colors without picking a phase, and skips strips with no stops', () => {
+  const { source, actorsAt, alt } = without(340, { overview: {
+    active: [{ id: ENTRY.id, title: ENTRY.title, phases: PHASES }, { id: 'BKLG-002', title: 'No table', phases: [] },
+      { id: 'BKLG-006', title: 'Dropped only', phases: PHASES.filter(p => p.state === 'dropped') }],
+    moreActive: 2, next: NEXT,
+  } })
+  const texts = textsOf(source)
+  expect(texts.slice(texts.indexOf('This flow is not linked to an entry'))).toEqual([
+    'This flow is not linked to an entry', 'Under way, in the backlog', 'BKLG-001', 'Order desk', 'Phases 1 of 4 · 1 to verify',
+    'BKLG-002', 'No table', 'BKLG-006', 'Dropped only', '+2 more', 'Next, in the backlog',
+    'BKLG-004', 'Count the stock', 'high', 'BKLG-003', 'Tidy the shelves', 'low', 'BKLG-009', 'Paint the door',
+  ])
+  for (const [i, color] of ['#3aa97c', '#b79cff', '#8fc4ff', '#6f7f86'].entries()) {
+    expect(source).toContain(`<path d="M${4 * i} 0h3" stroke="${color}" stroke-width="6"/>`)
+  }
+  expect(source.match(/M\d+ 0h3/g)).toHaveLength(4)
+  expect(frameOf(source)).toBeUndefined()
+  expect(actorsAt(0).source).not.toContain('gt-halo')
+  expect(alt).toContain('BKLG-001 Order desk · BKLG-002 No table · BKLG-006 Dropped only')
+})
+
+for (const W of [240, 340, 860]) test(`at ${W} px many overview blocks leave their full count room`, () => {
+  const table = phases(120, i => i < 40 ? 'done' : i < 100 ? 'verify' : 'planned')
+  const active = [1, 2, 3].map(n => ({ id: `BKLG-00${n}`, title: 'Move the orders to the new warehouse', phases: table }))
+  for (const lang of ['en', 'it'] as const) {
+    const look = LOOKS[lang]
+    const { source, actorsAt } = gantt({
+      tasks: [], runs: [], durations: {}, lead: '', overview: { active, moreActive: 5, next: NEXT },
+    }, W, look, AT)
+    const count = lang === 'en' ? 'Phases 40 of 120 · 60 to verify' : 'Fasi 40 di 120 · 60 da verificare'
+    const labels = labelsOf(source).filter(l => l.text === count)
+    expect(labels).toHaveLength(3)
+    const strips = [...source.matchAll(/translate\(([\d.]+) [\d.]+\) scale\(([\d.e-]+) 1\)/g)]
+    expect(strips).toHaveLength(3)
+    for (const [i, [, x, scale]] of strips.entries()) {
+      expect(Number(scale)).toBeGreaterThan(0)
+      expect(Number(x) + Number(scale) * 4 * table.length).toBeLessThan(labels[i]?.x ?? 0)
+    }
+    expect(source.match(/M\d+ 0h3/g)).toHaveLength(3 * table.length)
+    expect(textsOf(source)).toContain(lang === 'en' ? '+5 more' : '+5 altre')
+    expect(troubles(source, W)).toEqual([])
+    expect(Math.max(source.length, actorsAt(0).source.length)).toBeLessThanOrEqual(SOURCE_LIMIT)
+  }
+})
+
+test('entries whose titles start alike can be told apart in a narrow panel, and nothing overlaps', () => {
+  const starts = 'orders and stock: '
+  const rows = ['the first delivery', 'a second warehouse', 'count what is left'].map((end, i) => ({ id: `BKLG-00${i + 1}`, title: starts + end }))
+  const { source } = without(340, { overview: { active: rows.map(r => ({ ...r, phases: PHASES })), moreActive: 0, next: rows } })
+  const words = textsOf(source).join(' ')
+  for (const { title } of rows) expect(words.split(title.slice(-8))).toHaveLength(3)
+  expect(troubles(source, 340)).toEqual([])
+})

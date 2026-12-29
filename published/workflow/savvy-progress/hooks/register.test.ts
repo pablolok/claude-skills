@@ -6227,15 +6227,136 @@ test('re-planning under a new title keeps the entry and the phase the new plan n
   expect(await words()).toContain('P2 Load orders')
 })
 
-test('with no named entry the open Gantt never touches the backlog files', async ($, on) => {
-  const { project, report, open, words, clock } = await entryPane($, on)
+test('with no named entry the Gantt shows the flow above the project backlog', async ($, on) => {
+  const { project, report, open, words, clock } = await entryPane($, on, {
+    [BACKLOG]: '## Open\n' + orderCard() + cardOf(OTHER.id).replace('Orders', 'Export').replace('in-progress', 'open'),
+    [ORDER_DOC]: '| **P3** Audit | 🔎 |',
+  })
+  expect(spentLines(await report(undefined, 'BKLG-012 Orders'))).toEqual([])
+  expect(project.reads).toEqual([])
+  await open()
+  expect(await words()).toEqual(expect.arrayContaining([
+    'Plan over time', 'Write it', 'This flow is not linked to an entry', 'Under way, in the backlog', 'BKLG-012', 'Phases 1 of 3 · 1 to verify', 'Next, in the backlog', 'Export',
+  ]))
+  const reads = project.reads.length
+  expect([...project.reads].sort()).toEqual([BACKLOG, ORDER_DOC].sort())
+  project.files[ORDER_DOC] = '| **P3** Audit | ✅ |'
+  project.mtimes.set(ORDER_DOC, 1)
+  await clock.advance(4999)
+  expect(await words()).toContain('Phases 1 of 3 · 1 to verify')
+  expect(project.reads).toHaveLength(reads)
+  await clock.advance(1)
+  expect(await words()).toContain('Phases 2 of 3')
+  expect(project.reads.slice(reads)).toEqual([ORDER_DOC])
+  expect(project.probes).toEqual([])
+})
+
+test('the overview reads only in the open Gantt, which an empty circuit can open', async ($, on) => {
+  const { project, open, words, clock } = await entryPane($, on, { [BACKLOG]: '## Open\n' + orderCard() })
+  const togglePane = () => $.command.run({ ...typed(''), command: 'agents-info' })
+  await togglePane()
+  await clock.advance(5000)
+  expect(project.stats).toEqual([])
+  expect(project.reads).toEqual([])
+  await pressed($, 'view')
+  await clock.advance(5000)
+  expect((await screenOf($)).labels).toEqual(expect.arrayContaining(['List view', 'Gantt']))
+  expect(project.stats).toEqual([])
+  expect(project.reads).toEqual([])
+  await open()
+  expect(await words()).toEqual(['No flow under way', 'Under way, in the backlog', 'BKLG-012', 'Orders', 'Phases 1 of 2'])
+  const stats = project.stats.length, reads = project.reads.length
+  expect(project.reads).toEqual([BACKLOG])
+  await togglePane()
+  await clock.advance(15000)
+  expect(project.stats).toHaveLength(stats)
+  expect(project.reads).toHaveLength(reads)
+})
+
+test('a named entry replaces the overview, survives finish and gives way to a new unlinked flow', async ($, on) => {
+  on('ui.focus', { plugin: '*' }, () => ({}))
+  const { report, open, words } = await entryPane($, on, { [BACKLOG]: '## Open\n' + orderCard() })
   await report()
   await open()
-  await clock.advance(15000)
+  expect(await words()).toContain('Under way, in the backlog')
+  await $.ui.focus(clicked('theme'))
+  await progress($, { entry: { id: ORDER.id } })
+  expect(await words()).toContain('Entry phases')
+  expect(await words()).not.toContain('Under way, in the backlog')
+  await progress($, { finished: true })
+  expect(await words()).toContain('Entry phases')
+  await report(undefined, 'Inventory')
+  await open()
+  expect(await words()).toEqual(expect.arrayContaining(['This flow is not linked to an entry', 'Under way, in the backlog', 'Phases 1 of 2']))
+  expect(await words()).not.toContain('Entry phases')
+})
+
+test('an overview still reading a linked doc is discarded when the flow names an entry', async ($, on) => {
+  const { project, report, open, words, clock } = await entryPane($, on, {
+    [BACKLOG]: '## Open\n' + orderCard() + '## Done\n' + cardOf(OTHER.id).replace('Orders', 'Export'),
+    [ORDER_DOC]: '| **P3** Audit | 🔎 |',
+  })
+  await report()
+  let release = () => {}
+  project.delays.set(ORDER_DOC, new Promise<void>(resolve => { release = resolve }))
+  await open()
+  expect(project.stats).toContain(ORDER_DOC)
   expect(await words()).toContain('Plan over time')
-  expect(project.reads).toEqual([])
-  expect(project.stats).toEqual([])
-  expect(project.probes).toEqual([])
+  await progress($, { entry: OTHER })
+  expect(await words()).toContain('Export')
+  release()
+  await clock.settle()
+  expect(await words()).toContain('Export')
+  expect(await words()).not.toContain('Under way, in the backlog')
+  project.files[CONFIG] = '{'
+  await report(undefined, 'Inventory')
+  await open()
+  expect(await words()).toContain('Plan over time')
+  expect(await words()).not.toContain('Under way, in the backlog')
+})
+
+test('the overview uses the project config and reads only linked docs of entries shown under way', { options: { language: 'it' } }, async ($, on) => {
+  const dir = `${ROOT}/lavori`
+  const card = (n: number, status: string) => `### BKLG-00${n} — Voce ${n}\n- **Stato**: ${status}\n- **Doc**: [Piano](p${n}.md)\n\n`
+  const active = [1, 2, 3, 4].map(n => card(n, 'in corso')).join('')
+  const { report, open, words, project } = await entryPane($, on, {
+    [CONFIG]: JSON.stringify({ docsDir: 'lavori', fieldNames: { Status: 'Stato' }, words: { open: 'Aperte' },
+      github: { statusWords: { 'in corso': 'in-progress', pronta: 'open', bloccata: 'blocked' } } }),
+    [`${dir}/BACKLOG.md`]: '## Aperte\n' + active + card(5, 'pronta') + card(6, 'bloccata'),
+    ...Object.fromEntries([1, 2, 3, 4, 5, 6].map(n => [`${dir}/p${n}.md`, '| **P1** Verifica | 🔎 |'])),
+  })
+  await report()
+  await open()
+  expect(await words()).toEqual(expect.arrayContaining([
+    'Questo flow non è legato a una voce', 'In corso, nel backlog', 'BKLG-001', 'BKLG-002', 'BKLG-003',
+    'Fasi 0 di 1 · 1 da verificare', '+1 altra', 'Poi, nel backlog', 'BKLG-005',
+  ]))
+  expect(await words()).not.toContain('BKLG-004')
+  expect(await words()).not.toContain('BKLG-006')
+  expect([...project.reads].sort()).toEqual([CONFIG, `${dir}/BACKLOG.md`, `${dir}/p1.md`, `${dir}/p2.md`, `${dir}/p3.md`].sort())
+})
+
+test('without a readable open section the Gantt keeps its usual empty drawing, and a deleted register clears the overview', async ($, on) => {
+  const { project, open, words, clock } = await entryPane($, on, {})
+  await $.command.run({ ...typed(''), command: 'agents-info' })
+  await open()
+  const today = (await screenOf($)).board
+  expect(await words()).toEqual(expect.arrayContaining(['Orchestrator', 'Nothing to show yet']))
+  project.files[BACKLOG] = orderCard()
+  await clock.advance(5000)
+  expect((await screenOf($)).board).toBe(today)
+  project.files[BACKLOG] = '## Open\n' + orderCard()
+  await clock.advance(5000)
+  const overview = (await screenOf($)).board
+  expect(await words()).toContain('Under way, in the backlog')
+  project.mtimes.set(BACKLOG, 1)
+  project.unreadable.add(BACKLOG)
+  await clock.advance(5000)
+  expect((await screenOf($)).board).toBe(overview)
+  project.unreadable.delete(BACKLOG)
+  delete project.files[BACKLOG]
+  await clock.advance(5000)
+  expect((await screenOf($)).board).toBe(today)
 })
 
 test('a spending log saved without a board leaves the Gantt as it was', async ($, on) => {

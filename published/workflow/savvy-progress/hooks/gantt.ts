@@ -1,12 +1,12 @@
 // The Gantt: the whole plan over time, a row per task, what happened solid and what is still to come dashed. Pure, as
 // the circuit: the panel hands it rows already put into words, colors and figures, and the time. When the flow works on a
 // backlog entry, the entry's own drawings go around it.
-import type { EntryBoard } from '../types'
+import type { BacklogOverview, EntryBoard } from '../types'
 import type { CircuitRun, CircuitTask, CircuitWords, RunState } from './circuit'
 import { currentOf, inOrder, isOpen, lettersOf, linksOf } from './crew'
 import { forecast } from './forecast'
 import type { Durations, Forecast, Slot } from './forecast'
-import { ENTRY_WORDS, entryCard, FRAME, frameHeading, nameOf, nextList, pathOf, phaseFrame, phaseLine } from './phases'
+import { ENTRY_WORDS, entryCard, FRAME, frameHeading, nameOf, nextList, overviewList, pathOf, phaseFrame, phaseLine } from './phases'
 import type { EntryWords } from './phases'
 import { COLOR, coversMarkup, cut, dashedBar, endingOf, entranceOf, forecastAt, HEADING, isWithinLimit, joinPixels, LABEL, lasted, layStats, MINUTE_MS, num, pill, pillWidth, rect, STAT_H, text, tick, TIME_WORDS, widthOf, wrapped } from './sketch'
 import type { Actors, Cover, Layers, SketchLook, Stat, TimeWords } from './sketch'
@@ -16,7 +16,6 @@ import type { Zone } from './zones'
 export type GanttWords = TimeWords & EntryWords & {
   overTime: string
   deliveredCount: string
-  of: (delivered: number, all: number) => string
   planEnds: string
   ended: string
   redo: string
@@ -33,13 +32,13 @@ export type GanttWords = TimeWords & EntryWords & {
 /** The Gantt's own words; the rest are the circuit's. */
 export const GANTT_WORDS: Readonly<Record<'en' | 'it', GanttWords>> = {
   en: {
-    ...TIME_WORDS.en, ...ENTRY_WORDS.en, overTime: 'Plan over time', deliveredCount: 'Delivered', of: (done, all) => `${done} of ${all}`, planEnds: 'Plan ends', ended: 'Ended',
+    ...TIME_WORDS.en, ...ENTRY_WORDS.en, overTime: 'Plan over time', deliveredCount: 'Delivered', planEnds: 'Plan ends', ended: 'Ended',
     redo: 'to do again', finishedKey: 'done', busyKey: 'under way', notStartedKey: 'not started', decidesKey: 'decides when we finish',
     late: (first, chain) => `If ${first} is late, so is the end${chain ? `: ${chain}` : ''}`,
     orderOnly: 'No times yet, only the order: they come once a task is finished', empty: 'Nothing to show yet',
   },
   it: {
-    ...TIME_WORDS.it, ...ENTRY_WORDS.it, overTime: 'Piano nel tempo', deliveredCount: 'Consegnati', of: (done, all) => `${done} di ${all}`, planEnds: 'Fine del piano', ended: 'Finito alle',
+    ...TIME_WORDS.it, ...ENTRY_WORDS.it, overTime: 'Piano nel tempo', deliveredCount: 'Consegnati', planEnds: 'Fine del piano', ended: 'Finito alle',
     redo: 'da rifare', finishedKey: 'fatto', busyKey: 'in corso', notStartedKey: 'da iniziare', decidesKey: 'decide quando finiamo',
     late: (first, chain) => `Se il ${first} tarda, tarda anche la fine${chain ? `: ${chain}` : ''}`,
     orderOnly: 'Ancora nessun tempo, solo l\'ordine: arrivano quando un compito finisce', empty: 'Ancora niente da mostrare',
@@ -55,6 +54,7 @@ export type GanttInput = {
   cost?: string
   /** The backlog entry the flow works on. */
   entry?: EntryBoard
+  overview?: BacklogOverview
 }
 
 export type GanttLook = SketchLook & { words: CircuitWords & GanttWords }
@@ -300,6 +300,8 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
   }
 
   const entry = input.entry?.isFound ? input.entry : undefined
+  const overview = input.entry ? undefined : input.overview
+  const hasWork = input.tasks.length > 0 || input.runs.length > 0
   const path = entry && pathOf(entry)
   const hasPhases = path !== undefined && path.stops.length > 0
   const inPlan = [...rows, ...folded].filter(r => r.n !== undefined)
@@ -315,7 +317,7 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
   const isBusy = rows.some(r => r.state === 'running' || r.state === 'waiting')
   const toVerify = path?.toVerify ? words.toVerify(path.toVerify) : ''
   const card = entry ? entryCard(entry, stats, toVerify, W) : leadCard(input.lead, stats, W, words)
-  if (detail.hasFigures) {
+  if (detail.hasFigures && (!overview || hasWork)) {
     if (entry) addFigure('other', isBusy, 18, EDGE + (card.height - 36) / 2, 1.2)
     else addFigure('other', isBusy, 20, EDGE + (card.height - 40) / 2, 1.5)
   }
@@ -339,16 +341,19 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
   }
   // `y` is the lowest line written, `room` the space under it when nothing comes next.
   const finish = (upper: string, y: number, room: number, zones: Zone[]): GanttDrawing => {
-    const next = entry?.next.length ? nextList(entry.next, W, y + 14, words) : undefined
-    const inner = upper + (next?.markup ?? '')
-    const height = next ? next.bottom + 13 : y + room
+    const backlog = overview && overviewList(overview, W, y, hasWork, words)
+    const below = backlog ?? (entry?.next.length ? nextList(entry.next, W, y + 14, words) : undefined)
+    const inner = upper + (below?.markup ?? '')
+    const height = below ? below.bottom + 13 : y + room
     const svgOf = (css: string, shared: string, content: string): string =>
       `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${num(height)}" viewBox="0 0 ${W} ${num(height)}" font-family="${FONT}">${css}<defs>${shared}</defs>${content}</svg>`
     const source = svgOf(`<style>${PULSE_CSS}${STILL_CSS}</style>`, hatch('gt-hatch', '#fff', .22) + arrow('gt-arrow', 7, COLOR.soft) + arrow('gt-arrow-key', 8, COLOR.gold), rect(0, 0, W, height, COLOR.board, ' rx="8"') + inner)
     const actorsAt = (gone: number): Actors => ({ height, source:
       svgOf(`${look.css}<style>${MOTION_CSS}${line?.css ?? ''}${STILL_CSS}</style>`, hatch('gt-hatch', field.ground, .2) + hatch('gt-hatch-tinted', field.tinted, .2) + [...defs.values()].join(''), actors + coversMarkup(covers, entranceOf(gone), 'gt-')) })
-    return { source, actorsAt, height, zones, alt: altOf() }
+    const alt = backlog ? [hasWork ? altOf() : '', backlog.alt].filter(Boolean).join(' · ') : altOf()
+    return { source, actorsAt, height, zones, alt }
   }
+  if (overview && !hasWork) return finish('', 0, 0, [])
   let y = frame ? frame.top + 22 : line ? line.bottom + 28 : missing ? underCard + 20 : underCard
   const heading = frame ? frameHeading(frame.phase, W, y) : { markup: text(PAD, y, cut(words.overTime, W - 2 * PAD, HEADING), HEADING), bottom: y }
   if (!counted.length) {

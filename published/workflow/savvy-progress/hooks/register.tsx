@@ -8,8 +8,8 @@ import { isChange, isCheckRun } from './check'
 import { EMPTY_TRAIL, began, ended, flowDurations, relayActionFrom, relayed, runsFrom, withSample } from './record'
 import type { Token } from './record'
 import type { CircuitDrawing, CircuitLook, CircuitRun, CircuitTask, CircuitWords } from './circuit'
-import { boardOfEntry, entryWatcher, namedEntry, panelFor, readEntry, rootPath } from './entry-board'
-import type { EntryWatcher } from './entry-board'
+import { backlogWatcher, boardOfEntry, namedEntry, panelFor, readEntry, rootPath } from './entry-board'
+import type { BacklogWatcher } from './entry-board'
 import { readsAsRecipe, saysWhyNotTools } from './fit'
 import { gantt, GANTT_WORDS } from './gantt'
 import { ENTRANCE_MS } from './sketch'
@@ -35,6 +35,7 @@ const past = atom({ plugin: 'savvy-progress', key: 'past' } as const, [])
 const lastPlan = atom({ plugin: 'savvy-progress', key: 'plan' } as const, [])
 const entryLog = atom({ plugin: 'savvy-progress', key: 'entry' } as const, null)
 const entryPanel = atom({ plugin: 'savvy-progress', key: 'entryPanel' } as const, null)
+const overviewPanel = atom({ plugin: 'savvy-progress', key: 'overviewPanel' } as const, null)
 const leadModel = atom({ plugin: 'savvy-progress', key: 'lead' } as const, null)
 const pickedView = atom({ plugin: 'savvy-progress', key: 'view' } as const, 'list')
 const opened = atom({ plugin: 'savvy-progress', key: 'opened' } as const, null)
@@ -520,15 +521,15 @@ async function remounted($: EngineInterface): Promise<void> {
   await update($, remountedAt, () => at)
 }
 
-async function openInPane($: EngineInterface, what: Opened, watcher: EntryWatcher): Promise<void> {
+async function openInPane($: EngineInterface, what: Opened, watcher: BacklogWatcher): Promise<void> {
   watcher.cancel()
   await update($, opened, () => what)
   await showPanel($, true)
-  if (what.kind === 'gantt') lookEntry($, watcher, true)
+  if (what.kind === 'gantt') lookBacklog($, watcher, true)
 }
 
 // Back to where the press was.
-async function goBack($: EngineInterface, watcher: EntryWatcher): Promise<void> {
+async function goBack($: EngineInterface, watcher: BacklogWatcher): Promise<void> {
   const what = await read($, opened)
   if (what?.kind === 'worker' && what.from === 'gantt') return openInPane($, { kind: 'gantt', at: 0 }, watcher)
   watcher.cancel()
@@ -541,7 +542,9 @@ async function openedData($: EngineInterface, what: Opened, rows: AgentRun[]): P
   const finished = rows.flatMap(a => (a.status === 'done' && a.endedAt !== undefined ? [{ title: norm(a.description), tier: tierOf(a.type), ms: Math.max(0, a.endedAt - a.startedAt) }] : []))
   const trail = what.kind === 'worker' ? (await read($, trails))[what.worker] : undefined
   const backlog = what.kind === 'gantt' ? await read($, entryPanel) : null
-  return { ...(trail ? { trail } : {}), ...(backlog ? { entry: boardOfEntry(backlog) } : {}), durations: flowDurations(await read($, runs), (await read($, recordedRuns)).tasks, finished) }
+  const overview = what.kind === 'gantt' && !backlog && !(await read($, entryLog))?.current ? (await read($, overviewPanel))?.snapshot : null
+  return { ...(trail ? { trail } : {}), ...(backlog ? { entry: boardOfEntry(backlog) } : {}), ...(overview ? { overview } : {}),
+    durations: flowDurations(await read($, runs), (await read($, recordedRuns)).tasks, finished) }
 }
 
 // The agents panel draws `shown`, a copy of the live values the tick refreshes once
@@ -555,7 +558,7 @@ async function openedData($: EngineInterface, what: Opened, rows: AgentRun[]): P
 // it outlives the reload a pick causes (the option's change restarts the plugin).
 const PICK_HOLD_MS = 5 * 60_000
 
-async function showPanel($: EngineInterface, isForced = false): Promise<void> {
+async function showPanel($: EngineInterface, isForced = false, isCurrent: () => boolean = () => true): Promise<void> {
   const since = await read($, picking)
   if (!isForced && since && (await $.clock.now()) - since < PICK_HOLD_MS) return
   const { cacheReadAt: _, statusMtimes: __, claudeCacheReadAt: ___, ...usage } = await read($, usageReadings)
@@ -564,7 +567,7 @@ async function showPanel($: EngineInterface, isForced = false): Promise<void> {
   const view: PaneView = { flow: await read($, flow), ...rows, plan: await read($, lastPlan), lead: await read($, leadModel), now: hasPlans(usage) ? await $.clock.now() : await read($, now), models: shownModels(await read($, models)), usage,
     ...(what ? { opened: { what, data: await openedData($, what, [...rows.past, ...rows.agents]) } } : {}) }
   const last = await read($, shown)
-  if (JSON.stringify(last) !== JSON.stringify(view)) await update($, shown, () => view)
+  if (JSON.stringify(last) !== JSON.stringify(view)) await update($, shown, current => isCurrent() ? view : current)
 }
 
 const dressOf = (): Dress | undefined => (theme === 'classic' ? undefined : DRESSES[theme])
@@ -2082,7 +2085,8 @@ const openedOf = (what: Opened, data: OpenedData, view: PaneView, W: number, at:
     if (what.kind === 'gantt') {
       const { claude, codex } = totals(rows, at, usage)
       const cost = claude.cost === undefined && codex.cost === undefined ? undefined : (claude.cost ?? 0) + (codex.cost ?? 0)
-      return gantt({ ...shared, lead: leadName(view.lead), ...(cost === undefined ? {} : { cost: fmtCost(cost) }), ...(data.entry ? { entry: data.entry } : {}) }, W, { ...look, words: { ...circuitWords(), ...GANTT_WORDS[lang] } }, moveAt)
+      return gantt({ ...shared, lead: leadName(view.lead), ...(cost === undefined ? {} : { cost: fmtCost(cost) }),
+        ...(data.entry ? { entry: data.entry } : {}), ...(data.overview ? { overview: data.overview } : {}) }, W, { ...look, words: { ...circuitWords(), ...GANTT_WORDS[lang] } }, moveAt)
     }
     // The run the card is about: the last one its worker started.
     const row = rows.filter(a => (a.agentId ?? a.id) === what.worker).reduce<AgentRun | undefined>((last, a) => (last && last.startedAt > a.startedAt ? last : a), undefined)
@@ -2106,7 +2110,7 @@ const ctxBar = (pct: number, width: number): string => {
 const STATUS_GLYPH: Record<string, string> = { running: '●', done: '✓', failed: '✗', planned: '◷' }
 
 // Opens the agents pane, or closes it when it is up; true when it ends up open.
-async function togglePane($: EngineInterface, watcher: EntryWatcher): Promise<boolean> {
+async function togglePane($: EngineInterface, watcher: BacklogWatcher): Promise<boolean> {
   const isOpen = (await $.ui.panes()).some(p => p.id === PANE)
   if (isOpen) {
     await remounted($)
@@ -2119,7 +2123,7 @@ async function togglePane($: EngineInterface, watcher: EntryWatcher): Promise<bo
   await update($, picking, () => 0)
   await showPanel($)
   await $.ui.open({ id: PANE, title: tr().pane })
-  lookEntry($, watcher, true)
+  lookBacklog($, watcher, true)
   return true
 }
 
@@ -2437,21 +2441,38 @@ async function entryReading($: EngineInterface, rows: AgentRun[]): Promise<Entry
   return { at: await $.clock.now(), claudeUsd: usage.spentUsd?.claude ?? 0, codexUsd, runs: rows }
 }
 
-function lookEntry($: EngineInterface, watcher: EntryWatcher, immediate = false): void {
+function lookBacklog($: EngineInterface, watcher: BacklogWatcher, immediate = false): void {
   watcher.look({
     clock: () => $.clock.now(),
-    target: async () => (await read($, entryPanel)) ?? undefined,
+    target: async () => {
+      const entry = await read($, entryPanel)
+      if (entry) return { ...entry, kind: 'entry' }
+      if ((await read($, entryLog))?.current) return undefined
+      const project = rootPath(await $.session.root())
+      const held = await read($, overviewPanel)
+      return { ...(held?.project === project ? held : { project, snapshot: null, paths: [] }), kind: 'overview' }
+    },
     isOpen: async () => (await read($, opened))?.kind === 'gantt' && (await $.ui.panes()).some(p => p.id === PANE && p.isPlaced),
     fs: { stat: path => $.fs.stat(path), read: path => $.fs.read(path) },
-    apply: async (files, isCurrent) => {
+    apply: async (target, files, isCurrent) => {
+      if (target.kind === 'overview') {
+        if (!files || 'before' in files) return
+        await update($, overviewPanel, current => {
+          if (!isCurrent()) return current
+          const next = { project: target.project, snapshot: files.snapshot === undefined ? target.snapshot : files.snapshot, paths: files.paths }
+          return JSON.stringify(current) === JSON.stringify(next) ? current : next
+        })
+        if (isCurrent()) await showPanel($, false, isCurrent)
+        return
+      }
       const work = (await read($, entryLog))?.current
       const cost = work && entryCost(settled(work, await entryReading($, [...await read($, agents), ...await read($, past)])))
       await update($, entryPanel, current => {
         if (!isCurrent() || !current) return current
-        const next = { ...current, ...(files ? { snapshot: files.snapshot ?? current.snapshot, paths: files.paths } : {}), cost: work ? cost : current.cost }
+        const next = { ...current, ...(files && 'before' in files ? { snapshot: files.snapshot ?? current.snapshot, paths: files.paths } : {}), cost: work ? cost : current.cost }
         return JSON.stringify(current) === JSON.stringify(next) ? current : next
       })
-      if (isCurrent()) await showPanel($)
+      if (isCurrent()) await showPanel($, false, isCurrent)
     },
   }, immediate)
 }
@@ -2481,7 +2502,10 @@ async function followEntry($: EngineInterface, input: ProgressInput, prev: Flow 
   if (files || (previous && !nextPanel)) resetLook()
   if (JSON.stringify(previous) !== JSON.stringify(nextPanel)) {
     await update($, entryPanel, () => nextPanel)
-    if ((await read($, opened))?.kind === 'gantt') await showPanel($, named !== undefined && previous?.phase !== nextPanel?.phase)
+    if ((await read($, opened))?.kind === 'gantt') {
+      const hadOverview = !previous && Boolean((await read($, overviewPanel))?.snapshot)
+      await showPanel($, named !== undefined && (hadOverview || previous?.phase !== nextPanel?.phase))
+    }
   }
   return [...lines, ...notice]
 }
@@ -2640,7 +2664,7 @@ export const register: Register = (on, options) => {
   // What the panel has on the screen: its width, and since when; what comes in with the card or the Gantt just opened.
   let width = { W: 0, since: 0 }
   let entering: { openedAt: number; whole: string; drawn: Actors } | undefined
-  const watcher = entryWatcher()
+  const watcher = backlogWatcher()
   on('ui.close', async ($, e, next) => {
     if (e.id === PANE) watcher.cancel()
     return next(e)
@@ -2821,7 +2845,7 @@ export const register: Register = (on, options) => {
         await refreshCodexModels($)
         await refreshClaudeUsage($)
         await refreshCodexUsage($)
-        lookEntry($, watcher)
+        lookBacklog($, watcher)
         const list = await read($, agents)
         if (list.some(a => a.status === 'running')) {
           const at = await $.clock.now()
@@ -2891,6 +2915,7 @@ export const register: Register = (on, options) => {
       // A new flow starts with a clean list; agents still running stay.
       await update($, agents, list => list.filter(a => a.status === 'running'))
       await update($, past, () => [])
+      watcher.cancel()
       await update($, opened, () => null)
       await pruneTrails($)
       await update($, recordedRuns, prev => ({ ...prev, tasks: {} }))
@@ -3521,6 +3546,7 @@ export const register: Register = (on, options) => {
       }
       const header = <Svg source={headerSvg(W, title, t, at, usage)} alt={title ? `${title}: ${summary}` : summary} width={W} height={headerHeight(title, W, usage)} />
       const openGantt = async () => openInPane($, { kind: 'gantt', at: await $.clock.now() }, watcher)
+      const ganttButton = <Button key="gantt" label={GANTT_LABEL} plain onPress={openGantt} />
       const openWorker = async (worker: string, from: null | 'gantt', origin?: { x: number; y: number }) =>
         openInPane($, { kind: 'worker', worker, from, at: await $.clock.now(), ...(origin ? { origin } : {}) }, watcher)
       const spacer = (key: string, across: number, down: number) => <Svg key={key} source={blankSvg(across, down)} alt="" width={across} height={down} />
@@ -3593,7 +3619,7 @@ export const register: Register = (on, options) => {
         return (
           <Box flexDirection="column">
             {header}
-            {controls({ more: [toggleView] })}
+            {controls({ more: drawn === 'empty' ? [toggleView, ganttButton] : [toggleView] })}
             {drawn === 'empty' ? <Text dimColor>{s.empty}</Text> : layers(drawn, { source: drawn.actors, height: drawn.height }, null)}
           </Box>
         )
@@ -3610,7 +3636,7 @@ export const register: Register = (on, options) => {
       return (
         <Box flexDirection="column">
           {header}
-          {controls({ more: [toggleView, <Button key="gantt" label={GANTT_LABEL} plain onPress={openGantt} />] })}
+          {controls({ more: [toggleView, ganttButton] })}
           {isCircuit && <Text dimColor>{s.noCircuit}</Text>}
           {isEmpty && <Text dimColor>{s.empty}</Text>}
           {running.length > 0 && section('h-run', `${s.running} · ${running.length}`)}

@@ -1,31 +1,37 @@
 // What a flow on a backlog entry shows around the Gantt: the entry's card, its phases as stops on a line, the frame of
 // the phase under way and what comes next. Pure pieces, each drawn from the height it is given; the Gantt puts them together.
-import type { EntryBoard, EntryPhase } from '../types'
+import type { BacklogOverview, BacklogRow, EntryBoard, EntryPhase } from '../types'
 import { COLOR, cut, HEADING, LABEL, layStats, num, rect, STAT_H, text, widthOf, wrapped } from './sketch'
 import type { Stat, TextLook } from './sketch'
 
 export type FoundEntry = Extract<EntryBoard, { isFound: true }>
-type NextEntry = FoundEntry['next'][number]
 
 export type EntryWords = {
   entryPhases: string
   phases: string
+  of: (done: number, all: number) => string
   phaseEnds: string
   entryCost: string
   toVerify: (count: number) => string
   nextUp: string
-  priority: Record<NonNullable<NextEntry['priority']>, string>
+  priority: Record<NonNullable<BacklogRow['priority']>, string>
   notFound: (id: string) => string
+  unlinked: string
+  underWay: string
+  noFlow: string
+  moreActive: (count: number) => string
 }
 
 export const ENTRY_WORDS: Readonly<Record<'en' | 'it', EntryWords>> = {
   en: {
-    entryPhases: 'Entry phases', phases: 'Phases', phaseEnds: 'Phase ends', entryCost: 'Entry cost', toVerify: n => `${n} to verify`,
+    entryPhases: 'Entry phases', phases: 'Phases', of: (done, all) => `${done} of ${all}`, phaseEnds: 'Phase ends', entryCost: 'Entry cost', toVerify: n => `${n} to verify`,
     nextUp: 'Next, in the backlog', priority: { high: 'high', medium: 'medium', low: 'low' }, notFound: id => `${id} is not in the backlog`,
+    unlinked: 'This flow is not linked to an entry', underWay: 'Under way, in the backlog', noFlow: 'No flow under way', moreActive: n => `+${n} more`,
   },
   it: {
-    entryPhases: 'Fasi della voce', phases: 'Fasi', phaseEnds: 'Fine fase', entryCost: 'Costo voce', toVerify: n => `${n} da verificare`,
+    entryPhases: 'Fasi della voce', phases: 'Fasi', of: (done, all) => `${done} di ${all}`, phaseEnds: 'Fine fase', entryCost: 'Costo voce', toVerify: n => `${n} da verificare`,
     nextUp: 'Poi, nel backlog', priority: { high: 'alta', medium: 'media', low: 'bassa' }, notFound: id => `${id} non è nel backlog`,
+    unlinked: 'Questo flow non è legato a una voce', underWay: 'In corso, nel backlog', noFlow: 'Nessun flow in corso', moreActive: n => (n === 1 ? '+1 altra' : `+${n} altre`),
   },
 }
 
@@ -45,7 +51,7 @@ type Stopping = EntryPhase & { state: Exclude<EntryPhase['state'], 'dropped'> }
 export type EntryPath = { stops: Stopping[]; current?: number; done: number; toVerify: number }
 
 /** The marks never say which phase is under way, only the flow does: several can be started at once. */
-export const pathOf = ({ phases, current }: FoundEntry): EntryPath => {
+export const pathOf = ({ phases, current }: Pick<FoundEntry, 'phases' | 'current'>): EntryPath => {
   const stops = phases.filter((p): p is Stopping => p.state !== 'dropped')
   const named = phases.find(p => p.name === current) ?? phases.find(p => p.name.toLowerCase() === current?.toLowerCase())
   const at = stops.findIndex(p => p === named)
@@ -84,14 +90,15 @@ const pie = (x: number, y: number, share: number): string => {
 const STOP_NAME = { size: 9.5 }
 type Stop = { mark: (x: number, y: number) => string; look: TextLook }
 const circle = (x: number, y: number, r: number, fill: string, more: string): string => `<circle cx="${num(x)}" cy="${num(y)}" r="${r}" fill="${fill}" ${more}/>`
-const RING = `stroke="${COLOR.model}" stroke-width="2"`
+const PHASE_COLOR = { done: COLOR.delivered, verify: COLOR.verify, active: COLOR.model, planned: COLOR.dashed } as const
+const RING = `stroke="${PHASE_COLOR.active}" stroke-width="2"`
 const STOPS: Readonly<Record<Stopping['state'], Stop>> = {
-  done: { look: { ...STOP_NAME, fill: COLOR.done }, mark: (x, y) => circle(x, y, 10, COLOR.delivered, '')
+  done: { look: { ...STOP_NAME, fill: COLOR.done }, mark: (x, y) => circle(x, y, 10, PHASE_COLOR.done, '')
     + `<path d="M${num(x - 4.5)} ${num(y)}l3.200 3.400 6-6.600" fill="none" stroke="#06231a" stroke-width="2"/>` },
-  verify: { look: { ...STOP_NAME, fill: COLOR.verify }, mark: (x, y) => circle(x, y, 9.5, COLOR.board, `stroke="${COLOR.verify}" stroke-width="1.800"`)
+  verify: { look: { ...STOP_NAME, fill: COLOR.verify }, mark: (x, y) => circle(x, y, 9.5, COLOR.board, `stroke="${PHASE_COLOR.verify}" stroke-width="1.800"`)
     + text(x, y + 4.5, '?', { size: 13, isBold: true, fill: COLOR.verify, end: 'middle' }) },
   active: { look: { ...STOP_NAME, fill: PALE }, mark: (x, y) => circle(x, y, DISC_R, DEEP, RING) },
-  planned: { look: { ...STOP_NAME, fill: COLOR.planned }, mark: (x, y) => circle(x, y, 9, COLOR.board, `stroke="${COLOR.dashed}" stroke-width="1.500" stroke-dasharray="3 3"`) },
+  planned: { look: { ...STOP_NAME, fill: COLOR.planned }, mark: (x, y) => circle(x, y, 9, COLOR.board, `stroke="${PHASE_COLOR.planned}" stroke-width="1.500" stroke-dasharray="3 3"`) },
 }
 
 const FOLD = { size: 10, isBold: true }
@@ -217,24 +224,90 @@ export const frameHeading = (phase: EntryPhase, W: number, y: number): { markup:
 const NEXT_SHOWN = 3
 const NEXT_TITLE = { size: 11, fill: COLOR.strong }
 const PRIORITY = { size: 10, fill: COLOR.quiet }
+const ROW_X = 34
+const ROW_GAP = 20
+const FIRST_ROW = 43
+const TITLE_LINES = 2
+const TITLE_LINE = 14
 // Below this much of a title its priority goes.
 const TITLE_ROOM = 120
 const widest = (labels: readonly string[], face: TextLook): number => labels.reduce((most, label) => Math.max(most, widthOf(label, face)), 0)
 
-/** What comes next, its divider at `y`. */
-export const nextList = (entries: readonly NextEntry[], W: number, y: number, words: EntryWords): { markup: string; bottom: number } => {
-  const rows = entries.slice(0, NEXT_SHOWN).map(({ id, title, priority }) => ({ title, id: cut(id, W * .35, ID), priority: priority ? words.priority[priority] : '' }))
+const listHeading = (heading: string, W: number, y: number): string =>
+  `<path d="M${PAD} ${num(y)}H${W - PAD}" stroke="#fff" opacity=".1"/>` + text(PAD, y + 22, cut(heading, W - 2 * PAD, HEADING), HEADING)
+
+const rowDrawings = (entries: readonly BacklogRow[], W: number, words: EntryWords) => {
+  const rows = entries.map(({ id, title, priority }) => ({ title, id: cut(id, W * .35, ID), priority: priority ? words.priority[priority] : '' }))
   const right = W - PAD
-  const titleX = 34 + widest(rows.map(r => r.id), ID) + 10
+  const titleX = ROW_X + widest(rows.map(r => r.id), ID) + 10
   const priorityW = widest(rows.map(r => r.priority), PRIORITY) + 10
   const hasPriority = right - titleX - priorityW >= TITLE_ROOM
-  const firstY = y + 43
-  return { bottom: firstY + (rows.length - 1) * 20,
-    markup: `<path d="M${PAD} ${num(y)}H${right}" stroke="#fff" opacity=".1"/>` + text(PAD, y + 22, cut(words.nextUp, W - 2 * PAD, HEADING), HEADING)
-      + rows.map(({ id, title, priority }, i) => {
-        const rowY = firstY + i * 20
-        return circle(22, rowY - 4, 3, COLOR.gold, '') + text(34, rowY, id, { ...ID, fill: COLOR.model })
-          + text(titleX, rowY, cut(title, right - titleX - (hasPriority ? priorityW : 0), NEXT_TITLE), NEXT_TITLE)
-          + (hasPriority ? text(right, rowY, priority, { ...PRIORITY, end: 'end' }) : '')
-      }).join('') }
+  return rows.map(({ id, title, priority }) => {
+    // Titles of one backlog often start alike: cut to one line they could not be told apart.
+    const lines = wrapped(title, right - titleX - (hasPriority ? priorityW : 0), TITLE_LINES, NEXT_TITLE)
+    return { extra: Math.max(0, lines.length - 1) * TITLE_LINE,
+      draw: (y: number): string => circle(22, y - 4, 3, COLOR.gold, '') + text(ROW_X, y, id, { ...ID, fill: COLOR.model })
+        + lines.map((line, i) => text(titleX, y + i * TITLE_LINE, line, NEXT_TITLE)).join('')
+        + (hasPriority ? text(right, y, priority, { ...PRIORITY, end: 'end' }) : '') }
+  })
+}
+
+/** What comes next, its divider at `y`. */
+export const nextList = (entries: readonly BacklogRow[], W: number, y: number, words: EntryWords): { markup: string; bottom: number } => {
+  let bottom = y + FIRST_ROW - ROW_GAP
+  let markup = listHeading(words.nextUp, W, y)
+  for (const { draw, extra } of rowDrawings(entries.slice(0, NEXT_SHOWN), W, words)) {
+    bottom += ROW_GAP
+    markup += draw(bottom)
+    bottom += extra
+  }
+  return { markup, bottom }
+}
+
+const STRIP_LINE = 15
+const BLOCK_PITCH = 9
+const STRIP_GAP = 8
+const SECTION_GAP = 14
+const quiet = (x: number, y: number, label: string, W: number): string => text(x, y, cut(label, W - PAD - x, LABEL), LABEL)
+
+const phaseStrip = ({ stops, done, toVerify }: EntryPath, W: number, y: number, words: EntryWords): string => {
+  const count = `${words.phases} ${words.of(done, stops.length)}` + (toVerify ? ` · ${words.toVerify(toVerify)}` : '')
+  const width = Math.min(BLOCK_PITCH * stops.length, W - PAD - ROW_X - STRIP_GAP - widthOf(count, LABEL))
+  const paths = new Map<Stopping['state'], string>()
+  // Integer positions keep even the narrowest blocks apart when the whole strip is scaled.
+  stops.forEach(({ state }, i) => { paths.set(state, (paths.get(state) ?? '') + `M${4 * i} 0h3`) })
+  const blocks = [...paths].map(([state, path]) => `<path d="${path}" stroke="${PHASE_COLOR[state]}" stroke-width="6"/>`).join('')
+  return `<g transform="translate(${ROW_X} ${num(y - 3)}) scale(${width / (4 * stops.length)} 1)">${blocks}</g>`
+    + text(ROW_X + width + STRIP_GAP, y, count, LABEL)
+}
+
+export const overviewList = ({ active, moreActive, next }: BacklogOverview, W: number, y: number, hasWork: boolean, words: EntryWords) => {
+  const note = hasWork ? words.unlinked : words.noFlow
+  let bottom = hasWork ? y + 22 : 22
+  let markup = quiet(PAD, bottom, note, W)
+  if (active.length) {
+    const top = bottom + SECTION_GAP
+    markup += listHeading(words.underWay, W, top)
+    bottom = top + FIRST_ROW - ROW_GAP
+    rowDrawings(active, W, words).forEach(({ draw, extra }, i) => {
+      bottom += ROW_GAP
+      markup += draw(bottom)
+      bottom += extra
+      const path = pathOf({ phases: active[i]?.phases ?? [] })
+      if (!path.stops.length) return
+      bottom += STRIP_LINE
+      markup += phaseStrip(path, W, bottom, words)
+    })
+    if (moreActive) {
+      bottom += ROW_GAP
+      markup += quiet(ROW_X, bottom, words.moreActive(moreActive), W)
+    }
+  }
+  if (next.length) {
+    const list = nextList(next, W, bottom + SECTION_GAP, words)
+    markup += list.markup
+    bottom = list.bottom
+  }
+  const alt = [note, ...(active.length ? [words.underWay, ...active.map(({ id, title }) => `${id} ${title}`)] : [])].join(' · ')
+  return { markup, bottom, alt }
 }

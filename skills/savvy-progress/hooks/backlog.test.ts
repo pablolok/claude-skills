@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { entryIn, entryPhases, nextEntriesIn, openEntriesIn, registerFile } from './backlog'
+import { entryIn, entryPhases, nextEntriesIn, openEntriesIn, overviewEntriesIn, overviewPhases, registerFile } from './backlog'
 import { REGISTER_CASES } from './register-cases.fixture'
 
 for (const { name, config, register, id, entry, docPaths, docTexts, phases, open } of REGISTER_CASES) {
@@ -118,4 +118,30 @@ test('a 47-row table is returned whole and in order', () => {
   const entry = entryIn(register, 'BKLG-001', defaultFile())
   if (!entry) throw new Error('Expected the entry')
   expect(entryPhases(entry)).toEqual(numbers.map(n => ({ name: `P${n}`, label: `Step ${n}`, state: 'planned' })))
+})
+
+test('the overview ranks each list, counts the extra active entries and reads phases for those shown', () => {
+  const card = (n: number, status: string, priority = '') =>
+    `### BKLG-00${n} — Entry ${n}\n- **Status**: ${status}\n- **Priority**: ${priority}\n`
+  const register = '## Open\n'
+    + card(1, 'in-progress') + card(2, 'in-progress', 'low')
+    + card(3, 'in-progress', 'medium') + card(4, 'in-progress', 'medium')
+    + card(5, 'in-progress', 'high') + '- **Doc**: [Plan](plan.md)\n\n| **P1** Draft | ✅ |\n'
+    + card(6, 'blocked', 'high') + card(7, 'unknown', 'high')
+    + card(8, 'open', 'low') + card(9, 'open', 'medium')
+    + '### BKLG-010 — Later low\n- **Priority**: low\n## Done\n### BKLG-011 — Outside\n- **Priority**: high\n'
+  const overview = overviewPhases(overviewEntriesIn(register, defaultFile()), new Map([['docs/implementations/plan.md', '| **P2** Check | 🔎 |']]))
+  expect(overview).toEqual({
+    active: [
+      { id: 'BKLG-005', title: 'Entry 5', priority: 'high', phases: [{ name: 'P1', label: 'Draft', state: 'done' }, { name: 'P2', label: 'Check', state: 'verify' }] },
+      { id: 'BKLG-003', title: 'Entry 3', priority: 'medium', phases: [] },
+      { id: 'BKLG-004', title: 'Entry 4', priority: 'medium', phases: [] },
+    ],
+    moreActive: 2,
+    next: [
+      { id: 'BKLG-007', title: 'Entry 7', priority: 'high' },
+      { id: 'BKLG-009', title: 'Entry 9', priority: 'medium' },
+      { id: 'BKLG-008', title: 'Entry 8', priority: 'low' },
+    ],
+  })
 })
