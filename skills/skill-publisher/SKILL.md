@@ -123,6 +123,13 @@ python tag_published.py --push
 
 ## 5. Roll it out
 
+- **Propose, the person chooses.** Before a roll-out, list every place that has the skill, with its version now and the
+  new one: user scope, each project's plugin, and each script a project copied with a pinned version
+  (`scripts/backlog-gate.mjs`, `scripts/mermaid.mjs`, the managed copies). `claude plugin update` never touches those
+  scripts, so they are lines of their own: look for `VERSION` in the project's `scripts/`. Move what the person picks,
+  run the project's checks and read the versions back.
+- **Never silent about what stays behind**: a place not moved is named with both versions and the reason (not picked, a
+  check that fails on the newer version, a config key an older copy refuses).
 - **This machine**: `claude plugin marketplace update pablolok-skills`, then
   `claude plugin update <skill>@pablolok-skills` (first time: `claude plugin install <skill>@pablolok-skills
   --scope user`). An open session keeps what it loaded at start: the new version is there after a restart
@@ -143,7 +150,8 @@ python tag_published.py --push
   (`extraKnownMarketplaces` + `enabledPlugins`); whoever trusts the folder in an interactive session is offered them.
   A cloud session never shows that trust dialog, so it installs none of them, and a plugin floats with the
   marketplace. A project with a copied launcher pins a version: copy the new `bootstrap/<name>.mjs` over
-  `scripts/<name>.mjs` when it should move to it, run it once, commit there.
+  `scripts/<name>.mjs`, run it once, commit there. The pin keeps a release from breaking a project's CI by surprise;
+  it is not a reason to leave the script out of the proposal.
 - **Projects on managed copies** (shared or cloud projects): the project keeps this repository's
   `bootstrap/claude-skills.mjs` as `scripts/claude-skills.mjs`, and each skill byte for byte in
   `.claude/skills/<skill>/` from its tag, listed in `.claude/claude-skills.json`. To move it to the new version, run
