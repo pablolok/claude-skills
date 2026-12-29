@@ -69,13 +69,14 @@ If the tool `mcp__savvy-progress__progress` is available, keep it current; skip 
 - `check`: on a task that changes code, the one command that proves it, exactly as its brief gives it, a few minutes long at most. The panel sends the worker's report back until it has passed after the last change, and the report ends with the outcome. Leave it out when no command proves the task;
 - each time a task is accepted in review: `done` (accepted so far); switch `phase` to `"review"` while reviewing;
 - in that same call, drop the accepted task from `tasks` and pass `total` and `done` again (`tasks` alone resets `total` to its length): an accepted task left in the list reads as "Planned", work not started. `tasks` holds only the open tasks, numbered again from 1, with `after` renumbered to match;
-- if re-planning changes the tasks: the new `title`, `tasks` and `total`, which replace the bar's plan; work not in the plan means re-planning first: the plan gate refuses a launch whose `description` is not a task title;
+- if re-planning changes the tasks: the new `tasks` and `total`, which replace the bar's plan, under the same `title` (a new title starts a new flow); work not in the plan means re-planning first: the plan gate refuses a launch whose `description` is not a task title;
 - a call that sets `tasks` answers with a routing card, given again after a compaction: re-tier each open task against it before its launch;
+- when the flow works in rounds: `round`, only if the tool's schema offers it (`references/rounds.md`);
 - when the work comes from a backlog entry: `entry`, only if the tool's schema offers it (`references/backlog.md`);
 - when the user asks to clear the panel's finished list: `clearFinished: true` (the totals stay);
 - once at close: `finished: true`.
 
-When delegating, pass the task's `title` verbatim as the Agent tool's `description` (a return round reuses it too): the panel matches runs to tasks, and to their `check`, by it, and a task whose run has another name stays "Planned" for ever. So:
+When delegating, pass the task's `title` verbatim as the Agent tool's `description` (a return reuses it too): the panel matches runs to tasks, and to their `check`, by it, and a task whose run has another name stays "Planned" for ever. So:
 - send the plan to the bar **before** the first worker starts, and copy each `description` from it character for character;
 - a task handed to a worker already running (SendMessage) carries the task's title as its `summary`;
 - a worker relaunched for the same task keeps its title; a task that changes is re-planned in the bar first.
@@ -150,6 +151,9 @@ none installed, this section does nothing** and the flow runs as the other secti
    every fresh worker pays its fixed context again and re-reads the same files, so two near-identical workers cost
    about twice one. Keep same-topic tasks apart only when they need different tiers, or are independent and long
    enough to be worth running in parallel.
+
+   **Rounds**: when a check or review finds work beyond the plan, the plan has more tasks than a glance can hold, or
+   the user gave a goal rather than a list, read `references/rounds.md` once: it orders the work until the goal is met.
 4. Present the plan to the user in a compact form: numbered tasks, tier, dependency order, and which steps run ahead of
    the listed order and why. If any reading of the request would lead to materially different work, ask before delegating. Otherwise proceed.
 
@@ -190,7 +194,7 @@ Pick the cheapest tier that will get the task right the first time. Two axes: **
 
 | Tier | Agent | Model / effort | Use for |
 |------|-------|----------------|---------|
-| Fable | `savvy-fable` | Fable / high | **Plans only** (writing a plan or a design-decision document), each launch on the user's explicit yes, recorded with `decide` (section "Models"). Hard bugs, very complex logic and design features go to Heavy unless the user explicitly asks for Fable |
+| Fable | `savvy-fable` | Fable / high | **Plans only**, each launch on the user's explicit yes, recorded with `decide` (section "Models"); other hard work goes to Heavy unless the user explicitly asks for Fable |
 | Heavy | `savvy-heavy` | Opus / xhigh | "Understand and find": unfamiliar or messy code, unclear root cause, non-obvious architecture, large contexts, anything where a wrong first approach is expensive |
 | Careful | `savvy-careful` | Opus / high | "Do it right": the approach is clear but execution is delicate. Multi-file refactors, fixes that must preserve invariants, logic with many edge cases, concurrency |
 | Medium | `savvy-medium` | Sonnet / medium, lean tools | Standard feature work, bug fixes with a known cause, changes confined to a few files with clear requirements |
@@ -205,8 +209,8 @@ Light and Medium carry **lean tools**: files, the shell and progress reporting, 
 or other connected tools). Most of a fresh worker's fixed context is the listing of every tool and skill it may call:
 lean, it starts at a fraction of that, and the cheaper model halves what is left. A task that needs a skill or the
 web goes to Careful or above, or its brief states the rule it needs in a few lines; a task that needs a connected
-tool (an MCP server, an app the session drives) follows section "Connected tools". While the session has quality
-skills, a task that writes code leaves Light and Medium unless it is purely mechanical (section "Quality skills").
+tool (an MCP server, an app the session drives) follows section "Connected tools". With quality skills in the
+session, only purely mechanical code stays on Light and Medium (section "Quality skills").
 
 Heuristics:
 - Uncertain between two tiers → take the higher one. Exception: never up to Fable or Codex Astra (section "Models").
@@ -232,7 +236,7 @@ Long repetitive execution (many rounds toward known targets) gains the most from
 Codex is **allowed** for this work: the user asked for it, set it as their standing default (balancing the
 families), or said yes in this flow; never on your own.
 - **Pick the intensity like a Claude tier**, the cheapest that gets it right: Luna for mechanical work, Terra for
-  standard work, Sol for delicate or unfamiliar work and for second opinions, Astra for plans only, each launch on the user's yes. The
+  standard work, Sol for delicate or unfamiliar work and for second opinions, Astra for plans only. The
   relay picks the newest model of its family from Codex's own model list and sets the effort; a brief names a model
   or an effort only when the user asked for one. A brief may allow a same-family fallback model: on a retryable
   capacity error (HTTP 503) the relay then runs the next model of its family; without it, the relay returns the error.
@@ -250,7 +254,7 @@ families), or said yes in this flow; never on your own.
   `.agents/skills` (and its own user folder) by itself; a skill from `.claude/skills`, a user folder or a plugin
   reaches it only when the brief names its `SKILL.md` by absolute path ("Before starting, read and follow …"), and so
   does a `CLAUDE.md` the task depends on. Named that way, Codex follows it; left out, it is silently ignored.
-- Its report ends with the Codex plan usage when the logs show it (the 5-hour and weekly windows). Pass it on in your close report.
+- Its report ends with the Codex plan usage when the logs show it (5-hour and weekly), for your close report.
 - Its work gets the same adversarial review as any other tier.
 - **Codex has its own connected tools.** It reaches an MCP server only when the Codex CLI's own configuration
   declares it (`codex mcp list` shows it enabled), whatever the Claude session has. Check before routing a
@@ -299,13 +303,12 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
 ## 4. Delegate
 
 - Use the Agent tool with `subagent_type` = the tier agent name exactly as the Agent tool lists it (`savvy-careful` or `savvy-flow:savvy-careful`). Small tasks of one topic run in sequence through that topic's worker;
-  independent tasks of different topics run in parallel, each in its own worktree when it writes, and are integrated in
-  the stated order (section 1).
+  independent tasks of different topics run in parallel, as section 1 says.
 - **Pace the costly tiers against the plan's rolling usage windows.** Before starting or resuming a long worker at
   Fable, Heavy or Careful (Codex Sol or Astra for Codex's own windows), read the `budget` summary returned by the
   progress tool; its read-only `budget` tool can refresh your view without changing the bar. Its `estimates` line,
   once a tier has finished runs, gives what one run of that tier has cost as a share of each Claude window. For a
-  family with any `ask` verdict (only a family the user set to `within`: `pace` is the default), ask the user before starting or resuming long work on it, giving the projection
+  family with any `ask` verdict (only a family the user set to `within`), ask the user before starting or resuming long work on it, giving the projection
   (percent at reset or when it runs out), the reset and that estimate; the Agent tool refuses those tiers until the
   answer is recorded. On a yes, record it with the `decide` tool, quoting their words (it holds until the family's
   next reset; `/savvy-budget <family> once` is the user's own way); never record a yes they did not give: a yes is the user's reply to THIS block, never an earlier sentence, and the tool refuses words said before the gate's refusal. Otherwise
@@ -319,7 +322,7 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
   asked. If they set `within` and later
   say work should go on inside the budget without being asked, record their words with `decide` (family and
   `policy: "pace"`, quoted like any yes). A stored policy holds until the user changes it. The gate stops refusing costly
-  tiers for the budget (the Fable and Astra gate is unchanged: each launch still needs its own yes). Keep every family's
+  tiers for the budget (the Fable and Astra gate stays). Keep every family's
   5-hour and weekly projection at or under 100 %, the week aimed at 90-100 % at its reset, by yourself:
   - read the summary at every worker return; a `retier` verdict carries an `advice`, act on it before the next launch;
   - at every read, list the open tasks with no unmet dependency. When a family nears or projects over its cap and
@@ -352,7 +355,7 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
   `budget` tool again; a passed reset reads `used: 0` with `resetsAt: null`.
 - **A week projected past its limit is the scarcer budget**, even under `full`: a short window comes back in hours,
   the week in days. While it lasts, take that family's legwork one tier down (Careful work to Medium with a precise
-  brief, Medium to Light), and ask before every Fable or Codex Astra task, whatever was said for the short window (those tiers are plans only in any case).
+  brief, Medium to Light), and ask before every Fable or Codex Astra task, whatever was said for the short window.
   When the Claude week is the one running out and Codex is allowed (section 3) with room in its own week, move
   self-contained tasks there (Terra or Sol at their usual sizes); not allowed, it stays out: the start question was
   the one ask (section 0).
@@ -375,7 +378,7 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
   inputs, run a cheap preflight (one command, or a Light or Medium worker): the input files against the recipe's own
   rules, the target records against the known constraints of the tool or app (required fields, states,
   permissions). The brief carries the preflight's result; its questions go to the user first, all together.
-- A task that drives a connected tool (an MCP server, an app) is routed and briefed by section "Connected tools".
+- Section "Connected tools" routes and briefs a connected-tool task.
 - **A piece that reuses another piece's scripts works on copies.** The brief tells the worker to copy them into its
   own work folder, repoint every output there, and make its runner refuse to run when a module loads from outside
   that folder: a script run from where it lives writes to its own output paths, over the other piece's results.
@@ -501,7 +504,9 @@ For each returned task:
    - **Return** to the same or a higher tier with a precise list of defects (not a re-explanation of the task);
    - **Escalate**: take over only for design fixes or one-line corrections where a round trip would cost more than the fix.
 
-Cap at two return rounds per task; after that, re-plan or ask the user.
+Cap at two returns per task; after that, re-plan or ask the user.
+
+A finding beyond the returned task goes to the list, not to a new task (`references/rounds.md`).
 
 ## 6. Close
 
@@ -512,9 +517,8 @@ take what the workers' worktrees hold that is still needed, then remove every wo
 not left for the end: the user reads every leftover branch in their git client as work still open. Removing it also
 ends that worker — it can no longer be resumed — so give its topic's next task to a fresh worker from the start.
 
-When the session has quality skills, your own commits went through the diff review and the final tree goes through
-the verification gates before the report (section "Quality skills"); the report says which skills the workers and
-you applied.
+With quality skills in the session, the final tree goes through the verification gates first (section "Quality
+skills"); the report says which skills the workers and you applied.
 
 When the work came from a backlog entry, `finished: true` comes first, then the register's last edit, then the report (`references/backlog.md`).
 
@@ -549,7 +553,7 @@ choice needs and nothing more, once, when the theme is chosen or changes:
   roles: Fable the rare one, Heavy who digs and finds, Careful the delicate work, Medium the everyday work, Light the
   fast one.
 - A review verdict carries its mark: accepted, returned (with its defects), escalated.
-- The progress bar's `title` starts with your mark, the same on every call (a new title starts a new flow).
+- The progress bar's `title` starts with your mark, the same on every call.
 - The close report opens with your mark and ends with the theme's closing line, in the session's language.
 - `all-souls` is sober: a calm tone, no exclamation marks, and its marks only where these rules put them.
 

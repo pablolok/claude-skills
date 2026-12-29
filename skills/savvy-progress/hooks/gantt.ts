@@ -422,7 +422,7 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
     const isTinted = isTintedAt(i)
     if (isTinted) body += rect(field.edge, y0 - 4, W - 2 * field.edge, ROW_H, '#fff', ' rx="4" opacity=".028"')
     covers.push({ x: left - 2, y: y0 - 4, w: W - field.edge - left + 2, h: ROW_H, fill: isTinted ? field.tinted : field.ground, delay: .1 + i * .07, isWipe: true })
-    if (r.run) zones.push({ key: r.n ? `task:${r.n}` : `outside:${r.run.key}`, worker: r.run.worker, label: `${r.letter}: ${r.title}`, x: field.edge, y: y0 - 4, w: W - 2 * field.edge, h: ROW_H })
+    if (r.run) zones.push({ key: r.n ? `task:${r.n}` : `outside:${r.run.key}`, opens: 'worker', worker: r.run.worker, label: `${r.letter}: ${r.title}`, x: field.edge, y: y0 - 4, w: W - 2 * field.edge, h: ROW_H })
   })
   if (detail.hasWires) {
     const byNumber = new Map(shown.map(r => [r.n, r]))

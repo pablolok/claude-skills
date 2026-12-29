@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.39.0] - 2026-12-29
+- the circuit shows a long flow in rounds: progress takes an optional round, each round is a line that a press opens and closes, and the last one is open. What runs after the flow is finished is under a line of its own, out of the flow's cost, tokens and time. The time shown is the time with at least one worker at work. A task given back says attempt 2 instead of round 2.
+
+
 ## [1.38.0] - 2026-12-29
 - with no flow under way, or a flow linked to no entry, the Gantt shows the project's backlog: up to three entries under way with their phases, and up to three that come next. It opens from an empty circuit too. Entry titles take two lines where one is not enough. A project with no register sees no change.
 

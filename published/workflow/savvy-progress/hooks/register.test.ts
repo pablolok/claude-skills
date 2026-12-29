@@ -2,7 +2,7 @@ import type { AgentInfo, CommandRunInput, ConfigSetInput, EngineInterface, On, S
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import type { AgentRun, Flow, PastRun, PlannedTask, PlanUsage, Trail, UsageReadings } from '../types'
+import type { AgentRun, Flow, FlowCourse, PastRun, PlannedTask, PlanUsage, Trail, UsageReadings } from '../types'
 import { budgetGate, budgetSummary, fitGate, planGate, clearFinished, decideBudget, projectPlanWindow, recordPlanUsage, tierEstimates, topTierGate, userWordsOf } from './register'
 import { textsOf } from './drawings.fixture'
 import { activityOf, isCountLeftOpen, textWidth, planTile, formatPlanReset, claudePlanUsage, codexCostOf, codexPlanFrom, codexRun, codexStatusFrom, codexModelName, codexModelsFrom, costOf, figureSvg, fmtTokens, learnClaudeModels, plannedModel, planUsageText, progressOf, runModel, themeNamed, totals, windowOf } from './register'
@@ -6415,4 +6415,341 @@ test('one slow look runs at a time and its result is discarded after another ent
   await clock.settle()
   expect(await words()).toContain('Export')
   expect(await words()).not.toContain('BKLG-012')
+})
+
+// ---------------------------------------------------------------------------
+// Rounds, and what runs outside the flow.
+
+// A session at minute 0, not started, so that no tick runs: `at` moves to a minute, with the runs that are there.
+const roundFlow = (on: On) => {
+  const { state, clock } = engine(on, { infos: [] }, 0)
+  const at = async (minute: number, rows?: AgentRun[]): Promise<void> => {
+    await clock.set(minute * MINUTE)
+    if (rows) state.seed(AGENTS, rows)
+  }
+  const inRounds = () => state.plan().map(t => [t.title, t.flowRound])
+  const names = () => (state.valueOf('course') as FlowCourse).rounds.map(r => r.name)
+  const movedLines = (answer: string): string[] => answer.split('\n').filter(line => /^(moved|spostati)/.test(line))
+  return { state, clock, at, inRounds, names, movedLines }
+}
+const light = (...titles: string[]) => titles.map(title => ({ title, tier: 'light' }))
+const ranOn = (title: string, from: number, to: number, over: Partial<AgentRun> = {}): AgentRun => worked(title, from, to, { description: title, costUsd: 1, tokens: 1000, ...over })
+// The figures as the terminal writes them: `≈ Claude $2.00, Claude 2k tokens, 10:00`.
+const summaryOf = async ($: Engine): Promise<string> => /≈ Claude [^"]*/.exec((await panelOf($)).terminal)?.[0] ?? ''
+
+test('the round field costs every session little', async ($, on) => {
+  const { registered } = engine(on, { infos: [] })
+  await start($)
+  const { round } = (registered.find(t => t.name === 'progress')?.inputSchema as { properties: Record<string, { type: string; description: string }> }).properties
+  expect(round?.type).toBe('string')
+  expect(round?.description.length).toBeLessThanOrEqual(160)
+})
+
+test('a flow that sends no round stores its tasks as it always did', async ($, on) => {
+  const { state } = roundFlow(on)
+  await progress($, { title: 'Orders', tasks: light('A', 'B') })
+  expect(state.plan()).toEqual([{ title: 'A', tier: 'light', after: [] }, { title: 'B', tier: 'light', after: [] }])
+  expect(state.valueOf('course')).toEqual({ rounds: [] })
+})
+
+test('tasks belong to the round their call names, and with none to the one under way', async ($, on) => {
+  const { at, inRounds, names } = roundFlow(on)
+  await progress($, { title: 'Orders', round: 'Forms', tasks: light('A') })
+  await at(5, [ranOn('A', 0, 5)])
+  await progress($, { round: 'Areas' })
+  await progress($, { tasks: light('B') })
+  expect(names()).toEqual(['Forms', 'Areas'])
+  expect(inRounds()).toEqual([['A', 1], ['B', 2]])
+})
+
+test('the first round of a flow that has tasks comes after them', async ($, on) => {
+  const { at, inRounds, names } = roundFlow(on)
+  await progress($, { title: 'Orders', tasks: light('A') })
+  await at(5, [ranOn('A', 0, 5)])
+  await progress($, { round: 'Areas', tasks: light('B') })
+  expect(names()).toEqual([undefined, 'Areas'])
+  expect(inRounds()).toEqual([['A', undefined], ['B', 2]])
+})
+
+test('the name of a closed round opens a new one, the one under way does not', async ($, on) => {
+  const { names } = roundFlow(on)
+  await progress($, { title: 'Orders', round: 'Forms' })
+  await progress($, { round: ' forms ' })
+  await progress($, { round: 'Areas' })
+  await progress($, { round: 'Forms' })
+  expect(names()).toEqual(['Forms', 'Areas', 'Forms'])
+})
+
+test('a blank round, or one that is no text, changes nothing and is no error', async ($, on) => {
+  const { names } = roundFlow(on)
+  await progress($, { title: 'Orders', round: 'Forms' })
+  for (const round of ['  ', 7]) expect(await progress($, { round })).toMatch(/^ok: /)
+  expect(names()).toEqual(['Forms'])
+})
+
+test('a call that opens a round and gives no total adds its tasks to those done', async ($, on) => {
+  const { state } = roundFlow(on)
+  await progress($, { title: 'Orders', round: 'Forms', tasks: light('A', 'B') })
+  expect(state.flow()).toMatchObject({ total: 2, done: 0 })
+  await progress($, { done: 2, round: 'Areas', tasks: light('C', 'D', 'E') })
+  expect(state.flow()).toMatchObject({ total: 5, done: 2 })
+})
+
+test('the total is as it was for a call that gives one, opens no round, or opens one with no tasks', async ($, on) => {
+  const { state } = roundFlow(on)
+  await progress($, { title: 'Orders', round: 'Forms', total: 7, done: 2, tasks: light('A') })
+  expect(state.flow()?.total).toBe(7)
+  await progress($, { round: 'Areas' })
+  expect(state.flow()?.total).toBe(7)
+  await progress($, { round: 'Areas', tasks: light('B', 'C', 'D') })
+  expect(state.flow()).toMatchObject({ total: 3, done: 2 })
+})
+
+test('a task with runs sent again in a later round goes there with its links, and the answer says which round it left', async ($, on) => {
+  const { state, at, inRounds, movedLines } = roundFlow(on)
+  await progress($, { title: 'Orders', round: 'Forms', tasks: [...light('A'), { title: 'B', tier: 'light', after: [1] }] })
+  await at(5, [ranOn('A', 0, 5), ranOn('B', 0, 5)])
+  const answer = await progress($, { round: 'Areas', tasks: [...light('B'), { title: 'C', tier: 'light', after: [1] }] })
+  expect(movedLines(answer)).toEqual(['moved to this round with their runs: "B" (from round 1, Forms)'])
+  expect(inRounds()).toEqual([['A', 1], ['B', 2], ['C', 2]])
+  expect(state.plan().map(t => t.after)).toEqual([[], [1], [2]])
+  // Sent once more in the same round it has not moved.
+  expect(movedLines(await progress($, { tasks: light('B') }))).toEqual([])
+})
+
+test('a task nobody started changes round without a word', async ($, on) => {
+  const { inRounds, movedLines } = roundFlow(on)
+  await progress($, { title: 'Orders', round: 'Forms', tasks: light('A') })
+  expect(movedLines(await progress($, { round: 'Areas', tasks: light('A') }))).toEqual([])
+  expect(inRounds()).toEqual([['A', 2]])
+})
+
+test('the answer names a round left that had no name, in the language of the panel', { options: { language: 'it' } }, async ($, on) => {
+  const { state } = engine(on, { infos: [] })
+  await start($)
+  await progress($, { title: 'Ordini', tasks: light('A') })
+  state.seed(AGENTS, [ranOn('A', 0, 0)])
+  expect(await progress($, { round: 'Aree', tasks: light('A') })).toContain('\nspostati in questo giro con le loro esecuzioni: "A" (dal giro 1)\n')
+})
+
+test('a new flow starts with no rounds, by a new title or by the same one after the end', async ($, on) => {
+  const { state, at, names, inRounds } = roundFlow(on)
+  await progress($, { title: 'Orders', round: 'Forms', tasks: light('A') })
+  await progress($, { title: 'Invoices', tasks: light('B') })
+  expect([names(), inRounds()]).toEqual([[], [['B', undefined]]])
+  await progress($, { round: 'Areas', finished: true })
+  await at(5)
+  await progress($, { title: 'Invoices', tasks: light('C') })
+  expect(state.valueOf('course')).toEqual({ rounds: [] })
+  expect(inRounds()).toEqual([['C', undefined]])
+})
+
+test('a flow taken up after its end with no title keeps its tasks, no longer in the rounds it had', async ($, on) => {
+  const { state, at, names, inRounds } = roundFlow(on)
+  await progress($, { title: 'Orders', round: 'Forms', tasks: light('A') })
+  await at(5, [ranOn('A', 0, 5)])
+  await progress($, { round: 'Areas', tasks: light('B') })
+  await at(9, [ranOn('A', 0, 5), ranOn('B', 5, 9)])
+  await progress($, { finished: true })
+  await progress($, { round: 'More' })
+  expect(names()).toEqual([undefined, 'More'])
+  expect(inRounds()).toEqual([['A', undefined], ['B', undefined]])
+  expect(state.valueOf('course')).not.toHaveProperty('finishedAt')
+})
+
+test('state an earlier version saved reads as a flow with no rounds, and its first name is round 2', async ($, on) => {
+  const { state } = engine(on, { infos: [] })
+  state.seed(FLOW, THREE_TASKS)
+  state.seed('plan', TASKS)
+  state.seed(AGENTS, [run('w1', FIRST_DONE)])
+  state.seed('shown', { flow: THREE_TASKS, agents: [run('w1', FIRST_DONE)], plan: TASKS, now: 10_000 })
+  await start($)
+  expect(await summaryOf($)).toBe('≈ Claude $2.40, Claude 1k tokens, 0:04')
+  await progress($, { round: 'Areas', tasks: light('New') })
+  expect((state.valueOf('course') as FlowCourse).rounds.map(r => r.name)).toEqual([undefined, 'Areas'])
+  expect(state.plan().map(t => [t.title, t.flowRound])).toEqual([['API orders', undefined], ['New', 2]])
+})
+
+test('the rounds and the end outlive a reload', async ($, on) => {
+  const { state } = engine(on, { infos: [] })
+  await progress($, { title: 'Orders', round: 'Forms', tasks: light('A') })
+  await progress($, { finished: true })
+  const before = state.valueOf('course')
+  await start($)
+  expect(state.flow()).toBeNull()
+  expect(state.valueOf('course')).toEqual(before)
+  expect(before).toMatchObject({ rounds: [{ name: 'Forms' }], finishedAt: 10_000 })
+})
+
+// Two days of a flow: ten minutes one day, five the next.
+const TWO_DAYS = [ranOn('A', 0, 10), ranOn('B', 1440, 1445)]
+
+test('the time is the time at work: the night between two days is not in it', async ($, on) => {
+  const { at } = roundFlow(on)
+  await progress($, { title: 'Orders', tasks: light('A', 'B') })
+  await at(1445, TWO_DAYS)
+  expect(await summaryOf($)).toBe('≈ Claude $2.00, Claude 2k tokens, 15:00')
+})
+
+const LOOK_UP = ranOn('Where is it', 1500, 1530, { type: 'Explore', costUsd: 5 })
+for (const [name, afterwards] of Object.entries<Record<string, unknown>[]>({
+  'with nothing said after it': [], 'closed a second time after them': [{ finished: true }], 'its list cleared after them': [{ clearFinished: true }],
+})) test(`a look-up after the end changes neither the flow's cost, tokens nor time: ${name}`, async ($, on) => {
+  const { at } = roundFlow(on)
+  await progress($, { title: 'Orders', tasks: light('A', 'B') })
+  await at(1445, TWO_DAYS)
+  await progress($, { finished: true, done: 2 })
+  await at(1530, [...TWO_DAYS, LOOK_UP])
+  for (const input of afterwards) await progress($, input)
+  expect(await summaryOf($)).toBe('≈ Claude $2.00, Claude 2k tokens, 15:00')
+})
+
+test('the desktop header, the compact panel and the Gantt leave a look-up out too', async ($, on) => {
+  const { state, at } = roundFlow(on)
+  await progress($, { title: 'Orders', tasks: light('A', 'B') })
+  await at(1445, TWO_DAYS)
+  await progress($, { finished: true })
+  await at(1530, [...TWO_DAYS, LOOK_UP])
+  expect((await headerOf($)).source).toContain('>Claude $2.00</text>')
+  expect((await headerOf($)).source).toContain('>15:00</text>')
+  state.seed('panel', { isCompact: true, isDoneCollapsed: false, autoOpenedFor: '' })
+  expect((await headerOf($)).source).toContain('$2.00')
+  expect((await headerOf($)).source).not.toContain('$7.00')
+  state.seed('panel', { isCompact: false, isDoneCollapsed: false, autoOpenedFor: '' })
+  await pressed($, 'gantt')
+  const words = textsOf((await screenOf($)).board).join('\n')
+  expect(words).toContain('$2.00')
+  expect(words).not.toContain('$7.00')
+})
+
+test('a run under way at the end, and a finished task taken up again after it, are the flow\'s', async ($, on) => {
+  const { at } = roundFlow(on)
+  await progress($, { title: 'Orders', tasks: light('A') })
+  await at(20, [ranOn('A', 0, 10)])
+  await progress($, { finished: true })
+  await at(60, [ranOn('A', 0, 10), ranOn('Last look', 15, 25), ranOn('a', 40, 45, { id: 'again', agentId: 'again' })])
+  expect(await summaryOf($)).toBe('≈ Claude $3.00, Claude 3k tokens, 25:00')
+})
+
+test('with runs only outside the flow the header gives theirs', async ($, on) => {
+  const { at } = roundFlow(on)
+  await progress($, { title: 'Orders' })
+  await progress($, { finished: true })
+  await at(1530, [LOOK_UP])
+  expect(await summaryOf($)).toBe('≈ Claude $5.00, Claude 1k tokens, 30:00')
+})
+
+for (const [language, words] of Object.entries({ en: ['attempt 2', 'another attempt: A'], it: ['tentativo 2', 'altro tentativo: A'] })) test(`a task given back is an attempt, never a round, in the list, the terminal, the chip and the letter (${language})`, { options: { language, theme: 'classic' } }, async ($, on) => {
+  const { state } = await working($, on, { tasks: light('A'), rows: [run('w2', { description: 'A', round: 2 })] })
+  const { rows, terminal } = await panelOf($)
+  expect(rows[0]).toContain(words[0])
+  expect(terminal).toContain(words[0])
+  state.seed('view', 'circuit')
+  const { circuit } = await paneOf($)
+  for (const word of words) expect(circuit).toContain(word)
+  expect(`${rows[0]}${terminal}${circuit}`).not.toMatch(/\b(round|giro) \d/)
+})
+
+// ---------------------------------------------------------------------------
+// The circuit's lines: a round, or what ran outside the flow, opened and closed by a press.
+
+const titlesIn = (source: string): string[] => [...source.matchAll(/<g class="chip".*?<!--chip-->/g)].map(([g]) => ['A', 'B', 'C', 'D', 'Where is it'].find(t => new RegExp(`>(?:\\d+\\. )?${t}<`).test(g)) ?? '')
+const LINE_LABEL = /^(Open|Close|Apri|Chiudi) /
+/** The circuit's chips, and what its lines say when pressed. */
+const linesShown = async ($: Engine) => {
+  const { circuit, buttons } = await paneOf($)
+  return { chips: titlesIn(circuit), lines: buttons.filter(b => LINE_LABEL.test(b)) }
+}
+// Two rounds, A and B in the first and C in the second, under way at minute 20.
+const inTwoRounds = async ($: Engine, on: On) => {
+  const flowing = roundFlow(on)
+  flowing.state.seed('view', 'circuit')
+  await progress($, { title: 'Orders', round: 'Forms', tasks: light('A', 'B') })
+  await flowing.at(10, [ranOn('A', 0, 5), ranOn('B', 0, 10)])
+  await progress($, { round: 'Areas', tasks: light('C') })
+  await flowing.at(20, [ranOn('A', 0, 5), ranOn('B', 0, 10), ranOn('C', 10, 15)])
+  return flowing
+}
+
+test('a press opens a folded round, another closes it, and the one under way can be closed too', async ($, on) => {
+  await inTwoRounds($, on)
+  expect(await linesShown($)).toEqual({ chips: ['C'], lines: ['Open round 1: Forms', 'Close round 2: Areas'] })
+  await pressLabel($, 'Open round 1: Forms')
+  expect(await linesShown($)).toEqual({ chips: ['A', 'B', 'C'], lines: ['Close round 1: Forms', 'Close round 2: Areas'] })
+  await pressLabel($, 'Close round 1: Forms')
+  await pressLabel($, 'Close round 2: Areas')
+  expect(await linesShown($)).toEqual({ chips: [], lines: ['Open round 1: Forms', 'Open round 2: Areas'] })
+})
+
+test('a round opened by hand is still open after a redraw and once the next round starts; the one before it folds', async ($, on) => {
+  const { state, at } = await inTwoRounds($, on)
+  await pressLabel($, 'Open round 1: Forms')
+  state.seed('shown', null)
+  await at(25)
+  expect((await linesShown($)).chips).toEqual(['A', 'B', 'C'])
+  await progress($, { round: 'Errors', tasks: light('D') })
+  expect(await linesShown($)).toEqual({ chips: ['A', 'B', 'D'], lines: ['Close round 1: Forms', 'Open round 2: Areas', 'Close round 3: Errors'] })
+})
+
+test('a press shows at once while the panel still draws its copy, and is kept through a reload', async ($, on) => {
+  const { state } = await inTwoRounds($, on)
+  state.seed('shown', { flow: state.flow(), agents: state.agents(), past: [], plan: state.plan(), course: state.valueOf('course'), now: 20 * MINUTE })
+  await pressLabel($, 'Open round 1: Forms')
+  expect((await linesShown($)).chips).toEqual(['A', 'B', 'C'])
+  const kept = state.valueOf('linePresses')
+  await start($)
+  expect(state.valueOf('linePresses')).toEqual(kept)
+})
+
+for (const [name, calls] of Object.entries<Record<string, unknown>[]>({
+  'a new flow': [{ title: 'Invoices', round: 'Forms', tasks: light('A', 'B') }],
+  'the flow taken up again after its end': [{ finished: true }, { tasks: light('A', 'B') }],
+})) test(`${name} forgets what was opened and closed by hand`, async ($, on) => {
+  const { state } = await inTwoRounds($, on)
+  await pressLabel($, 'Open round 1: Forms')
+  expect(state.valueOf('linePresses')).toHaveLength(1)
+  for (const input of calls) await progress($, input)
+  expect(state.valueOf('linePresses')).toEqual([])
+})
+
+test('what ran outside the flow is a line with its agents and their cost, that a press opens', { options: { language: 'it', theme: 'classic' } }, async ($, on) => {
+  // Started, for the language: the clock stands still, or it would tick through a day.
+  const { state } = engine(on, { infos: [] }, 5 * MINUTE)
+  await start($)
+  state.seed('view', 'circuit')
+  await progress($, { title: 'Ordini', tasks: light('A') })
+  await progress($, { finished: true, done: 1 })
+  state.seed(AGENTS, [ranOn('A', 0, 5), LOOK_UP])
+  state.seed('shown', null)
+  expect(await linesShown($)).toEqual({ chips: ['A'], lines: ['Apri ciò che è fuori dal flow'] })
+  const { circuit } = await paneOf($)
+  expect(circuit).toContain('>1 agente · $5.00<')
+  expect(circuit).toContain('>1/1 consegnato · 1 worker<')
+  await pressLabel($, 'Apri ciò che è fuori dal flow')
+  expect(await linesShown($)).toEqual({ chips: ['A', 'Where is it'], lines: ['Chiudi ciò che è fuori dal flow'] })
+})
+
+test('a chip of a round opened by hand opens its worker\'s card, and Back finds the round open', async ($, on) => {
+  const { state } = await inTwoRounds($, on)
+  await pressLabel($, 'Open round 1: Forms')
+  await pressLabel($, 'A: A')
+  expect(state.valueOf('opened')).toMatchObject({ kind: 'worker' })
+  await pressed($, 'back')
+  expect((await linesShown($)).chips).toEqual(['A', 'B', 'C'])
+})
+
+test('a round that opens folds the one before with a movement; a press moves nothing', async ($, on) => {
+  const { at } = await inTwoRounds($, on)
+  await progress($, { round: 'Errors', tasks: light('D') })
+  await at(20.1)
+  expect((await paneOf($)).actors?.source).toContain('class="sv-fold"')
+  await pressLabel($, 'Open round 1: Forms')
+  expect((await paneOf($)).actors?.source).not.toMatch(/sv-fold|sv-trip/)
+})
+
+test('a round named before any of its tasks is there already', async ($, on) => {
+  const { state } = roundFlow(on)
+  state.seed('view', 'circuit')
+  await progress($, { title: 'Orders', round: 'Forms' })
+  expect(await linesShown($)).toEqual({ chips: [], lines: ['Close round 1: Forms'] })
 })

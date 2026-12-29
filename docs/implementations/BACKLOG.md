@@ -23,6 +23,10 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
   "Next, in the backlog"; an edit of the register shows within about five seconds
 - **Real panel**: [[BKLG-004]] P2 — with no flow, or one with no entry, the Gantt shows what is under way and next in the backlog, and it
   opens from an empty circuit; in a project with no register it is as before
+- **Real panel**: [[BKLG-006]] P1 — in a flow with rounds a press opens and closes a line, what was opened stays open, the round that ends
+  folds into its line once, and a look-up after the end goes under "Outside the flow"
+- **Long flow**: [[BKLG-006]] P2 — with a goal to reach, findings are gathered and opened as whole rounds, with one check each and no
+  question asked; tasks and checks per round, and cost, beside those in its doc
 - **Codex run**: [[BKLG-004]] P1 — a relay's Codex has no computer use, browser or connected apps, and fewer of its commands fail
 - **Desktop session**: [[BKLG-002]] P1 — a worker whose check has not passed gets its report back, at most twice, then runs it
 - **Codex run**: [[BKLG-001]] P6 — the card of a relay shows what its Codex session did
@@ -31,12 +35,13 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 ## BKLG-006 — savvy-flow and savvy-progress: a long flow works in rounds
 
-- **Status**: open — design approved by the owner on 2026-12-29; next in line, before the trial of [[BKLG-004]]
+- **Status**: in-progress — design approved by the owner on 2026-12-29; P1, the circuit, and P2, the rule, are shipped in savvy-progress 1.39.0 and savvy-flow 2.8.0, both to see in a real flow; P3, the list and the Gantt, is next
 - **Priority**: high
 - **Added**: 2026-12-29
 - **Manual**: yes (look at the rounds in the real panel, during a long flow)
 - **Architecture**: —
 - **Doc**: [spec.md](features/work-in-rounds/spec.md)
+- **Spent**: 54 min · $22.2
 - **Summary**: a flow that started with 4 tasks reached 36, one or two at a time, and its board 50 workers. With no limit on them
   and no question asked, the work goes by rounds: what is found is gathered, then opened as a named group with its workers and one
   check at the end. The panel folds each finished round to a line that opens and closes, and keeps apart what is not the flow's.

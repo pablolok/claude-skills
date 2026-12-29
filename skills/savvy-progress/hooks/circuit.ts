@@ -4,7 +4,11 @@
 // that is replaced starts its movements again, so the actors change only with the flow's events, never with the time.
 import { HATCH_SECONDS, ROLL_SECONDS, rollEasing, rollTimeAt, SHELL_CSS, SHELL_STILL_CSS, SHELL_W, shellHalves, shellMarkup, shellTiming } from './egg'
 import type { Shell } from './egg'
-import { cut, joinPixels, num, rect, SOURCE_LIMIT, text as write, widthOf } from './sketch'
+import { currentOf, inOrder } from './run-order'
+import type { RunState } from './run-order'
+import { fitting, FOLD_SECONDS, FOLD_STILL_CSS, foldingOf, foldMarkup, LINE_H, lineMarkup, NO_LINES, openingsOf, OUTSIDE } from './round-lines'
+import type { FlowLine, FlowLines } from './round-lines'
+import { BOARD_COLOR as COLOR, cut, joinPixels, num, rect, SOURCE_LIMIT, text as write, widthOf } from './sketch'
 import type { TextLook } from './sketch'
 import { FONT } from './text'
 import { GANTT_LABEL } from './zones'
@@ -14,9 +18,15 @@ import type { Zone } from './zones'
 type Face = { tag: string; color: string; model: string; figure: string }
 
 /** A task of the plan; `key` is what a run's title is matched by, `after` the 1-based tasks it waits for. */
-export type CircuitTask = Face & { key: string; title: string; after: number[] }
+export type CircuitTask = Face & {
+  key: string
+  title: string
+  after: number[]
+  /** The number of the flow's round it is in, as in `PlannedTask`. */
+  flowRound?: number
+}
 
-export type RunState = 'running' | 'waiting' | 'done' | 'failed'
+export type { RunState } from './run-order'
 
 /** One row of the panel, live or past. */
 export type CircuitRun = Face & {
@@ -30,6 +40,7 @@ export type CircuitRun = Face & {
   state: RunState
   startedAt: number
   endedAt?: number
+  /** The attempt at its task, from 1; the flow's rounds are in `rounds.ts`. */
   round: number
   note: string
   count: string
@@ -42,7 +53,7 @@ export type CircuitWords = {
   messages: string
   outside: string
   ready: string
-  round: string
+  attempt: string
   waitsFor: (tasks: string) => string
   folded: (count: number) => string
   tally: (delivered: number, all: number, workers: number, reuses: number) => string
@@ -70,6 +81,7 @@ export type Chip = Face & {
   note: string
   count: string
   progress: number | null
+  /** As in `CircuitRun`. */
   round: number
   /** The chips it waits for. */
   after: string[]
@@ -78,12 +90,16 @@ export type Chip = Face & {
   workerId?: string
   /** The worker is on this chip now. */
   isSeated: boolean
+  /** Outside the plan. */
   isOutside: boolean
+  /** The key of the line it is under; none in a flow with no rounds. */
+  line?: string
 }
 
 export type Mail = { worker: string; isReply: boolean; text: string }
 export type Trip = { kind: 'letter' | 'walk'; worker: string; from: string | null; to: string | null; at: number; state?: 'done' | 'failed' }
-export type Board = { chips: Chip[]; mail: Mail[]; trips: Trip[]; workers: number; reuses: number; words: CircuitWords }
+/** `workers` and `reuses` are the flow's own; `tally` is what its rounds make the orchestrator say. */
+export type Board = { chips: Chip[]; mail: Mail[]; trips: Trip[]; workers: number; reuses: number; words: CircuitWords } & FlowLines
 
 const SECOND_MS = 1000
 // A letter and a walker take as long, however far they go.
@@ -110,18 +126,20 @@ const dependencies = (tasks: CircuitTask[]): number[][] => {
   return kept
 }
 
-// The run a task's chip shows: the one still at work, else the last.
-const currentOf = (own: CircuitRun[]): CircuitRun | undefined =>
-  own.findLast(a => a.state === 'running' || a.state === 'waiting') ?? own.at(-1)
-
-export const boardOf = (tasks: CircuitTask[], runs: CircuitRun[], words: CircuitWords): Board => {
-  const rows = [...runs].sort((a, b) => a.startedAt - b.startedAt || Number(a.isLive) - Number(b.isLive))
+/** `flow` holds the lines the chips are under, made of these same tasks and runs: a row is told by what it is, not by its title. */
+export const boardOf = (tasks: CircuitTask[], runs: CircuitRun[], words: CircuitWords, flow: FlowLines = NO_LINES): Board => {
+  const rows = inOrder(runs)
   const letters = new Map<string, string>()
   for (const r of rows) if (!letters.has(r.worker)) letters.set(r.worker, letterOf(letters.size))
   const letter = (r: CircuitRun): string => letters.get(r.worker) ?? ''
+  const lineOf = new Map(flow.lines.flatMap(l => [...l.tasks, ...l.runs].map((row): [CircuitTask | CircuitRun, string] => [row, l.key])))
+  const under = (row: CircuitTask | CircuitRun): Pick<Chip, 'line'> => {
+    const line = lineOf.get(row)
+    return line === undefined ? {} : { line }
+  }
 
   const seated = new Set<string>()
-  const started = (id: string, own: CircuitRun[], rest: Pick<Chip, 'after' | 'isOutside'> & { n?: number }): Chip => {
+  const started = (id: string, own: CircuitRun[], rest: Pick<Chip, 'after' | 'isOutside' | 'line'> & { n?: number }): Chip => {
     const r = currentOf(own)!
     const isSeated = r.isLive && !seated.has(r.worker)
     if (isSeated) seated.add(r.worker)
@@ -134,27 +152,30 @@ export const boardOf = (tasks: CircuitTask[], runs: CircuitRun[], words: Circuit
   const isDelivered = (n: number): boolean => currentOf(rowsOf[n - 1] ?? [])?.state === 'done'
   const planned = tasks.map((t, i): Chip => {
     const own = rowsOf[i] ?? []
-    const place = { n: i + 1, after: (after[i] ?? []).map(n => `task:${n}`), isOutside: false }
+    const place = { n: i + 1, after: (after[i] ?? []).map(n => `task:${n}`), isOutside: false, ...under(t) }
     if (own.length) return { ...started(`task:${i + 1}`, own, place), title: t.title }
     const waits = (after[i] ?? []).filter(n => !isDelivered(n))
     return { id: `task:${i + 1}`, ...place, tag: t.tag, color: t.color, model: t.model, figure: t.figure, title: t.title, state: 'planned',
       note: waits.length ? words.waitsFor(waits.join(', ')) : words.ready, count: '', progress: null, round: 1, isSeated: false }
   })
 
-  // Outside the plan: a worker's latest work there, and each task a new plan dropped.
+  // Outside the plan, line by line: a worker's latest work there, and each task a new plan dropped.
   const inPlan = new Map<string, string>()
   tasks.forEach((t, i) => { if (!inPlan.has(t.key)) inPlan.set(t.key, `task:${i + 1}`) })
+  const prefix = (r: CircuitRun): string => { const line = lineOf.get(r); return line === undefined ? '' : `${line} ` }
+  const workerChip = (r: CircuitRun): string => `${prefix(r)}worker:${r.worker}`
+  const goneChip = (r: CircuitRun): string => `${prefix(r)}gone:${r.key}`
   const loose = new Map<string, CircuitRun[]>()
   const latest = new Map<string, CircuitRun>()
-  for (const r of rows) if (!inPlan.has(r.key)) latest.set(r.worker, r)
-  const latestKeys = new Set([...latest.values()].map(r => r.key))
+  for (const r of rows) if (!inPlan.has(r.key)) latest.set(workerChip(r), r)
+  const shownAsLatest = new Set([...latest.values()].map(goneChip))
   for (const r of rows) {
     if (inPlan.has(r.key)) continue
     // From the worker's first work there, so that its chip keeps its place when the work changes.
-    loose.set(`worker:${r.worker}`, [latest.get(r.worker)!])
-    if (r.isTask && !latestKeys.has(r.key)) loose.set(`gone:${r.key}`, [...(loose.get(`gone:${r.key}`) ?? []), r])
+    loose.set(workerChip(r), [latest.get(workerChip(r))!])
+    if (r.isTask && !shownAsLatest.has(goneChip(r))) loose.set(goneChip(r), [...(loose.get(goneChip(r)) ?? []), r])
   }
-  const outside = [...loose].map(([id, own]) => started(id, own, { after: [], isOutside: true }))
+  const outside = [...loose].map(([id, own]) => started(id, own, { after: [], isOutside: true, ...under(own[0]!) }))
 
   // Every start is a letter from the orchestrator, every end one back; a delivery comes before the task it frees.
   const seen = new Set<string>()
@@ -162,8 +183,7 @@ export const boardOf = (tasks: CircuitTask[], runs: CircuitRun[], words: Circuit
   const trips: Trip[] = []
   const mail = rows.flatMap(r => {
     const worker = letter(r)
-    const gone = `gone:${r.key}`
-    const to = inPlan.get(r.key) ?? (r.isTask && loose.has(gone) ? gone : `worker:${r.worker}`)
+    const to = inPlan.get(r.key) ?? (r.isTask && loose.has(goneChip(r)) ? goneChip(r) : workerChip(r))
     const from = previous.get(r.worker) ?? null
     if (from !== to) trips.push({ kind: 'walk', worker, from, to, at: r.startedAt })
     if (from !== null) trips.push({ kind: 'letter', worker, from: null, to, at: r.startedAt })
@@ -178,7 +198,9 @@ export const boardOf = (tasks: CircuitTask[], runs: CircuitRun[], words: Circuit
     return [sent, { at, worker, isReply: true, text: `${r.state === 'done' ? words.delivered : words.failed}: ${r.title}` }]
   }).sort((a, b) => a.at - b.at || Number(b.isReply) - Number(a.isReply))
 
-  return { chips: [...planned, ...outside], trips, workers: letters.size, reuses: rows.length - letters.size, words,
+  const inFlow = rows.filter(r => lineOf.get(r) !== OUTSIDE)
+  const workers = new Set(inFlow.map(r => r.worker)).size
+  return { ...flow, chips: [...planned, ...outside], trips, workers, reuses: inFlow.length - workers, words,
     mail: mail.slice(-MAIL_SHOWN).reverse().map(({ at: _, ...m }) => m) }
 }
 
@@ -188,15 +210,23 @@ export const boardOf = (tasks: CircuitTask[], runs: CircuitRun[], words: Circuit
 
 type Box = { x: number; y: number; w: number; h: number; row: number; col: number; isSlim: boolean }
 type Point = readonly [number, number]
+type LinePlace = { y: number; isOpen: boolean }
 export type Layout = {
   boxes: Map<string, Box>
   /** `halo` is the width of the dark edge that cuts what a wire crosses, 0 where the wires are too close for one. */
   wires: { from: string; to: string; points: Point[]; halo: number }[]
   /** Where the orchestrator's line leaves the gutter above each row. */
   gutters: number[]
-  /** The y of the "outside the plan" label, when that group follows a plan. */
-  outsideY?: number
+  /** The foot of each "outside the plan" label. */
+  labels: number[]
+  /** The top of each "so many finished", in the place of the delivered levels it stands for. */
+  folds: { y: number; count: number }[]
+  /** The delivered chips those stand for, in all. */
   folded: number
+  /** The top of each line of the flow, by its key. */
+  lines: Map<string, LinePlace>
+  /** The line each chip is folded in, by the chip's id: what goes there goes to the line. */
+  homes: Map<string, LinePlace>
   isLong: boolean
   height: number
 }
@@ -221,6 +251,9 @@ const BUS_X = 10
 const BUS_GUTTER = 7
 const FOLD_H = 22
 const LABEL_H = 20
+// A line has this much over it, and a bit more under a row of chips.
+const LINE_GAP = 6
+const LINE_GAP_CHIPS = 6
 const TITLE_PX = 12
 const TITLE = { size: TITLE_PX, isBold: true }
 const BOLD = { isBold: true }
@@ -231,6 +264,11 @@ const leadHeight = (W: number): number => (W < 340 ? 68 : 52)
 const isOpen = (c: Chip): boolean => c.state === 'running' || c.state === 'waiting'
 // What was delivered feeds work under way.
 const isBusyWire = (from?: Chip, to?: Chip): boolean => from?.state === 'done' && to !== undefined && isOpen(to)
+
+const lineWidth = (W: number): number => W - LEFT - RIGHT
+
+// The orchestrator's line down the board, then the short one to `line`.
+const busToLine = ({ y }: LinePlace): [Point, Point] => [[BUS_X, y + LINE_H / 2], [LEFT, y + LINE_H / 2]]
 
 const busTo = (layout: Layout, b: Box): [Point, Point, Point] => {
   const x = b.x + 16
@@ -270,24 +308,40 @@ const levelsOf = (chips: Chip[]): Chip[][] => {
   return levels.filter(l => l?.length)
 }
 
-export const layoutOf = (board: Board, W: number, isFolded: boolean): Layout => {
-  const cols = Math.max(1, Math.min(COLS_MAX, Math.floor((W - LEFT - RIGHT + GAP) / (CHIP_MIN + GAP))))
-  const w = (W - LEFT - RIGHT - GAP * (cols - 1)) / cols
-  const inPlan = board.chips.filter(c => !c.isOutside)
-  const outside = board.chips.filter(c => c.isOutside)
+// What the board is made of from the orchestrator down: lines, what stands for folded levels, labels, groups of chips.
+type Band = { kind: 'line'; line: string } | { kind: 'fold'; count: number } | { kind: 'label' } | { kind: 'chips'; chips: Chip[] }
+
+// The chips of one round, or of a flow with none: only its own links make its levels.
+const bandsOf = (chips: Chip[], isFolded: boolean, isLabelled: (inPlan: Chip[]) => boolean): Band[] => {
+  const inPlan = chips.filter(c => !c.isOutside)
+  const outside = chips.filter(c => c.isOutside)
   const levels = levelsOf(inPlan)
   const kept = isFolded ? levels.filter(l => l.some(c => c.state !== 'done')) : levels
-  const folded = inPlan.length - kept.flat().length
-  const groups = outside.length ? [...kept, outside] : kept
+  const count = inPlan.length - kept.flat().length
+  return [...(count ? [{ kind: 'fold', count } as const] : []), ...kept.map(l => ({ kind: 'chips', chips: l } as const)),
+    ...(outside.length ? [...(isLabelled(inPlan) ? [{ kind: 'label' } as const] : []), { kind: 'chips', chips: outside } as const] : [])]
+}
 
-  const isDense = board.chips.length > SLIM_OVER
+/** `isFolded` folds the delivered levels of what is open; `open` are the lines that are. */
+export const layoutOf = (board: Board, W: number, isFolded: boolean, open: ReadonlySet<string> = new Set(board.lines.filter(l => l.isOpen).map(l => l.key))): Layout => {
+  const cols = Math.max(1, Math.min(COLS_MAX, Math.floor((W - LEFT - RIGHT + GAP) / (CHIP_MIN + GAP))))
+  const w = (W - LEFT - RIGHT - GAP * (cols - 1)) / cols
+  const bands = [...bandsOf(board.chips.filter(c => c.line === undefined), isFolded, inPlan => inPlan.length > 0),
+    ...board.lines.flatMap((l): Band[] => [{ kind: 'line', line: l.key },
+      ...(open.has(l.key) ? bandsOf(board.chips.filter(c => c.line === l.key), isFolded, () => !l.isOutside) : [])])]
+  const groups = bands.flatMap(b => (b.kind === 'chips' ? [b.chips] : []))
+
+  const shown = board.chips.filter(c => c.line === undefined || open.has(c.line))
+  const isDense = shown.length > SLIM_OVER
   const slim = new Set(isDense ? groups.filter(g => !g.some(isOpen)).flat().map(c => c.id) : [])
-  const isLong = board.chips.some(c => !slim.has(c.id) && widthOf(c.title, TITLE) > w - SIDE_X - 6)
+  const isLong = shown.some(c => !slim.has(c.id) && widthOf(c.title, TITLE) > w - SIDE_X - 6)
 
   // A chip sits as near as it can under the ones it waits for.
   const col = new Map<string, number>()
   const rows: Chip[][] = []
+  const rowsIn = new Map<Chip[], number>()
   for (const group of groups) {
+    rowsIn.set(group, Math.ceil(group.length / cols))
     const under = (c: Chip): number => {
       const from = c.after.map(id => col.get(id)).filter(n => n !== undefined)
       return from.length ? from.reduce((a, b) => a + b, 0) / from.length : 0
@@ -337,13 +391,11 @@ export const layoutOf = (board: Board, W: number, isFolded: boolean): Layout => 
 
   const boxes = new Map<string, Box>()
   const gutters: number[] = []
-  let outsideY: number | undefined
-  let y = LEAD_TOP + leadHeight(W) + (folded ? FOLD_H : 0)
-  rows.forEach((row, i) => {
-    if (row[0]?.isOutside && inPlan.length && outsideY === undefined) {
-      outsideY = y + LABEL_H
-      y += LABEL_H
-    }
+  const labels: number[] = []
+  const folds: Layout['folds'] = []
+  const lines = new Map<string, LinePlace>()
+  let y = LEAD_TOP + leadHeight(W)
+  const placeRow = (row: Chip[], i: number): void => {
     gutters.push(y)
     y += 18 + (lanes[i]?.size ?? 0) * LANE
     const isSlim = row.every(c => slim.has(c.id))
@@ -353,7 +405,27 @@ export const layoutOf = (board: Board, W: number, isFolded: boolean): Layout => 
       boxes.set(c.id, { x: LEFT + k * (w + GAP), y, w, h, row: i, col: k, isSlim })
     }
     y += h
-  })
+  }
+  for (const [i, band] of bands.entries()) {
+    if (band.kind === 'line') {
+      y += LINE_GAP + (bands[i - 1]?.kind === 'chips' ? LINE_GAP_CHIPS : 0)
+      lines.set(band.line, { y, isOpen: open.has(band.line) })
+      y += LINE_H
+    } else if (band.kind === 'fold') {
+      folds.push({ y, count: band.count })
+      y += FOLD_H
+    } else if (band.kind === 'label') {
+      y += LABEL_H
+      labels.push(y)
+    } else {
+      const first = gutters.length
+      rows.slice(first, first + (rowsIn.get(band.chips) ?? 0)).forEach((row, k) => placeRow(row, first + k))
+    }
+  }
+  const homes = new Map(board.chips.flatMap(c => {
+    const line = c.line === undefined ? undefined : lines.get(c.line)
+    return line && !line.isOpen ? [[c.id, line] as const] : []
+  }))
 
   const laneY = (gutter: number, source: string): number => (gutters[gutter] ?? 0) + 14 + (lanes[gutter]?.get(source) ?? 0) * LANE
   const wires = links.map(({ from, to, i, of }) => {
@@ -370,7 +442,7 @@ export const layoutOf = (board: Board, W: number, isFolded: boolean): Layout => 
     const halo = Math.max(0, Math.min(HALO, 2 * spacing - WIRE_BUSY))
     return { from, to, halo, points: [...start, [gap, y0], [gap, y1], [x1, y1], [x1, q.y]] as Point[] }
   })
-  return { boxes, wires, gutters, ...(outsideY === undefined ? {} : { outsideY }), folded, isLong, height: y + 12 }
+  return { boxes, wires, gutters, labels, folds, folded: folds.reduce((sum, f) => sum + f.count, 0), lines, homes, isLong, height: y + 12 }
 }
 
 // ---------------------------------------------------------------------------
@@ -380,15 +452,10 @@ export const layoutOf = (board: Board, W: number, isFolded: boolean): Layout => 
 // that loose for the plans whose delivered levels fold away with their wires.
 const WIRE_CHARS = 50
 
-/** False for a plan with too many links to fit, told before the board and the layout, whose cost grows with them. */
-export const isDrawable = (tasks: CircuitTask[]): boolean =>
-  linksOf(tasks).reduce((sum, links) => sum + links.length, 0) <= SOURCE_LIMIT / WIRE_CHARS
-
-const COLOR = {
-  board: '#07201d', dot: '#164840', bus: '#24594f', idle: '#2f7567', pin: '#d6b25e', chip: '#121b24', plannedChip: '#0f2624', leadChip: '#18222d',
-  strong: '#ffffff', text: '#c3ccd8', quiet: '#a5bcb6', model: '#a9d3f5', track: '#29353f', ink: '#121b24', badge: '#f2f4f8',
-  planned: '#5f8a80', waiting: '#ffb84d', failed: '#ff7d72', done: '#4fd69c',
-} as const
+/** False for a plan with too many links to fit, told before the board and the layout, whose cost grows with them. Of its
+ * `rounds` those that do not fit are folded, so each one has room for as many. */
+export const isDrawable = (tasks: CircuitTask[], rounds = 0): boolean =>
+  linksOf(tasks).reduce((sum, links) => sum + links.length, 0) <= Math.max(1, rounds) * SOURCE_LIMIT / WIRE_CHARS
 
 // A tier's color, lightened to read as text and as a line on the dark board.
 const lighten = (hex: string): string => {
@@ -424,13 +491,18 @@ const isBirth = (trip: Trip): boolean => trip.kind === 'walk' && trip.from === n
 
 /** `seconds`: how far the trip was when the newest one started. */
 type MovingTrip = { trip: Trip; seconds: number }
+/** `fold` is the line of a round that closes as the next one opens. */
+type Moves = { trips: MovingTrip[]; fold?: { line: string; seconds: number } }
+const NO_MOVES: Moves = { trips: [] }
 
-// What was under way when the newest trip started. The time only tells when all of them are over, and they leave
+// What was under way when the newest trip, or round, started. The time only tells when all of them are over, and they leave
 // together: any one leaving before would start the others again. The trips from before `since` were seen elsewhere.
-const movingAt = (board: Board, at: number, since: number): MovingTrip[] => {
+const movingAt = (board: Board, at: number, since: number): Moves => {
   const trips = board.trips.filter(t => t.at > since)
-  const newest = trips.reduce((last, t) => Math.max(last, t.at), 0)
-  if (at - newest >= TRIPS_KEPT_MS) return []
+  const folding = foldingOf(board.lines)
+  const fold = folding && folding.at > since ? folding : undefined
+  const newest = trips.reduce((last, t) => Math.max(last, t.at), fold?.at ?? 0)
+  if (at - newest >= TRIPS_KEPT_MS) return NO_MOVES
   const moving = trips.map(trip => ({ trip, seconds: (newest - trip.at) / SECOND_MS }))
     .filter(({ trip, seconds }) => seconds < (isBirth(trip) ? HATCH_SECONDS : MOVE_SECONDS))
   const seats = new Map(board.chips.filter(c => c.isSeated).map(c => [c.worker, c.id]))
@@ -439,23 +511,37 @@ const movingAt = (board: Board, at: number, since: number): MovingTrip[] => {
   for (const { trip } of moving) {
     if (trip.kind === 'walk' && seats.get(trip.worker) === trip.to) walks.set(trip.worker, trip)
   }
-  return moving.filter(({ trip }) => trip.kind === 'letter' || walks.get(trip.worker) === trip)
+  const foldSeconds = fold ? (newest - fold.at) / SECOND_MS : FOLD_SECONDS
+  return { trips: moving.filter(({ trip }) => trip.kind === 'letter' || walks.get(trip.worker) === trip),
+    ...(fold && foldSeconds < FOLD_SECONDS ? { fold: { line: fold.line, seconds: foldSeconds } } : {}) }
+}
+
+// From the orchestrator's line to a chip, or to the line it is folded in; nowhere for a chip of a folded level.
+const wayTo = (layout: Layout, id: string): Point[] | undefined => {
+  const b = layout.boxes.get(id)
+  if (b) return busTo(layout, b)
+  const home = layout.homes.get(id)
+  return home && busToLine(home)
 }
 
 const tripWay = (trip: Trip, layout: Layout, W: number): Point[] => {
+  const lead: Point = [BUS_X, LEAD_TOP + leadHeight(W)]
+  if (trip.kind === 'letter') {
+    const way = wayTo(layout, trip.to ?? trip.from ?? '')
+    if (!way) return []
+    return trip.to === null ? [lead, ...way].reverse() : [lead, ...way]
+  }
   const from = trip.from === null ? undefined : layout.boxes.get(trip.from)
   const to = trip.to === null ? undefined : layout.boxes.get(trip.to)
-  const lead: Point = [BUS_X, LEAD_TOP + leadHeight(W)]
-  if (!to) return trip.to === null && from ? [lead, ...busTo(layout, from)].reverse() : []
-  if (trip.kind === 'letter') return [lead, ...busTo(layout, to)]
+  if (!to) return []
 
   const lineWay = (): Point[] => {
-    if (!from) return [lead, ...busTo(layout, to)]
+    const [out, into] = [trip.from === null ? undefined : wayTo(layout, trip.from), busTo(layout, to)]
+    if (!out) return [lead, ...into]
     const wire = layout.wires.find(w => (w.from === trip.from && w.to === trip.to) || (w.to === trip.from && w.from === trip.to))
     if (wire) return wire.from === trip.from ? wire.points : [...wire.points].reverse()
-    const [out, into] = [busTo(layout, from), busTo(layout, to)]
     // In one row there is no need to go all the way back to the bus.
-    const skip = from.row === to.row ? 1 : 0
+    const skip = from?.row === to.row ? 1 : 0
     return [...out.slice(skip).reverse(), ...into.slice(skip)]
   }
   // On a line what moves is centered, and kept whole within the board.
@@ -497,6 +583,7 @@ const DOT_DASH = 6
 const DOT_GAP = 18
 const wireEnds = (points: Point[]): string => ([points[0], points.at(-1)] as Point[])
   .map(([x, y]) => `<circle cx="${num(x)}" cy="${num(y)}" r="3.500" fill="${COLOR.pin}" stroke="none"/>`).join('')
+const OFF_LINES = 'sv-off-lines'
 const WIRE_DOTS_CSS = `.sv-wire-dots{animation:sv-dots 1s linear infinite}@keyframes sv-dots{to{stroke-dashoffset:-${DOT_DASH + DOT_GAP}}}`
 
 const workerBadge = (c: Chip, { x, y, scale }: Seat): string => c.worker ? badge(x + 27 * scale, y + 26 * scale, c.worker) : ''
@@ -526,13 +613,13 @@ const drawBoard = (board: Board, W: number, look: CircuitLook, layout: Layout): 
     const tone = toneOf(c)
     const strong = isPlanned ? COLOR.quiet : COLOR.strong
     const model = isPlanned ? COLOR.quiet : COLOR.model
-    const round = c.round > 1 ? `${words.round} ${c.round}` : ''
+    const attempt = c.round > 1 ? `${words.attempt} ${c.round}` : ''
     let g = rect(0, 0, b.w, b.h, isPlanned ? COLOR.plannedChip : COLOR.chip, ` rx="6" stroke="${tone}" stroke-width="${isPlanned ? 1 : 1.7}"${isPlanned ? ' stroke-dasharray="4 3"' : ''}`)
     if (b.isSlim) {
       const isTicked = c.state === 'done' && c.isSeated
       const title = [c.n ? `${c.n}.` : '', c.title].filter(Boolean).join(' ')
       g += seat(c, b) + text(44, 15, cut(title, b.w - 44 - (isTicked ? 26 : 6), { size: TITLE_PX }), { size: TITLE_PX, fill: strong })
-        + text(44, 29, cut([c.model, round].filter(Boolean).join(' · '), b.w - 50), { fill: model }) + (isTicked ? tick(b.w - 14, 14) : '')
+        + text(44, 29, cut([c.model, attempt].filter(Boolean).join(' · '), b.w - 50), { fill: model }) + (isTicked ? tick(b.w - 14, 14) : '')
     } else {
       const down = layout.isLong ? 16 : 0
       const room = b.w - SIDE_X - 6
@@ -545,7 +632,7 @@ const drawBoard = (board: Board, W: number, look: CircuitLook, layout: Layout): 
         g += text(PAD, 34, first, title) + (second ? text(PAD, 49, second, title) : '')
       } else g += text(SIDE_X, 35, cut(c.title, room, TITLE), title)
       g += seat(c, b)
-      g += text(SIDE_X, 51 + down, cut([round, c.note].filter(Boolean).join(' · '), room), { fill: c.state === 'failed' ? COLOR.failed : isPlanned ? COLOR.quiet : COLOR.text })
+      g += text(SIDE_X, 51 + down, cut([attempt, c.note].filter(Boolean).join(' · '), room), { fill: c.state === 'failed' ? COLOR.failed : isPlanned ? COLOR.quiet : COLOR.text })
       if (!isPlanned) g += rect(SIDE_X, 60 + down, room, 5, COLOR.track, ' rx="2"') + (c.progress ? rect(SIDE_X, 60 + down, room * c.progress, 5, tone, ' rx="2"') : '')
       g += text(SIDE_X, 82 + down, cut(c.model, room), { fill: model })
     }
@@ -558,11 +645,15 @@ const drawBoard = (board: Board, W: number, look: CircuitLook, layout: Layout): 
   const leadH = leadHeight(W)
   let dots = ''
   for (let i = 0; i < mailY / 9; i++) dots += `M${(i * 73 + 9) % W} ${(i * 47 + 11) % Math.max(1, Math.round(mailY))}h2`
-  const last = layout.gutters.at(-1)
-  const bus = last === undefined ? '' : `M${BUS_X} ${LEAD_TOP + leadH}V${num(last + BUS_GUTTER)}` + [...layout.boxes.values()].map(b => {
+  const lines = board.lines.flatMap(line => {
+    const place = layout.lines.get(line.key)
+    return place ? [{ line, place }] : []
+  })
+  const ends = [...layout.gutters.slice(-1).map(y => y + BUS_GUTTER), ...lines.slice(-1).map(({ place }) => busToLine(place)[0][1])]
+  const bus = !ends.length ? '' : `M${BUS_X} ${LEAD_TOP + leadH}V${num(Math.max(...ends))}` + [...layout.boxes.values()].map(b => {
     const [[x, y], [turn], [, top]] = busTo(layout, b)
     return `M${x} ${num(y)}H${num(turn)}V${num(top)}`
-  }).join('')
+  }).join('') + lines.map(({ place }) => path(busToLine(place))).join('')
   let wires = ''
   for (const { from, to, points, halo } of layout.wires) {
     const [source, target] = [byId.get(from), byId.get(to)]
@@ -573,15 +664,17 @@ const drawBoard = (board: Board, W: number, look: CircuitLook, layout: Layout): 
     wires += wireEnds(points)
   }
 
-  const delivered = board.chips.filter(c => c.state === 'done').length
+  const inFlow = board.chips.filter(c => c.line !== OUTSIDE)
+  const delivered = inFlow.filter(c => c.state === 'done').length
   const nameW = widthOf(words.lead, { size: 13, isBold: true })
-  const tally = words.tally(delivered, board.chips.length, board.workers, board.reuses)
+  const tally = board.tally ? fitting(board.tally, W - 74) : words.tally(delivered, inFlow.length, board.workers, board.reuses)
   let body = rect(4, LEAD_TOP, W - 8, leadH, COLOR.leadChip, ` rx="7" stroke="${COLOR.badge}" stroke-width="1.200"`)
     + text(62, LEAD_TOP + 21, words.lead, { size: 13, fill: COLOR.strong, isBold: true })
   if (W < 340) body += text(62, LEAD_TOP + 38, cut(look.lead, W - 74), { fill: COLOR.model }) + text(62, LEAD_TOP + 55, cut(tally, W - 74))
   else body += text(62 + nameW + 10, LEAD_TOP + 21, cut(look.lead, W - 84 - nameW), { fill: COLOR.model }) + text(62, LEAD_TOP + 39, cut(tally, W - 74))
-  if (layout.folded) body += tick(30, LEAD_TOP + leadH + 14) + text(44, LEAD_TOP + leadH + 18, words.folded(layout.folded), { fill: COLOR.done })
-  if (layout.outsideY !== undefined) body += text(LEFT, layout.outsideY - 2, words.outside, { fill: COLOR.quiet, isBold: true })
+  for (const { y, count } of layout.folds) body += tick(30, y + 14) + text(44, y + 18, words.folded(count), { fill: COLOR.done })
+  for (const y of layout.labels) body += text(LEFT, y - 2, words.outside, { fill: COLOR.quiet, isBold: true })
+  for (const { line, place } of lines) body += `<g class="line" transform="translate(${LEFT},${num(place.y)})">${lineMarkup(line, place.isOpen, lineWidth(W))}<!--line--></g>`
   for (const c of board.chips) {
     const b = layout.boxes.get(c.id)
     if (b) body += chip(c, b)
@@ -601,7 +694,7 @@ const drawBoard = (board: Board, W: number, look: CircuitLook, layout: Layout): 
 
 // What moves, on no background: the dots on the busy wires, every figure with its letter, the trips. Nothing here may
 // follow a note, a count or the time.
-const drawActors = (board: Board, W: number, look: CircuitLook, layout: Layout, moving: MovingTrip[]): string => {
+const drawActors = (board: Board, W: number, look: CircuitLook, layout: Layout, { trips, fold }: Moves): string => {
   const defs = new Map<string, string>()
   // A costume is written once, however many wear it.
   const figure = (name: string, isWalking: boolean, x: number, y: number, scale: number): string => {
@@ -627,15 +720,30 @@ const drawActors = (board: Board, W: number, look: CircuitLook, layout: Layout, 
 
   const byId = new Map(board.chips.map(c => [c.id, c]))
   const busy = layout.wires.filter(({ from, to }) => isBusyWire(byId.get(from), byId.get(to)))
-  const dots = busy.map(({ points }) =>
+  // A wire between two rounds goes behind the lines it crosses, and so do its dots.
+  const isBetweenRounds = ({ from, to }: Layout['wires'][number]): boolean => byId.get(from)?.line !== byId.get(to)?.line
+  const dotsOf = (wires: Layout['wires']): string => wires.map(({ points }) =>
     `<path class="sv-wire-dots" d="${path(points)}" fill="none" stroke="${COLOR.strong}" stroke-width="${WIRE}" stroke-dasharray="${DOT_DASH} ${DOT_GAP}" stroke-linecap="round" stroke-linejoin="round"/>${wireEnds(points)}`).join('')
+  const crossing = busy.filter(isBetweenRounds)
+  if (crossing.length) defs.set(OFF_LINES, `<clipPath id="${OFF_LINES}"><path clip-rule="evenodd" d="M0 0H${W}V${num(boardHeight(board, layout))}H0z${
+    [...layout.lines.values()].map(({ y }) => `M${LEFT} ${num(y)}h${lineWidth(W)}v${LINE_H}h-${lineWidth(W)}z`).join('')}"/></clipPath>`)
+  const dots = dotsOf(busy.filter(w => !isBetweenRounds(w))) + (crossing.length ? `<g clip-path="url(#${OFF_LINES})">${dotsOf(crossing)}</g>` : '')
 
   let css = busy.length ? WIRE_DOTS_CSS : ''
   let still = busy.length ? '.sv-wire-dots{animation:none;display:none}' : ''
+  const foldLine = fold && board.lines.find(l => l.key === fold.line)
+  const foldPlace = fold && layout.lines.get(fold.line)
+  let folding = ''
+  if (foldLine && foldPlace && !foldPlace.isOpen) {
+    const drawn = foldMarkup(foldLine, lineWidth(W), fold.seconds)
+    folding = `<g transform="translate(${LEFT},${num(foldPlace.y)})">${drawn.markup}</g>`
+    css += drawn.css
+    still += FOLD_STILL_CSS
+  }
   let travelling = ''
   let hasShell = false
   const away = new Set<string>()
-  for (const [i, { trip, seconds }] of moving.entries()) {
+  for (const [i, { trip, seconds }] of trips.entries()) {
     const corners = cornersOf(tripWay(trip, layout, W))
     const end = corners.at(-1)
     if (!end?.distance) continue
@@ -671,31 +779,38 @@ const drawActors = (board: Board, W: number, look: CircuitLook, layout: Layout, 
     return b && c.isSeated && !away.has(c.id) ? placed([b.x, b.y], worker(c, b)) : ''
   }).join('')
   const motionCss = css ? `<style>${css}@media (prefers-reduced-motion: reduce){${still}}</style>` : ''
-  return svgOf(W, boardHeight(board, layout), `${look.css}${motionCss}<defs>${[...defs.values()].join('')}</defs>${dots}${lead}${seated}${travelling}`)
+  return svgOf(W, boardHeight(board, layout), `${look.css}${motionCss}<defs>${[...defs.values()].join('')}</defs>${dots}${folding}${lead}${seated}${travelling}`)
 }
 
-// The orchestrator opens the Gantt, each chip somebody took the card of its worker.
+const lineZone = ({ key, labels }: FlowLine, W: number, { y, isOpen }: LinePlace): Zone =>
+  ({ key: `line:${key}`, opens: 'line', line: key, isOpen: !isOpen, label: isOpen ? labels.close : labels.open, x: LEFT, y, w: lineWidth(W), h: LINE_H })
+
+// The orchestrator opens the Gantt, each chip somebody took the card of its worker, each line what is under it.
 const zonesOf = (board: Board, W: number, layout: Layout, words: CircuitWords): Zone[] => [
-  { key: 'lead', label: `${words.lead}: ${GANTT_LABEL}`, x: 4, y: LEAD_TOP, w: W - 8, h: leadHeight(W) },
+  { key: 'lead', opens: 'gantt', label: `${words.lead}: ${GANTT_LABEL}`, x: 4, y: LEAD_TOP, w: W - 8, h: leadHeight(W) },
   ...board.chips.flatMap((c): Zone[] => {
     const b = layout.boxes.get(c.id)
-    return b && c.workerId !== undefined ? [{ key: c.id, worker: c.workerId, label: `${c.worker}: ${c.title}`, x: b.x, y: b.y, w: b.w, h: b.h }] : []
+    return b && c.workerId !== undefined ? [{ key: c.id, opens: 'worker', worker: c.workerId, label: `${c.worker}: ${c.title}`, x: b.x, y: b.y, w: b.w, h: b.h }] : []
+  }),
+  ...board.lines.flatMap((line): Zone[] => {
+    const place = layout.lines.get(line.key)
+    return place ? [lineZone(line, W, place)] : []
   }),
 ]
 
 /** Two drawings of one size: the board, and over it all that moves. `zones` are the parts that open something. */
 export type CircuitDrawing = { source: string; actors: string; height: number; zones: Zone[] }
 
-/** The flow `W` wide: its finished levels folded when it is too long, null when it still is. `at` only ends the trips;
- * those that began before `since`, when the drawing was put on the screen again, are over. */
+/** The flow `W` wide: its finished levels folded when it is too long, then the lines opened by hand, null when it still
+ * is. `at` only ends the trips; those that began before `since`, when the drawing was put on the screen again, are over. */
 export const circuit = (board: Board, W: number, look: CircuitLook, at: number, since = 0): CircuitDrawing | null => {
-  const moving = movingAt(board, at, since)
-  for (const isFolded of [false, true]) {
-    const layout = layoutOf(board, W, isFolded)
+  const moves = movingAt(board, at, since)
+  for (const open of openingsOf(board.lines)) for (const isFolded of [false, true]) {
+    const layout = layoutOf(board, W, isFolded, open)
     const source = drawBoard(board, W, look, layout)
     if (source.length > SOURCE_LIMIT) continue
-    for (const trips of moving.length ? [moving, []] : [[]]) {
-      const actors = drawActors(board, W, look, layout, trips)
+    for (const moving of moves.trips.length || moves.fold ? [moves, NO_MOVES] : [NO_MOVES]) {
+      const actors = drawActors(board, W, look, layout, moving)
       if (actors.length <= SOURCE_LIMIT) return { source, actors, height: boardHeight(board, layout), zones: zonesOf(board, W, layout, look.words) }
     }
   }

@@ -2,8 +2,11 @@
 // desktop app has no known size in pixels, so no button can be placed by its offsets: images of an exact size, one
 // after the other, take each button to its place.
 
-/** `key` is the zone's own address: two zones can open the same worker. With no `worker` it opens the Gantt. */
-export type Zone = { key: string; worker?: string; label: string; x: number; y: number; w: number; h: number }
+/** What a press does: it opens the plan over time, or a worker's card, or it opens or closes a line of the circuit. */
+export type ZonePress = { opens: 'gantt' } | { opens: 'worker'; worker: string } | { opens: 'line'; line: string; isOpen: boolean }
+
+/** `key` is the zone's own address: two zones can open the same worker. */
+export type Zone = ZonePress & { key: string; label: string; x: number; y: number; w: number; h: number }
 
 /** What the button of the Gantt is called; the word is the same in every language. */
 export const GANTT_LABEL = 'Gantt'

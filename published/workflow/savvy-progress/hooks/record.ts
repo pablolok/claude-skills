@@ -31,7 +31,7 @@ export const runsFrom = (value: unknown): Runs => isObject(value)
 const isSameSample = (a: RunSample, b: RunSample): boolean => a.at === b.at && a.ms === b.ms && a.usd === b.usd &&
   a.model === b.model && a.rounds === b.rounds && a.sentBack === b.sentBack
 
-/** The runs with a task's sample in, in place of the one its earlier rounds left. */
+/** The runs with a task's sample in, in place of the one its earlier attempts left. */
 export const withSample = (runs: Runs, tier: string, sample: RunSample, earlier?: Pick<RecordedTask, 'tier' | 'sample'>): Runs => {
   const kept = earlier ? { ...runs, [earlier.tier]: (runs[earlier.tier] ?? []).filter(s => !isSameSample(s, earlier.sample)) } : runs
   return { ...kept, [tier]: [...(kept[tier] ?? []), sample].slice(-SAMPLES_KEPT) }

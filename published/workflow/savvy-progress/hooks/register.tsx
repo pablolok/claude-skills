@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, CommandRunInput, EngineInterface, Register, SessionMessage, SessionRateLimit } from 'claude-code'
 
-import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, EntryLog, Flow, Lead, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RunSample, TierEstimates, Trail, UsageReadings, WindowHistory } from '../types'
+import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, EntryLog, Flow, FlowCourse, Lead, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RunSample, TierEstimates, Trail, UsageReadings, WindowHistory } from '../types'
 import { boardOf, circuit, isDrawable } from './circuit'
 import { CARD_WORDS, workerCard } from './card'
 import { isChange, isCheckRun } from './check'
@@ -14,7 +14,11 @@ import { readsAsRecipe, saysWhyNotTools } from './fit'
 import { gantt, GANTT_WORDS } from './gantt'
 import { ENTRANCE_MS } from './sketch'
 import type { Actors, Layers } from './sketch'
-import { entriesOf, entryCost, followed, isSameEntry, settled } from './spent'
+import { LINE_WORDS, linesOf, withPress } from './round-lines'
+import type { FlowLines } from './round-lines'
+import { NO_COURSE, courseAfter, isOutsideFlow, roundOfTask, roundsOf } from './rounds'
+import type { CourseCall } from './rounds'
+import { entriesOf, entryCost, followed, isSameEntry, settled, workTime } from './spent'
 import type { EntryReading } from './spent'
 import { CLAY, INK, codexBadge, codexBody, crabBody, pixels, stamp, withBody } from './sprite'
 import type { Fill } from './sprite'
@@ -33,6 +37,8 @@ const runs = atom({ plugin: 'savvy-progress', key: 'runs' } as const, {})
 const recordedRuns = atom({ plugin: 'savvy-progress', key: 'recorded' } as const, { tasks: {}, codexUsd: {} })
 const past = atom({ plugin: 'savvy-progress', key: 'past' } as const, [])
 const lastPlan = atom({ plugin: 'savvy-progress', key: 'plan' } as const, [])
+const course = atom({ plugin: 'savvy-progress', key: 'course' } as const, NO_COURSE)
+const linePresses = atom({ plugin: 'savvy-progress', key: 'linePresses' } as const, [])
 const entryLog = atom({ plugin: 'savvy-progress', key: 'entry' } as const, null)
 const entryPanel = atom({ plugin: 'savvy-progress', key: 'entryPanel' } as const, null)
 const overviewPanel = atom({ plugin: 'savvy-progress', key: 'overviewPanel' } as const, null)
@@ -77,6 +83,7 @@ type ProgressInput = {
   finished?: boolean
   tasks?: { title?: string; tier?: string; after?: number[]; effort?: string; model?: string; agent?: string; check?: string }[]
   clearFinished?: boolean
+  round?: unknown
   entry?: unknown
 }
 
@@ -98,9 +105,9 @@ const LANG_OPTION = 'savvy-progress.language'
 // The 5-hour cap as the user chose it: written out, or as a symbol where the full words do not fit.
 type CapLabels = Readonly<Record<FiveHourCap, { readonly full: string; readonly short: string }>>
 
-// The circuit's words of its own; the round and the failure are the list's. `parked` and `workLeft` are the notes of a
+// The circuit's words of its own; the attempt and the failure are the list's. `parked` and `workLeft` are the notes of a
 // chip, too narrow for the list's words for the same.
-type BoardWords = Omit<CircuitWords, 'round' | 'failed'> & { parked: string; workLeft: string }
+type BoardWords = Omit<CircuitWords, 'attempt' | 'failed'> & { parked: string; workLeft: string }
 
 const STRINGS = {
   en: {
@@ -114,7 +121,7 @@ const STRINGS = {
     finished: 'Finished',
     planned: 'Planned',
     empty: 'No subagents yet.',
-    round: 'round',
+    attempt: 'attempt',
     failed: 'error',
     after: 'after',
     skippedOne: 'skipped',
@@ -158,7 +165,7 @@ const STRINGS = {
       tally: (delivered, all, workers, reuses) => [`${delivered}/${all} delivered`, `${workers} ${workers === 1 ? 'worker' : 'workers'}`,
         reuses ? `${reuses} ${reuses === 1 ? 'reuse' : 'reuses'}` : ''].filter(Boolean).join(' · '),
       task: 'new task',
-      again: 'another round',
+      again: 'another attempt',
       delivered: 'delivered',
       parked: 'in background',
       workLeft: 'left work running',
@@ -187,6 +194,7 @@ const STRINGS = {
     themeNote: (theme: string, id: string) => `savvy-progress: the theme is now ${theme} (\`${id}\`); savvy-flow's chat follows it from the next message.`,
     ignoredFlow: 'ignored: only the main session reports the flow',
     ignoredEntry: 'entry ignored: its id must be like BKLG-012',
+    movedTasks: (tasks: MovedTask[]) => `moved to this round with their runs: ${tasks.map(t => `"${t.title}" (from round ${t.number}${t.name ? `, ${t.name}` : ''})`).join(', ')}`,
     ignoredSteps: 'ignored: only subagents report steps',
     noRow: (agentId: string) => `ignored: no panel row for agent ${agentId}`,
     closeCount: (done: number, total: number) =>
@@ -244,7 +252,7 @@ const STRINGS = {
     finished: 'Finiti',
     planned: 'Pianificati',
     empty: 'Ancora nessun agente.',
-    round: 'giro',
+    attempt: 'tentativo',
     failed: 'errore',
     after: 'dopo',
     skippedOne: 'saltato',
@@ -288,7 +296,7 @@ const STRINGS = {
       tally: (delivered, all, workers, reuses) => [`${delivered}/${all} ${delivered === 1 ? 'consegnato' : 'consegnati'}`, `${workers} worker`,
         reuses ? `${reuses} ${reuses === 1 ? 'riuso' : 'riusi'}` : ''].filter(Boolean).join(' · '),
       task: 'nuovo compito',
-      again: 'altro giro',
+      again: 'altro tentativo',
       delivered: 'consegnato',
       parked: 'in background',
       workLeft: 'resta lavoro attivo',
@@ -317,6 +325,7 @@ const STRINGS = {
     themeNote: (theme: string, id: string) => `savvy-progress: il tema ora è ${theme} (\`${id}\`); la chat di savvy-flow lo segue dal prossimo messaggio.`,
     ignoredFlow: 'ignorato: solo la sessione principale riporta il flusso',
     ignoredEntry: 'entry ignorata: il suo id deve essere come BKLG-012',
+    movedTasks: (tasks: MovedTask[]) => `spostati in questo giro con le loro esecuzioni: ${tasks.map(t => `"${t.title}" (dal giro ${t.number}${t.name ? `, ${t.name}` : ''})`).join(', ')}`,
     ignoredSteps: 'ignorato: solo i sottoagenti riportano i passi',
     noRow: (agentId: string) => `ignorato: nessuna riga del pannello per l'agente ${agentId}`,
     closeCount: (done: number, total: number) =>
@@ -364,6 +373,9 @@ const STRINGS = {
       `vale fino al prossimo azzeramento. Altrimenti usa un livello più economico o l'altra famiglia, o attendi l'azzeramento.`,
   },
 } as const
+
+// A task with runs, and the round it left.
+type MovedTask = { title: string; number: number; name?: string }
 
 // What the gate's refusal says, before it is put in words.
 type TopGateText = { tier: string; key: string; name: string; action: string; spent: boolean; alternative: string }
@@ -564,7 +576,7 @@ async function showPanel($: EngineInterface, isForced = false, isCurrent: () => 
   const { cacheReadAt: _, statusMtimes: __, claudeCacheReadAt: ___, ...usage } = await read($, usageReadings)
   const rows = { agents: await read($, agents), past: await read($, past) }
   const what = await read($, opened)
-  const view: PaneView = { flow: await read($, flow), ...rows, plan: await read($, lastPlan), lead: await read($, leadModel), now: hasPlans(usage) ? await $.clock.now() : await read($, now), models: shownModels(await read($, models)), usage,
+  const view: PaneView = { flow: await read($, flow), ...rows, plan: await read($, lastPlan), course: await read($, course), lead: await read($, leadModel), now: hasPlans(usage) ? await $.clock.now() : await read($, now), models: shownModels(await read($, models)), usage,
     ...(what ? { opened: { what, data: await openedData($, what, [...rows.past, ...rows.agents]) } } : {}) }
   const last = await read($, shown)
   if (JSON.stringify(last) !== JSON.stringify(view)) await update($, shown, current => isCurrent() ? view : current)
@@ -612,12 +624,15 @@ const cleanTasks = (tasks: ProgressInput['tasks']): PlannedTask[] | undefined =>
       }
     })
 
-const merge = (prev: Flow | null, input: ProgressInput): Flow => {
+const merge = (prev: Flow | null, input: ProgressInput, opensRound: boolean): Flow => {
   // A new title means a new flow: never carry counters over from an earlier one.
   const base = isNewFlow(prev, input) || !prev ? blank() : { ...blank(), ...prev }
   const tasks = cleanTasks(input.tasks) ?? base.tasks
-  const total = Math.max(0, Math.round(input.total ?? (input.tasks ? tasks.length : base.total)))
-  const done = Math.min(total || Infinity, Math.max(0, Math.round(input.done ?? base.done)))
+  const accepted = Math.max(0, Math.round(input.done ?? base.done))
+  // A round's call holds its own tasks alone: the ones accepted before it are still in the flow's count.
+  const planned = input.tasks ? tasks.length + (opensRound && tasks.length ? accepted : 0) : base.total
+  const total = Math.max(0, Math.round(input.total ?? planned))
+  const done = Math.min(total || Infinity, accepted)
   const phase = input.phase && PHASES.includes(input.phase) ? input.phase : base.phase
   return {
     ...base,
@@ -1520,7 +1535,7 @@ export const clearFinished = <Row extends AgentRun>(list: Row[]): Row[] =>
 const isShown = (a: AgentRun): boolean => a.status === 'running' || !a.isCleared
 
 // The plan's tasks whose worker moved on to another one, the last row of each: a task
-// with a live row is that row's, and a round before it only counts in the totals.
+// with a live row is that row's, and an attempt before it only counts in the totals.
 const movedOn = (history: PastRun[], list: AgentRun[]): PastRun[] => {
   const last = new Map(history.filter(a => a.isTask).map(a => [norm(a.description), a]))
   for (const a of list) last.delete(norm(a.description))
@@ -1545,12 +1560,29 @@ export const totals = (list: AgentRun[], at: number, usage: UsageReadings = EMPT
     codex.tokens = (codex.tokens ?? 0) + own.tokens
     if (own.cost !== undefined) codex.cost = (codex.cost ?? 0) + own.cost
   }
-  const start = Math.min(...list.map(a => a.startedAt))
-  const end = Math.max(...list.map(a => a.endedAt ?? Math.max(at, a.startedAt)))
   // Codex shows only where it is used: a Codex worker in the list or a Codex plan reading.
   const showsCodex = list.some(a => tierOf(a.type) in CODEX_WEARS) || hasPlan(usage.codex)
-  return { claude, codex, showsCodex, time: list.length ? end - start : 0 }
+  return { claude, codex, showsCodex, time: workTime(list, at) }
 }
+
+// The rows that ran outside the flow.
+const outsideOf = (view: PaneView, rows: AgentRun[]): AgentRun[] => {
+  const finishedAt = view.course?.finishedAt
+  if (finishedAt === undefined) return []
+  const planKeys = new Set(boardTasks(view.plan, view.flow).map(t => norm(t.title)))
+  return rows.filter(a => isOutsideFlow({ key: norm(a.description), startedAt: a.startedAt }, planKeys, finishedAt))
+}
+
+// The flow's figures, in every view: what ran outside it is left out, unless it is all there is.
+const flowTotals = (view: PaneView, rows: AgentRun[], at: number): ReturnType<typeof totals> => {
+  const outside = new Set(outsideOf(view, rows))
+  const own = rows.filter(a => !outside.has(a))
+  return totals(own.length ? own : rows, at, view.usage ?? EMPTY_USAGE)
+}
+
+// What both families cost together; none when neither is known.
+const wholeCost = ({ claude, codex }: ReturnType<typeof totals>): string | undefined =>
+  claude.cost === undefined && codex.cost === undefined ? undefined : fmtCost((claude.cost ?? 0) + (codex.cost ?? 0))
 
 const knownCost = (cost?: number): string => cost === undefined ? '—' : fmtCost(cost)
 const knownTokens = (tokens?: number): string => tokens === undefined ? '—' : fmtTokens(tokens)
@@ -1944,7 +1976,7 @@ const agentSvg = (W: number, a: AgentRun, at: number, hints: ModelHints, usage: 
   const ctx = ctxOf(a)
   const textW = W - 42 - 22
   const meta = [runModel(a, true, hints)]
-  if (a.round > 1) meta.push(`${s.round} ${a.round}`)
+  if (a.round > 1) meta.push(`${s.attempt} ${a.round}`)
   if (a.status === 'failed') meta.push(s.failed)
   const barW = textW
   const progress = progressOf(a)
@@ -2024,6 +2056,7 @@ const chipNote = (a: AgentRun, at: number): string => {
 const circuitTask = (p: PlannedTask, hints: ModelHints): CircuitTask => ({
   key: norm(p.title), title: p.title, after: p.after,
   tag: plannedName(p), color: colorOf(plannedTier(p)), model: plannedModel(p, hints), figure: plannedTier(p),
+  ...(p.flowRound === undefined ? {} : { flowRound: p.flowRound }),
 })
 
 const circuitRun = (a: PastRun, isLive: boolean, at: number, hints: ModelHints): CircuitRun => {
@@ -2039,7 +2072,7 @@ const circuitRun = (a: PastRun, isLive: boolean, at: number, hints: ModelHints):
 const circuitWords = (): CircuitWords => {
   const s = tr()
   const { parked: _, workLeft: _w, ...words } = s.board
-  return { ...words, round: s.round, failed: s.failed }
+  return { ...words, attempt: s.attempt, failed: s.failed }
 }
 
 const leadName = (lead: Lead | null | undefined): string => (lead ? [modelName(lead.model), lead.effort].filter(Boolean).join(' · ') : '')
@@ -2054,16 +2087,25 @@ const circuitRuns = (view: PaneView, at: number): CircuitRun[] => {
   return [...(view.past ?? []).map(a => circuitRun(a, false, at, hints)), ...view.agents.map(a => circuitRun(a, true, at, hints))]
 }
 
+// The lines of the circuit: the flow's rounds, and what ran outside it.
+const linesIn = (view: PaneView, tasks: CircuitTask[], runs: CircuitRun[], at: number, presses: LinePress[]): FlowLines => {
+  const course = view.course ?? NO_COURSE
+  const outside = outsideOf(view, [...(view.past ?? []), ...view.agents])
+  const outsideCost = outside.length ? wholeCost(totals(outside, at, view.usage ?? EMPTY_USAGE)) : undefined
+  return linesOf(roundsOf(course, tasks, runs, at), { course, presses, ...(outsideCost === undefined ? {} : { outsideCost }) }, LINE_WORDS[lang])
+}
+
 // The circuit of what the panel shows, `W` wide: 'empty' with nothing to put on the board, null when it cannot be
 // drawn. A broken drawing must never leave the user without a panel, so an error is a null too: the list is drawn.
-const circuitOf = (view: PaneView, W: number, at: number, moveAt: number, since: number): (CircuitDrawing & { alt: string }) | 'empty' | null => {
+const circuitOf = (view: PaneView, W: number, at: number, moveAt: number, since: number, presses: LinePress[]): (CircuitDrawing & { alt: string }) | 'empty' | null => {
   try {
     const s = tr()
     const look: CircuitLook = { ...figures(), lead: leadName(view.lead), words: circuitWords(), shell: theme.startsWith('christmas') ? 'ball' : 'egg' }
     const tasks = circuitTasks(view)
-    if (!isDrawable(tasks)) return null
-    const board = boardOf(tasks, circuitRuns(view, at), look.words)
-    if (!board.chips.length) return 'empty'
+    if (!isDrawable(tasks, view.course?.rounds.length)) return null
+    const runs = circuitRuns(view, at)
+    const board = boardOf(tasks, runs, look.words, linesIn(view, tasks, runs, at, presses))
+    if (!board.chips.length && !board.lines.length) return 'empty'
     const drawn = circuit(board, W, look, moveAt, since)
     const count = (...states: string[]): number => board.chips.filter(c => states.includes(c.state)).length
     return drawn && { ...drawn,
@@ -2083,9 +2125,8 @@ const openedOf = (what: Opened, data: OpenedData, view: PaneView, W: number, at:
     const look = { ...figures(), clock: (time: number) => new Date(time).toLocaleTimeString(LOCALE[lang], { hour: '2-digit', minute: '2-digit', hour12: false }) }
     const rows = [...(view.past ?? []), ...view.agents]
     if (what.kind === 'gantt') {
-      const { claude, codex } = totals(rows, at, usage)
-      const cost = claude.cost === undefined && codex.cost === undefined ? undefined : (claude.cost ?? 0) + (codex.cost ?? 0)
-      return gantt({ ...shared, lead: leadName(view.lead), ...(cost === undefined ? {} : { cost: fmtCost(cost) }),
+      const cost = wholeCost(flowTotals(view, rows, at))
+      return gantt({ ...shared, lead: leadName(view.lead), ...(cost === undefined ? {} : { cost }),
         ...(data.entry ? { entry: data.entry } : {}), ...(data.overview ? { overview: data.overview } : {}) }, W, { ...look, words: { ...circuitWords(), ...GANTT_WORDS[lang] } }, moveAt)
     }
     // The run the card is about: the last one its worker started.
@@ -2286,6 +2327,14 @@ const mergedPlan = (stored: PlannedTask[], sent: PlannedTask[], started: Readonl
   })
 }
 
+// The tasks with runs that a call sends again from a later round than theirs: they go there, and leave the one named here.
+const movedTasks = (stored: PlannedTask[], sent: PlannedTask[], started: ReadonlySet<string>, rounds: FlowCourse['rounds']): MovedTask[] =>
+  stored.filter(t => started.has(norm(t.title)) && isTaskOf(sent, t.title)).flatMap(t => {
+    const number = roundOfTask(t, rounds.length)
+    const name = rounds[number - 1]?.name
+    return number < rounds.length ? [{ title: t.title, number, ...(name === undefined ? {} : { name }) }] : []
+  })
+
 const readTasks = async ($: EngineInterface): Promise<PlannedTask[]> => boardTasks(await read($, lastPlan), await read($, flow))
 
 const isTaskOf = (tasks: PlannedTask[], title: string): boolean => tasks.some(t => norm(t.title) === norm(title))
@@ -2304,7 +2353,7 @@ const isCheckOwed = (a: AgentRun, title: string): boolean => norm(a.description)
   a.checkPassedAt === undefined && !a.checkOutOfSight && (a.checkRefusals ?? 0) < CHECK_RETURNS_MAX
 
 // What a resumed worker's row becomes under the title it was resumed with. A worker on a
-// task of the plan, sent a title that is no task, does a further round of its task: the row
+// task of the plan, sent a title that is no task, does a further attempt at its task: the row
 // keeps the task's title and the one sent is its note.
 const nextTask = (a: AgentRun, title: string, tasks: PlannedTask[]): Pick<AgentRun, 'description' | 'round' | 'stepNote'> => {
   if (norm(title) === norm(a.description)) return { description: title, round: a.round + 1 }
@@ -2715,6 +2764,10 @@ export const register: Register = (on, options) => {
             type: 'boolean',
             description: "True to clear the finished runs from the panel's Finished list (the user asked, or the list grew long); the totals, the running runs and the planned tasks stay as they are.",
           },
+          round: {
+            type: 'string',
+            description: 'Name, without a number, of the round `tasks` belong to: a new name closes the round before and opens this one; left out, the one under way.',
+          },
           tasks: {
             type: 'array',
             description:
@@ -2920,10 +2973,21 @@ export const register: Register = (on, options) => {
       await pruneTrails($)
       await update($, recordedRuns, prev => ({ ...prev, tasks: {} }))
     }
+    const roundCall: CourseCall = { round: input.round, at: await $.clock.now(), isNewFlow: isAnotherFlow, isFinished: input.finished === true,
+      hasTasks: sent.length > 0, hasPlan: boardTasks(await read($, lastPlan), prev).length > 0 }
+    let step = courseAfter(NO_COURSE, roundCall)
+    let moved: MovedTask[] = []
     // One right after the other, every read done, or a call that overlaps this one leaves them on different plans.
-    await update($, flow, p => merge(p, input))
-    if (isAnotherFlow) await update($, lastPlan, () => mergedPlan([], sent, started))
-    else if (sent.length) await update($, lastPlan, stored => mergedPlan(boardTasks(stored, prev), sent, started))
+    await update($, course, held => (step = courseAfter(held, roundCall)).course)
+    if (step.isAfresh) await update($, linePresses, () => [])
+    await update($, flow, p => merge(p, input, step.opensRound))
+    if (step.isAfresh || sent.length) await update($, lastPlan, stored => {
+      const { rounds } = step.course
+      const board = isAnotherFlow ? [] : boardTasks(stored, prev)
+      const kept = step.isAfresh ? board.map(({ flowRound: _, ...t }) => t) : board
+      moved = movedTasks(kept, sent, started, rounds)
+      return sent.length || isAnotherFlow ? mergedPlan(kept, rounds.length ? sent.map(t => ({ ...t, flowRound: rounds.length })) : sent, started) : kept
+    })
     if (input.clearFinished === true) await clearDone($)
     await syncRunning($)
     const next = await read($, flow)
@@ -2938,7 +3002,7 @@ export const register: Register = (on, options) => {
       }
     }
     const card = input.tasks ? routingCard(next) : undefined
-    return { result: [`ok: ${label(next ?? blank(), runningOf(await read($, agents)))}`, await budgetLines($), ...spent, ...(card ? [card] : [])].join('\n') }
+    return { result: [`ok: ${label(next ?? blank(), runningOf(await read($, agents)))}`, await budgetLines($), ...spent, ...(moved.length ? [tr().movedTasks(moved)] : []), ...(card ? [card] : [])].join('\n') }
   })
 
   // A worker's own progress: the call runs in the worker's loop, so agentId names it.
@@ -3461,7 +3525,7 @@ export const register: Register = (on, options) => {
     // started and not refreshed since, or held by the picker): the live values then.
     const copy = await read($, shown)
     const isBehind = copy !== null && (await read($, runningIds)).some(id => !copy.agents.some(a => a.id === id && a.status === 'running'))
-    const view: PaneView = copy && !isBehind ? copy : { flow: await read($, flow), agents: await read($, agents), past: await read($, past), plan: await read($, lastPlan), lead: await read($, leadModel), now: await $.clock.now(), models: await read($, models), usage: await read($, usageReadings) }
+    const view: PaneView = copy && !isBehind ? copy : { flow: await read($, flow), agents: await read($, agents), past: await read($, past), plan: await read($, lastPlan), course: await read($, course), lead: await read($, leadModel), now: await $.clock.now(), models: await read($, models), usage: await read($, usageReadings) }
     const hints = view.models ?? EMPTY_MODELS
     const usage = view.usage ?? EMPTY_USAGE
     const history = view.past ?? []
@@ -3475,7 +3539,7 @@ export const register: Register = (on, options) => {
     const running = list.filter(a => a.status === 'running').reverse()
     const finished = list.filter(a => a.status !== 'running' && isShown(a)).reverse()
     const planned = plannedOf(f, everyRun)
-    const t = totals(everyRun, at, usage)
+    const t = flowTotals(view, everyRun, at)
     // The pane's title says "Agents"; inside, only the flow's own name.
     const title = f && !f.isFinished ? f.title : ''
 
@@ -3549,6 +3613,20 @@ export const register: Register = (on, options) => {
       const ganttButton = <Button key="gantt" label={GANTT_LABEL} plain onPress={openGantt} />
       const openWorker = async (worker: string, from: null | 'gantt', origin?: { x: number; y: number }) =>
         openInPane($, { kind: 'worker', worker, from, at: await $.clock.now(), ...(origin ? { origin } : {}) }, watcher)
+      // The chips move: the trips already under way do not start again there.
+      const pressLine = async (line: string, isOpen: boolean) => {
+        await remounted($)
+        const pressedAt = await $.clock.now()
+        await update($, linePresses, presses => withPress(presses, { line, isOpen, at: pressedAt }))
+      }
+      const press = (zone: Zone, from: null | 'gantt') => {
+        switch (zone.opens) {
+          case 'gantt': return openGantt()
+          case 'worker': return openWorker(zone.worker, from, { x: zone.x + zone.w / 2, y: zone.y + zone.h / 2 })
+          case 'line': return pressLine(zone.line, zone.isOpen)
+          default: return zone satisfies never
+        }
+      }
       const spacer = (key: string, across: number, down: number) => <Svg key={key} source={blankSvg(across, down)} alt="" width={across} height={down} />
       // The board is replaced whenever a word on it changes; what moves lies over it, and is replaced only when the flow
       // does. Over both, a grid of transparent buttons.
@@ -3567,8 +3645,7 @@ export const register: Register = (on, options) => {
                     ...(cell.before ? [spacer(`before-${zone.key}`, cell.before, 1)] : []),
                     <Box key={`cell-${zone.key}`} flexDirection="column" gap={0} flexShrink={0}>
                       {cell.above > 0 && spacer(`over-${zone.key}`, cell.w, cell.above)}
-                      <Button key={`open-${zone.key}`} plain label={zone.label}
-                        onPress={() => (zone.worker === undefined ? openGantt() : openWorker(zone.worker, from, { x: zone.x + zone.w / 2, y: zone.y + zone.h / 2 }))}>
+                      <Button key={`open-${zone.key}`} plain label={zone.label} onPress={() => press(zone, from)}>
                         {spacer(`zone-${zone.key}`, cell.w, cell.h)}
                       </Button>
                     </Box>,
@@ -3614,7 +3691,7 @@ export const register: Register = (on, options) => {
       )
       if (width.W !== W) width = { W, since: width.W ? clockAt : 0 }
       // The panel's copy can lag behind, so a redraw uses the current time for trips.
-      const drawn = isCircuit ? circuitOf(view, W, at, clockAt, Math.max(width.since, await read($, remountedAt))) : null
+      const drawn = isCircuit ? circuitOf(view, W, at, clockAt, Math.max(width.since, await read($, remountedAt)), await read($, linePresses)) : null
       if (drawn) {
         return (
           <Box flexDirection="column">
@@ -3674,7 +3751,7 @@ export const register: Register = (on, options) => {
           </Box>
           <Text dimColor wrap="truncate-end">
             {'  '}
-            {[tier === 'other' ? a.type : tier, model, a.round > 1 ? `${s.round} ${a.round}` : ''].filter(Boolean).join(' · ')}
+            {[tier === 'other' ? a.type : tier, model, a.round > 1 ? `${s.attempt} ${a.round}` : ''].filter(Boolean).join(' · ')}
           </Text>
           <Text wrap="truncate-end">
             {'  '}

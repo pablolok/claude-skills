@@ -119,6 +119,12 @@ A report is a claim, not a fact. For each task:
 5. **Accept**, or **return** with the list of defects, to the same tier or a higher one. After two returns, plan again
    or ask the user.
 
+**Long work goes in rounds**, with no limit and no question to go on, until the goal at the top of the plan is met. A
+finding beyond the returned task is a line in a list kept in a file, not a new task. When the round's tasks are over,
+check once what it changed, clean the list and open the next round whole, one worker per area. Serious findings open
+it; minor ones wait for a single last round, whose own minor findings only go in the report. Never close with lines
+still in the list: each is done, or dropped with its reason in the report.
+
 For a risky diff (permissions, stored data, concurrency, compatibility), ask a fresh Careful worker for a review that
 changes nothing: its brief starts with "Read and follow <skill>/references/review.md" in place of the worker rules, then
 gives the diff, what it is meant to do and what to look at first, not your conclusion. Each finding is a claim: check it

@@ -1,0 +1,105 @@
+// A flow's rounds: named groups of tasks, one after the other. Pure: what a `progress` call does to them, and what the
+// drawings read of them. A round here is always the flow's (`FlowRound`, a task's `flowRound`); the `round` of a run and
+// of a chip is another thing, the attempt at one task, which the panel calls "attempt 2".
+import type { FlowCourse, FlowRound } from '../types'
+import { currentOf, inOrder, isOpen } from './run-order'
+import type { OrderedRun } from './run-order'
+import { workTime } from './spent'
+
+export const NO_COURSE: FlowCourse = { rounds: [] }
+
+const roundName = (value: unknown): string | undefined =>
+  (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '') || undefined
+
+const isNamed = (round: FlowRound | undefined, name: string): boolean => round?.name?.toLowerCase() === name.toLowerCase()
+
+/** A `progress` call, as far as the rounds go. `isNewFlow`: it starts with a clean board. `hasPlan`: the board had tasks before it. */
+export type CourseCall = { round: unknown; at: number; isNewFlow: boolean; isFinished: boolean; hasTasks: boolean; hasPlan: boolean }
+
+/** The course after `call`. `isAfresh`: the rounds before are gone, and what the kept tasks say of them with them. */
+export const courseAfter = (course: FlowCourse, call: CourseCall): { course: FlowCourse; opensRound: boolean; isAfresh: boolean } => {
+  const name = roundName(call.round)
+  // Over, a flow is taken up again only by a call that brings work: one that closes it once more, or clears the list, is not.
+  const isResumed = course.finishedAt !== undefined && !call.isFinished && (call.hasTasks || name !== undefined)
+  const isAfresh = call.isNewFlow || isResumed
+  const { rounds, finishedAt } = isAfresh ? NO_COURSE : course
+
+  const opensRound = name !== undefined && finishedAt === undefined && !isNamed(rounds.at(-1), name)
+  // The tasks from before the first name are a round of their own, open since the flow began.
+  const before: FlowRound[] = !rounds.length && call.hasPlan && !call.isNewFlow ? [{ openedAt: 0 }] : rounds
+  const closedAt = finishedAt ?? (call.isFinished ? call.at : undefined)
+  return { opensRound, isAfresh, course: {
+    rounds: opensRound ? [...before, { name, openedAt: call.at }] : rounds,
+    ...(closedAt === undefined ? {} : { finishedAt: closedAt }),
+  } }
+}
+
+/** `key` is the title a run and its task are matched by. */
+type Keyed = { key: string }
+
+/** A run started once the flow was over, on no task of its plan: a look-up of the session, not the flow's work. */
+export const isOutsideFlow = (run: Keyed & Pick<OrderedRun, 'startedAt'>, planKeys: ReadonlySet<string>, finishedAt: number | undefined): boolean =>
+  finishedAt !== undefined && run.startedAt > finishedAt && !planKeys.has(run.key)
+
+/** The number of the round a task is in, of a flow with `count`: one from before the first name is in the first. */
+export const roundOfTask = ({ flowRound = 1 }: { flowRound?: number }, count: number): number => Math.max(1, Math.min(flowRound, count))
+
+type RoundTask = Keyed & { flowRound?: number }
+type RoundRun = Keyed & OrderedRun & { endedAt?: number }
+
+export type RoundState = 'delivered' | 'failed' | 'underWay'
+
+/** A round as the drawings read it: the tasks and the runs are the ones handed in. */
+export type Round<Task, Run> = {
+  /** From 1, in the order they opened. */
+  number: number
+  /** None for the tasks a flow had before its first named round. */
+  name?: string
+  /** The one open now: the last, until the flow is finished. */
+  isUnderWay: boolean
+  /** Failed when a task's current run failed, also in the round under way; under way too while a closed round's task is still at work. */
+  state: RoundState
+  tasks: Task[]
+  tasksDone: number
+  /** Oldest first: those of its tasks, and those that are no task and started while it was open. */
+  runs: Run[]
+  /** The time with at least one of its runs at work. */
+  ms: number
+}
+
+export type RoundsView<Task, Run> = {
+  /** Empty in a flow that named none. */
+  rounds: Round<Task, Run>[]
+  /** What ran outside the flow, oldest first. */
+  outside: Run[]
+}
+
+export const roundsOf = <Task extends RoundTask, Run extends RoundRun>(
+  course: FlowCourse, tasks: readonly Task[], runs: readonly Run[], at: number): RoundsView<Task, Run> => {
+  const planKeys = new Set(tasks.map(t => t.key))
+  const rows = inOrder(runs)
+  const isOutside = (run: Run): boolean => isOutsideFlow(run, planKeys, course.finishedAt)
+  const inside = rows.filter(run => !isOutside(run))
+
+  const count = course.rounds.length
+  const roundOfKey = new Map<string, number>()
+  for (const task of tasks) if (!roundOfKey.has(task.key)) roundOfKey.set(task.key, roundOfTask(task, count))
+  // One that started before any round, its worker still going from the flow before, is the first round's.
+  const openedBy = (time: number): number => Math.max(1, course.rounds.findLastIndex(r => r.openedAt <= time) + 1)
+
+  const rounds = course.rounds.map(({ name }, i): Round<Task, Run> => {
+    const number = i + 1
+    const isUnderWay = number === count && course.finishedAt === undefined
+    const ownTasks = tasks.filter(t => roundOfTask(t, count) === number)
+    const ownRuns = inside.filter(r => (roundOfKey.get(r.key) ?? openedBy(r.startedAt)) === number)
+    const current = ownTasks.map(t => currentOf(ownRuns.filter(r => r.key === t.key)))
+    const isAtWork = current.some(run => run !== undefined && isOpen(run))
+    return {
+      number, ...(name === undefined ? {} : { name }), isUnderWay,
+      state: current.some(run => run?.state === 'failed') ? 'failed' : isUnderWay || isAtWork ? 'underWay' : 'delivered',
+      tasks: ownTasks, tasksDone: current.filter(run => run?.state === 'done').length,
+      runs: ownRuns, ms: workTime(ownRuns, at),
+    }
+  })
+  return { rounds, outside: rows.filter(isOutside) }
+}

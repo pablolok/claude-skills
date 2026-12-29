@@ -7,10 +7,12 @@ import { fmtCost } from './text'
 const NOTHING: Spent = { ms: 0, usd: 0 }
 
 /** The counters as they stand at `at`, and every run the panel holds. */
-export type EntryReading = EntryPoint & { runs: readonly { startedAt: number; endedAt?: number }[] }
+export type EntryReading = EntryPoint & { runs: readonly WorkSpan[] }
+
+type WorkSpan = { startedAt: number; endedAt?: number }
 
 /** The time from `from` to `to` with at least one run going. */
-const timeAtWork = (runs: EntryReading['runs'], from: number, to: number): number => {
+const timeAtWork = (runs: readonly WorkSpan[], from: number, to: number): number => {
   const stretches = runs.map(r => ({ start: r.startedAt, end: Math.min(r.endedAt ?? to, to) })).sort((a, b) => a.start - b.start)
   let ms = 0
   let reached = from
@@ -20,6 +22,10 @@ const timeAtWork = (runs: EntryReading['runs'], from: number, to: number): numbe
   }
   return ms
 }
+
+/** The time with at least one of these runs going, those still open as they stand at `at`: hours with nobody at work are not in it. */
+export const workTime = (runs: readonly WorkSpan[], at: number): number =>
+  timeAtWork(runs.map(r => ({ startedAt: r.startedAt, endedAt: r.endedAt ?? Math.max(at, r.startedAt) })), -Infinity, Infinity)
 
 export const spentSince = (since: EntryPoint, reading: EntryReading): Spent => ({
   ms: timeAtWork(reading.runs, since.at, reading.at),

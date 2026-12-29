@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { blank, gridOf } from './zones'
 import type { Zone } from './zones'
 
-const zone = (key: string, x: number, y: number, w: number, h: number): Zone => ({ key, label: key, x, y, w, h })
+const zone = (key: string, x: number, y: number, w: number, h: number): Zone => ({ key, opens: 'gantt', label: key, x, y, w, h })
 /** Where a surface that stacks the grid's pieces puts each zone, as key: x, y, width, height. */
 const placed = (zones: Zone[]): Record<string, number[]> => {
   const out: Record<string, number[]> = {}

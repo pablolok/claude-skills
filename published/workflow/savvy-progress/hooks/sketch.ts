@@ -10,6 +10,13 @@ export const COLOR = {
   done: '#4fd69c', delivered: '#3aa97c', failed: '#ff7d72', gold: '#f0b849', verify: '#b79cff', read: '#5b9bea', think: '#4a5573',
 } as const
 
+/** The colors of the circuit's board, which the lines on it share. */
+export const BOARD_COLOR = {
+  board: '#07201d', dot: '#164840', bus: '#24594f', idle: '#2f7567', pin: '#d6b25e', chip: '#121b24', plannedChip: '#0f2624', leadChip: '#18222d',
+  strong: '#ffffff', text: '#c3ccd8', quiet: '#a5bcb6', model: '#a9d3f5', track: '#29353f', ink: '#121b24', badge: '#f2f4f8',
+  planned: '#5f8a80', waiting: '#ffb84d', failed: '#ff7d72', done: '#4fd69c',
+} as const
+
 /** The words both drawings use. */
 export type TimeWords = {
   now: string; estimate: string; atWork: string; parked: string; cost: string; more: (count: number) => string

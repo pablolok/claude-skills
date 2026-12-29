@@ -34,7 +34,7 @@ export type RelayMark = { seq: number; open: { seq: number; action: OpenAction }
 /** An action Codex reports; `seq` counts them within a session. */
 export type RelayAction = { seq: number; kind: 'cmd' | 'edit'; what: string; paths: string[]; from: number; to?: number; failed?: boolean }
 
-/** How long a task took over all its rounds, and what it cost. No title, path or project name is in it. */
+/** How long a task took over all its attempts (`rounds` counts them), and what it cost. No title, path or project name is in it. */
 export type RunSample = { at: number; ms: number; usd: number; model: string; rounds: number; sentBack: number }
 export type Runs = Record<string, RunSample[]>
 /** A task already in the store: its sample there, to find it again, and the runs counted in it. */
@@ -56,7 +56,17 @@ export type PlannedTask = {
   /** For tier `other`: the agent type the task runs as. */
   agent?: string
   check?: string
+  /** The number of the flow's round it is in: the last whose call held it. None in a flow with no rounds, or from before its first. */
+  flowRound?: number
 }
+
+/** One of a flow's rounds: a named group of tasks. A run's `round` is not this, but the attempt at its task. */
+export type FlowRound = { name?: string; openedAt: number }
+/** The flow's rounds in order, none until a call names one, and when it was finished. The last is under way until then. */
+export type FlowCourse = { rounds: FlowRound[]; finishedAt?: number }
+
+/** A line of the circuit as a press left it: a round's (`round:2`) or the one of what ran outside the flow (`outside`). */
+export type LinePress = { line: string; isOpen: boolean; at: number }
 
 export type Flow = {
   title: string
@@ -175,6 +185,7 @@ export type AgentRun = {
   tokens: number
   costUsd: number
   steps: number
+  /** The attempt at its task, from 1: a task given back is at its second. The flow's rounds are `FlowRound`. */
   round: number
   /** Started by a workflow script's `agent()`: `$.agent.list()` never lists it. */
   isWorkflow?: boolean
@@ -322,6 +333,8 @@ export type PaneView = {
   /** Absent as above. */
   plan?: PlannedTask[]
   /** Absent as above. */
+  course?: FlowCourse
+  /** Absent as above. */
   lead?: Lead | null
   now: number
   models?: ModelHints
@@ -335,7 +348,7 @@ declare module 'claude-code' {
     'savvy-progress': {
       trails: Record<string, Trail>
       runs: Runs
-      /** The runs of this session already in `runs`: a further round replaces its task's sample, also after a reload. */
+      /** The runs of this session already in `runs`: a further attempt replaces its task's sample, also after a reload. */
       recorded: Recorded
       flow: Flow | null
       agents: AgentRun[]
@@ -347,6 +360,10 @@ declare module 'claude-code' {
        * finished flow, until a new one.
        */
       plan: PlannedTask[]
+      /** The flow's rounds and its end. It outlives the flow as `plan` does: what runs after the end is told apart by it. */
+      course: FlowCourse
+      /** The circuit's lines the user opened or closed, the last pressed last; the others are open or not by themselves. Gone with the flow's rounds. */
+      linePresses: LinePress[]
       /** The backlog entry the flow works on; null until one is named, and once the flow is finished. */
       entry: EntryLog | null
       entryPanel: EntryPanel | null

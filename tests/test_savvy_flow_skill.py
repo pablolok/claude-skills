@@ -43,8 +43,11 @@ PANEL_NON_THEMES = {"auto", "classic"}
 THEMES = pathlib.Path("references") / "themes.md"
 #: How a flow works from the project's backlog, out of the core: most flows have no register and never read it.
 BACKLOG = pathlib.Path("references") / "backlog.md"
-#: The SKILL.md of 2.6.0, in bytes: it is paid at every step, so a new subject goes in a reference, not in the core.
-MAX_SKILL_BYTES = 57_210
+#: How a long flow is ordered, out of the core: a small plan is one round and never reads it.
+ROUNDS = pathlib.Path("references") / "rounds.md"
+MAX_ROUNDS_BYTES = 4_500
+#: The size SKILL.md has reached, in bytes: it is paid at every step, so a new subject goes in a reference, not in the core.
+MAX_SKILL_BYTES = 57_200
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
           "December")
 #: A feast that moves with Easter names no month in its window: the months the panel's calendar can put it in
@@ -582,6 +585,53 @@ class TestBacklog(unittest.TestCase):
 
     def test_the_core_does_not_grow(self) -> None:
         self.assertLessEqual(len(_read(PUBLISHED / "SKILL.md").encode("utf-8")), MAX_SKILL_BYTES)
+
+
+class TestRounds(unittest.TestCase):
+    """Work found on the way is gathered and opened as a round, so a long flow is ordered without being limited."""
+
+    def setUp(self) -> None:
+        self.text = _flat(_read(PUBLISHED / "SKILL.md"))
+        self.rules = _flat(_read(PUBLISHED / ROUNDS))
+
+    def test_the_plan_points_at_the_reference_when_a_second_round_is_in_sight(self) -> None:
+        self.assertIn("read `references/rounds.md` once", self.text)
+
+    def test_a_finding_beyond_the_returned_task_goes_to_the_list(self) -> None:
+        self.assertIn("goes to the list, not to a new task (`references/rounds.md`)", self.text)
+        self.assertIn("**a line in a list, not a task**", self.rules)
+
+    def test_the_goal_ends_the_flow_with_no_limit_and_no_question(self) -> None:
+        self.assertIn("It ends the flow, not a count.", self.rules)
+        self.assertIn("no limit on tasks, workers or rounds, no question to the user to go on", self.rules)
+
+    def test_a_defect_that_blocks_a_task_under_way_does_not_wait(self) -> None:
+        self.assertIn("**Exception**: a defect that blocks a task under way", self.rules)
+
+    def test_a_round_is_checked_once(self) -> None:
+        self.assertIn("never one per group of fixes", self.rules)
+
+    def test_minor_findings_get_a_single_last_round(self) -> None:
+        self.assertIn("for a single last round", self.rules)
+        self.assertIn("looks only at its own changes", self.rules)
+
+    def test_the_panel_gets_the_round_only_when_its_tool_offers_the_field(self) -> None:
+        self.assertIn("`round`, only if the tool's schema offers it", self.text)
+        self.assertIn("Only when the `progress` tool's schema offers `round`", self.rules)
+
+    def test_the_flow_keeps_its_title_from_round_to_round(self) -> None:
+        self.assertIn("under the same `title`", self.text)
+        self.assertNotIn("the new `title`", self.text)
+        self.assertIn("Keep the flow's `title` for every round", self.rules)
+
+    def test_a_task_title_is_not_used_twice(self) -> None:
+        self.assertIn("A task's title is never used twice in a flow", self.rules)
+
+    def test_the_flow_never_finishes_with_lines_left(self) -> None:
+        self.assertIn("**Never finish with lines still in the list.**", self.rules)
+
+    def test_the_reference_stays_short(self) -> None:
+        self.assertLessEqual(len(_read(PUBLISHED / ROUNDS).encode("utf-8")), MAX_ROUNDS_BYTES)
 
 
 class TestThemes(unittest.TestCase):

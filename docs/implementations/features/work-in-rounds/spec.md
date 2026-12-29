@@ -60,8 +60,22 @@ A defect that blocks a task under way is fixed in the round, as today. A small p
 
 ### The call
 
-`progress` takes an optional `round`: the name of the round its `tasks` belong to. A new name closes the round before and
-opens this one. Without it, the panel is today's.
+`progress` takes an optional `round`: the name of the round its `tasks` belong to, without a number, which the panel adds.
+A new name closes the round before and opens this one. Without it, the panel is today's.
+
+- A flow that sends its first `round` after it has tasks: those are round 1, with no name.
+- The same name again, whatever its case and spaces, is the same round. A name used by a closed round opens a new one.
+- `total` and `done` stay the whole flow's. A call that opens a round and gives no `total` gets `done` plus its tasks.
+- A title is a task's address, for its runs and its check, so it is not used twice in a flow. A task sent again in a later
+  round moves there, with its runs, and the answer says so in one line.
+
+### What is a round's
+
+- **A task**: of the last round whose call held it. Links between tasks of two rounds are kept, and drawn when both are open.
+- **A run** follows its task. One that is no task of the plan (a search, a reviewer) is of the round open when it
+  started, in that round's group "outside the plan", and counts in the flow as today.
+- **Outside the flow**: a run started after `finished: true` that is no task of the plan. A finished task taken up again
+  is still the flow's. This holds for a flow with no rounds too.
 
 ### The panel
 
@@ -74,7 +88,7 @@ opens this one. Without it, the panel is today's.
  ▾ Round 3 · Silent errors
    [chip]──[chip]     chips, figures and
       └──[chip]       wires as they are
- ▸ Outside the flow · 6 look-ups
+ ▸ Outside the flow      6 agents · $1
 ```
 
 The animated drawing the owner approved: [mockup](mockup/index.html).
@@ -84,9 +98,18 @@ The animated drawing the owner approved: [mockup](mockup/index.html).
 - **Movement**: when a round closes, its chips fold into the line. Nothing else is new.
 - **A round with a failed task** shows it on its line.
 - **List and Gantt** show the same rounds, with the same names, folded the same way.
-- **Outside the flow**: what runs after the end, or was never in the plan, in one folded line, out of the flow's count,
-  cost and time.
-- **Time** is the time with at least one worker at work, as `Spent` already counts it.
+- **What a line says**: the mark (delivered, failed, under way), "Round 2 · name", then the tasks and the time at work; the
+  round under way says "2 of 5" instead. The name keeps its room: the time goes first, then the count.
+- **What is open**: the last round, and nothing else, until a press says otherwise; also once the flow is finished, so that
+  the board is not empty. A press holds until the next flow.
+- **The orchestrator's line**: "Round 3 · 2/5 delivered · 14/17 in all"; the flow finished, "3 rounds · 17/17 delivered".
+- **Too much opened by hand to be drawn**: the rounds pressed longest ago are folded again; the board never gives way to the
+  list for that.
+- **Outside the flow**: one folded line with how many and what they cost, out of the flow's count, cost and time.
+- **Time**, in the header too, is the time with at least one worker at work, as `Spent` already counts it.
+- **The chip's own "round 2"**, a task given back, becomes "attempt 2", in every view: two meanings of one word cannot
+  stand side by side.
+- A worker who walks from a chip of a folded round walks from that round's line.
 
 ## 4. Design decisions
 
@@ -94,7 +117,7 @@ The animated drawing the owner approved: [mockup](mockup/index.html).
 |---|---|---|---|
 | 1 | What ends a flow | its goal | the owner wants it to go on alone |
 | 2 | Who says which round a task is in | the orchestrator, by the round's name | the panel cannot guess it from titles |
-| 3 | Where the rule is written | in place of text of `SKILL.md`, which does not grow | it is paid at every step |
+| 3 | Where the rule is written | `references/rounds.md` of savvy-flow, read when a second round is in sight; `SKILL.md` has the pointer and does not grow | `SKILL.md` is paid at every step |
 | 4 | A session's look-ups | kept, but apart | they cost money and must be seen, but are not the flow's work |
 
 **What does NOT change**: a flow of one round, in all three views; how a worker is reused, reviewed or returned; the
@@ -107,15 +130,16 @@ and the flow cannot be finished with lines still in it.
 
 | Phase | State | What it delivers |
 |---|---|---|
-| **P1** Rounds in the circuit | 📋 | the `round` field, the folded lines, what is outside the flow set apart, the time at work |
-| **P2** The rule | 📋 | savvy-flow gathers, opens rounds whole, checks once per round |
+| **P1** Rounds in the circuit | 🔎 — shipped in savvy-progress 1.39.0 on 2026-12-29; to see in the real panel | the `round` field, the folded lines, what is outside the flow set apart, the time at work |
+| **P2** The rule | 🔎 — shipped in savvy-flow 2.8.0 on 2026-12-29; to see in a long flow | savvy-flow gathers, opens rounds whole, checks once per round |
 | **P3** List and Gantt | 📋 | the same rounds in the other two views |
 
 P1 and P2 ship together: neither gives the owner the order asked for without the other.
 
 ## Acceptance
 
-- With no `round`, the three views are identical, character for character, to the version before.
+- With no `round` and nothing run after the end, the three views are identical, character for character, to the version
+  before, but for the time in the header and the word "attempt".
 - 40 tasks in six rounds, at 240, 340, 430 and 900 px: no text outside the panel, no source over 120,000 characters.
 - A round opened by hand is still open after a redraw, and after the next round starts.
 - A look-up run after the end changes neither the flow's count nor its cost nor its time.

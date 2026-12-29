@@ -25,6 +25,7 @@ plugin (its `agents/` folder): a managed copy under `.claude/skills/savvy-flow/`
 | `scripts/codex-status.mjs` | Bounded atomic status snapshots from JSON stdout and positioned rollout tails; no dependencies. |
 | `references/codex-review.md`, `codex-review.schema.json` | The prompt and the answer's JSON schema of the critical review a Codex relay runs on a diff: a verdict, and findings with file, lines, scenario, evidence, confidence and fix. |
 | `references/backlog.md` | Working from the project's backlog: finding the entry, planning from its phase, the panel's `entry`, what is written back and when. Read once per flow, only where the project has a register and the session the `backlog` skill. |
+| `references/rounds.md` | Long work in rounds: the goal that ends the flow, findings gathered in a list, one check per round, a single last round for the minor ones, the panel's `round`. Read once, when a second round is in sight. |
 | `references/themes.md` | The chat themes, one section per month: each theme's window, its mascot per tier, the orchestrator's mark, the review marks and the closing line. The orchestrator reads the current month's section, or one theme's row. |
 | `agents/savvy-fable.md` | Fable / high: plans only, on the user's yes for each launch. |
 | `agents/savvy-heavy.md` | Opus / xhigh: unfamiliar code, unclear root cause. |

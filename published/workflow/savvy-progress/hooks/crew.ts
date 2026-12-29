@@ -3,10 +3,12 @@
 import { boardOf } from './circuit'
 import type { CircuitRun, CircuitTask, CircuitWords } from './circuit'
 
+export { currentOf, inOrder, isOpen } from './run-order'
+
 // The board also writes notes and messages, which nobody reads here.
 const none = (): string => ''
 const NO_WORDS: CircuitWords = {
-  lead: '', messages: '', outside: '', ready: '', round: '', waitsFor: none, folded: none, tally: none, task: '', again: '', delivered: '', failed: '',
+  lead: '', messages: '', outside: '', ready: '', attempt: '', waitsFor: none, folded: none, tally: none, task: '', again: '', delivered: '', failed: '',
 }
 const TASK_ID = 'task:'
 const WORKER_ID = 'worker:'
@@ -18,15 +20,6 @@ export const linksOf = (tasks: CircuitTask[]): number[][] =>
 /** Every worker's letter. With no plan the board has a chip per worker. */
 export const lettersOf = (runs: CircuitRun[]): ReadonlyMap<string, string> =>
   new Map(boardOf([], runs, NO_WORDS).chips.filter(c => c.id.startsWith(WORKER_ID)).map(c => [c.id.slice(WORKER_ID.length), c.worker ?? '']))
-
-export const isOpen = (run: CircuitRun): boolean => run.state === 'running' || run.state === 'waiting'
-
-/** Oldest first; of two that start together the live one is the later. */
-export const inOrder = (runs: readonly CircuitRun[]): CircuitRun[] =>
-  [...runs].sort((a, b) => a.startedAt - b.startedAt || Number(a.isLive) - Number(b.isLive))
-
-/** The run a task shows, of its runs in order: the one still at work, else the last. */
-export const currentOf = (own: readonly CircuitRun[]): CircuitRun | undefined => own.findLast(isOpen) ?? own.at(-1)
 
 /** A run's `3/5`, null when it reports no steps. */
 export const stepsOf = (run: CircuitRun): { closed: number; total: number } | null => {

@@ -132,7 +132,7 @@ test('a delivered plan shows its real end, with nothing foreseen and no now', ()
 
 test('a row that has a worker opens its card, one nobody has taken does not', () => {
   const { zones, height } = gantt(input(), 430, LOOK, AT)
-  expect(zones.map(z => [z.worker, z.label])).toEqual([['a', 'A: Orders'], ['b', 'B: Prices'], ['a', 'A: Check']])
+  expect(zones.map(z => [z.opens === 'worker' ? z.worker : z.opens, z.label])).toEqual([['a', 'A: Orders'], ['b', 'B: Prices'], ['a', 'A: Check']])
   expect(new Set(zones.map(z => z.key)).size).toBe(3)
   for (const [i, r] of zones.entries()) {
     const title = labelsOf(sourceOf()).find(l => l.text === ['Orders', 'Prices', 'Check'][i])!

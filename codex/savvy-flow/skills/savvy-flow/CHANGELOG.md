@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.8.0] - 2026-12-29
+- long work goes in rounds, with no limit and no question to go on: what a check or a review finds is gathered in a list, then opened as a whole named round with one check at its end; serious findings open the next round, minor ones wait for a single last one, and the goal ends the flow. The rule is in references/rounds.md, read only when a second round is in sight. A re-plan keeps the flow's title.
+
+
 ## [2.7.0] - 2026-12-29
 - Works from the project's backlog when the backlog skill is installed and the project has a register: a flow starts from an entry, follows its phase, names it in commits, and leaves its state, time and cost up to date. Codex relays keep Codex off the user's desktop, browser and connected accounts, give it rules for Windows shells, run the checks its sandbox refuses, and resume outside a git repository. A search that finds nothing no longer counts as a failed command.
 

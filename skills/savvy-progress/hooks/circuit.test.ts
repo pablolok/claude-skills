@@ -8,9 +8,9 @@ import { SOURCE_LIMIT } from './sketch'
 import { textWidth } from './text'
 
 const WORDS: CircuitWords = {
-  lead: 'Orchestrator', messages: 'Messages', outside: 'Outside the plan', ready: 'ready to start', round: 'round',
+  lead: 'Orchestrator', messages: 'Messages', outside: 'Outside the plan', ready: 'ready to start', attempt: 'attempt',
   waitsFor: tasks => `waits for ${tasks}`, folded: n => `${n} finished`, tally: (done, all, workers, reuses) => `${done}/${all} delivered · ${workers} workers · ${reuses} reuses`,
-  task: 'new task', again: 'another round', delivered: 'delivered', failed: 'failed',
+  task: 'new task', again: 'another attempt', delivered: 'delivered', failed: 'failed',
 }
 const LOOK: CircuitLook = { lead: 'Opus 5.5 · high', words: WORDS, css: figureCss(null), shell: 'egg',
   figure: (name, isWalking) => figureSvg(name, null, isWalking, 1) }
@@ -589,7 +589,7 @@ test('titles are text, never markup', () => {
 for (const W of [240, 340, 900]) test(`at ${W} px the orchestrator opens the Gantt and each chip somebody took its worker's card`, () => {
   const board = boardOf(PLAN, [run('w', 'Orders', DONE), run('w', 'Export', { startedAt: 6000 }), run('x', 'Look around')], WORDS)
   const { zones, height } = circuit(board, W, LOOK, STILL)!
-  expect(zones.map(z => [z.worker, z.label])).toEqual([[undefined, 'Orchestrator: Gantt'], ['w', 'A: Orders'], ['w', 'A: Export'], ['x', 'B: Look around']])
+  expect(zones.map(z => [z.opens === 'worker' ? z.worker : z.opens, z.label])).toEqual([['gantt', 'Orchestrator: Gantt'], ['w', 'A: Orders'], ['w', 'A: Export'], ['x', 'B: Look around']])
   expect(new Set(zones.map(z => z.key)).size).toBe(4)
   const { boxes } = layoutOf(board, W, false)
   for (const z of zones.slice(1)) expect(boxes.get(z.key)).toMatchObject({ x: z.x, y: z.y, w: z.w, h: z.h })

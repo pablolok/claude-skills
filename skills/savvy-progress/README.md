@@ -62,9 +62,9 @@ the mod needs.
   work waking it) makes it a running row that has not reported yet. The host hands that tool to a background
   subagent only in some permission modes (auto among them); a worker without it ends with a plain answer and,
   with background work left, stays `waiting` until the roster settles.
-  A resumed worker takes a new task title from SendMessage's `summary` and starts at round 1 for that title. On a task
-  of the plan, a `summary` that is no task's title is a further round of that task: the row keeps the task's title and
-  shows the summary as its note. The task a worker finished before it was resumed on another stays in Finished, and what
+  A resumed worker takes a new task title from SendMessage's `summary` and starts at attempt 1 for that title. On a task
+  of the plan, a `summary` that is no task's title is a further attempt at that task: the row keeps the task's title and
+  shows the summary as its note, and every view says `attempt 2`. The task a worker finished before it was resumed on another stays in Finished, and what
   it spent stays in the header's cost, tokens and time, until a new flow starts.
   This also works when SendMessage reuses an existing loop without `agent.spawn`: the queued title takes effect
   before that agent's next model turn, without renaming steps of its current turn.
@@ -73,9 +73,14 @@ the mod needs.
   steps, each dependency a wire, the orchestrator with its own model on top and the last four messages below. Work
   outside the plan has a group of its own. The board keeps every chip until a new flow starts, also after the bar is
   dismissed, the flow is finished or the finished runs are cleared from the list. Workers walk to their chips, letters
-  travel both ways, and dots run along wires feeding work in progress. It shows no times, so it is drawn
-  again only when something changes. A plan too long to draw shows the list, with a line saying so. The terminal, the
-  editor and the collapsed panel have no circuit.
+  travel both ways, and dots run along wires feeding work in progress. Only the lines below show times, by the minute, so
+  it is drawn again only when something changes. A plan too long to draw shows the list, with a line saying so. The
+  terminal, the editor and the collapsed panel have no circuit.
+  In a flow with rounds each round is a line with its name, its tasks and its time at work, and a press opens or closes
+  what is under it. The last round is open and the others are folded; what a press decides holds until a new flow. When
+  the open rounds are too much to draw, the ones pressed longest ago fold again. What ran after the flow was finished
+  and is no task of it is under a dashed line of its own, "Outside the flow", closed at first, also in a flow with no
+  rounds.
 - **Card and Gantt**: on the desktop app, a press on a worker, running or finished, opens its card: what it is doing,
   its steps, tokens, cost and context, the tasks it needs and the ones that need it, its times, the files and commands
   it worked on, its messages. The orchestrator on the circuit, or the Gantt button of the list, opens the plan over
@@ -243,6 +248,14 @@ the mod needs.
   A task may name `check`, the exact short command from its brief that proves it. The panel observes the worker's
   foreground run after its last change and sends its report back twice if needed; a third report is delivered as not
   verified, and a background run is reported as an unseen outcome. The panel never runs the command itself.
+  A long flow works in rounds: `round` names the one its `tasks` belong to, without a number. A new name closes the round
+  before and opens this one; the name under way, in any case and spacing, is the same round, and the name of a closed one
+  opens another. Without `round`, tasks join the one under way. The tasks a flow had before its first `round` are round 1,
+  with no name. A call that opens a round with its tasks and gives no `total` gets `done` plus those tasks. A task sent
+  again in a later round moves there, and the answer says so when it already has runs. A flow that names no round has none.
+  After `finished: true`, a run that starts on no task of the plan is **outside the flow**: its cost, tokens and time are
+  not in the panel's figures, unless nothing else ran. A finished task taken up again is still the flow's. The time shown
+  is the time with at least one worker at work, so a night between two days is not in it.
   A run shows the effort its Agent call asked for, then the one the engine reports for each request. Its result is a
   string: `ok: <label>` first, then `budget: <compact JSON>` on the next line. The JSON groups `claude` and `codex`,
   each with observed `fiveHour` and `week` windows. Each window returns `used`, `resetsAt`, `projectedAtReset`, `exhaustsAt`,
@@ -404,7 +417,10 @@ payload and timing are unconfirmed, and that transition order is a tested race s
 | `hooks/backlog.ts` | The pure reader for an entry, its linked phases, and what comes next in the register. |
 | `hooks/entry-board.ts` | The shared entry and `Spent` reading, and the Gantt's file checks. |
 | `hooks/phases.ts` | The phase stops and entry details drawn around the Gantt, with tests beside it. |
-| `hooks/spent.ts` | The entry's time and cost calculation for the Gantt and the tool's answer. |
+| `hooks/spent.ts` | The time at work, and the entry's time and cost calculation for the Gantt and the tool's answer. |
+| `hooks/rounds.ts` | The flow's rounds: what a call does to them, what each one holds, and what ran outside the flow; its tests are in `rounds.test.ts`. |
+| `hooks/round-lines.ts` | The circuit's lines, one for each round and one for what ran outside the flow: which are open, what they say, their drawing; its tests are in `round-lines.test.ts`. |
+| `hooks/run-order.ts` | The order of runs, and which one a task shows. |
 | `hooks/zones.ts` | The pressable parts of a drawing, and the grid that lays a button over each. |
 | `hooks/sketch.ts` | What the drawings share: shapes, measured text, the two layers, the entrance. |
 | `hooks/crew.ts`, `forecast.ts` | Who worked on what, and when the rest should end. |

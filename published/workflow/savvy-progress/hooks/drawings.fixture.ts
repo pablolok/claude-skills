@@ -9,10 +9,10 @@ export const AT = 1_800_000_000_000
 export const WIDTHS = [240, 340, 430, 900]
 
 export const CIRCUIT_WORDS: Record<'en' | 'it', CircuitWords> = {
-  en: { lead: 'Orchestrator', messages: 'Messages', outside: 'Outside the plan', ready: 'ready to start', round: 'round', waitsFor: t => `waits for ${t}`, folded: n => `${n} finished`,
-    tally: String, task: 'new task', again: 'another round', delivered: 'delivered', failed: 'error' },
-  it: { lead: 'Direttore', messages: 'Messaggi', outside: 'Fuori dal piano', ready: 'pronto a partire', round: 'giro', waitsFor: t => `aspetta ${t}`, folded: n => `${n} finiti`,
-    tally: String, task: 'nuovo compito', again: 'altro giro', delivered: 'consegnato', failed: 'errore' },
+  en: { lead: 'Orchestrator', messages: 'Messages', outside: 'Outside the plan', ready: 'ready to start', attempt: 'attempt', waitsFor: t => `waits for ${t}`, folded: n => `${n} finished`,
+    tally: String, task: 'new task', again: 'another attempt', delivered: 'delivered', failed: 'error' },
+  it: { lead: 'Direttore', messages: 'Messaggi', outside: 'Fuori dal piano', ready: 'pronto a partire', attempt: 'tentativo', waitsFor: t => `aspetta ${t}`, folded: n => `${n} finiti`,
+    tally: String, task: 'nuovo compito', again: 'altro tentativo', delivered: 'consegnato', failed: 'errore' },
 }
 
 const COLORS: Record<string, string> = { heavy: '#D85A30', careful: '#BA7517', medium: '#378ADD', light: '#1D9E75' }

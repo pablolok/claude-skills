@@ -36,7 +36,7 @@ backlog skill: load it before the first write to the register, not before.
   keeps that title. Send `entry` again when the phase changes, and leave its `phase` out when the entry has no table.
 - `project` is the absolute root of the project worked on. Always give it when the session is open in another folder:
   the panel searches for no register by itself.
-- Keep the `title` when the phase changes. A call that does change it (a re-plan) carries `entry` again: without it the
+- Keep the `title` when the phase changes. A call that does change it carries `entry` again: without it the
   panel takes the entry as left.
 
 ## Write back, once per phase

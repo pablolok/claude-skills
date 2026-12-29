@@ -115,7 +115,7 @@ test('an empty plan has no end', () => {
 })
 
 test('a loop, a task that waits for itself and unknown tasks are dropped as the circuit drops them', () => {
-  const words: CircuitWords = { lead: '', messages: '', outside: '', ready: '', round: '', waitsFor: String, folded: String, tally: String, task: '', again: '', delivered: '', failed: '' }
+  const words: CircuitWords = { lead: '', messages: '', outside: '', ready: '', attempt: '', waitsFor: String, folded: String, tally: String, task: '', again: '', delivered: '', failed: '' }
   const plan = [task('A', [2, 9, 1, 0]), task('B', [1]), task('C', [2, 2, -1])]
   expect(linksOf(plan)).toEqual([[2], [], [2]])
   expect(boardOf(plan, [], words).chips.map(c => c.after)).toEqual([['task:2'], [], ['task:2']])
