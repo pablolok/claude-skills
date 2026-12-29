@@ -54,7 +54,7 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 - **Doc**: —
 - **Summary**: when the session's shell moves into a subfolder of the project, `/backlog-dashboard` says that the register is missing:
   `load` in `skills/backlog/hooks/backlog-mod.js` passes `$.session.cwd()` to `scripts/dashboard.mjs --root` as it is, and the script
-  looks for it only there. Seen in VetrinaKarate: from `VetrinaKarate.Client/src/app` the script answers `missing`, from the root it reads all
+  looks for it only there. Seen in a real project: from a folder like `client/src/app` the script answers `missing`, from the root it reads all
   the entries. The fix: go up from that folder to the project's root, as `projectRoot` in `scripts/project.mjs` already does with git.
 - **Acceptance**: a test opens the pane with the session in a subfolder and sees the entries, red before the fix; a project with no
   register still gets the "no register yet" state.
