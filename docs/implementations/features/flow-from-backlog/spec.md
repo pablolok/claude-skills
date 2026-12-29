@@ -164,6 +164,21 @@ saying why), the Gantt shows the backlog of the session's project, under today's
   cannot be read, shows today's Gantt and nothing else. An entry named later takes the place of all this.
 - The Gantt can be opened with nothing planned from the circuit too, where today only a worker's board leads to it.
 
+### A phase in detail, and a worker's steps
+
+Asked by the owner on 2026-12-29, approved on drawings made with the panel's own code.
+
+- **Popup**: a press on a stop opens a box over the Gantt, its pointer at the stop, moving nothing: the phase's name and
+  state, what it delivers and, for the phase under way, how many workers are at work and tasks delivered; for the others the words
+  beside their mark. A press on the same stop or on the box closes it, one on another stop takes its place. The "+9" at an end lists
+  the phases it holds.
+- **Its words** are the phase table's own cells, in the language they are written in, without Markdown. Nothing is written for it.
+- **On a worker's card**: the phase its flow works on, as small stops, its name and what it delivers, under the screen.
+- **Steps**: a column in place of the bar: the closed ones with how long each took, the one under way with what the worker
+  is doing now, then how many are left. The names are the notes workers already send with `step`; the panel kept only the
+  last one. The steps to come have no name: a worker declares their number only. A run with no notes kept shows today's bar.
+- **Cost**: no tokens; no instruction to workers changes.
+
 ### Phases shipped but still to verify
 
 The backlog's phase table gains a fifth mark: **`🔎` built, still to verify**. Today such a phase is `⏳`, the same as one
@@ -197,9 +212,10 @@ never counted as done, and only the backlog's own closing rule closes an entry.
 |---|---|---|
 | **P1** The link | 🔎 — proven in a command-line session on 2026-12-29, with a register and without; to see in a real flow | savvy-flow starts from an entry and leaves it up to date, with time and cost; the `🔎` mark and `Spent` in the backlog skill. First phase that gives the owner what was asked |
 | **P2** The panel | 🔎 — shipped in savvy-progress 1.37.0 on 2026-12-29, the Gantt with no entry named in 1.38.0; to see in the real panel | the line of phases, the Gantt under it, "Next, in the backlog"; with no entry named, what is under way and next |
+| **P2b** Phase detail and steps | 🔎 — shipped in savvy-progress 1.40.0 on 2026-12-29, to see in the real panel | a press on a phase says what it delivers; the worker's card shows its phase and its steps, one by one |
 | **P3** Trial | 📋 | one real phase done from its entry, with the session open in another folder, measured against a similar one before |
 
-P1 touches the three plugins, P2 savvy-progress alone.
+P1 touches the three plugins, P2 and P2b savvy-progress alone.
 
 ## Acceptance
 
@@ -212,5 +228,7 @@ P1 touches the three plugins, P2 savvy-progress alone.
 - Two flows on one entry: `Spent` holds the sum of both, and never counts a stretch twice.
 - `savvy-flow/SKILL.md` is not longer than in 2.6.0 (57,210 bytes).
 - With the Gantt closed, the register is not read again.
+- P2b: with no stop pressed, no entry and no step notes, every drawing is identical to before; the popup and the steps stay inside the
+  panel at 240, 340, 430 and 900 px; no button lies over another.
 - P3: the orchestrator's tokens for the phase are not above those of the similar one; the entry is right without a hand
   edit; the owner sees the panel in the desktop app.

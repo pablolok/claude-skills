@@ -170,7 +170,8 @@ test('a finished phase folded at the far end keeps the line solid up to its pill
 })
 
 for (const W of WIDTHS) test(`at ${W} px the frame holds the phase's heading and every row, and points at its stop`, () => {
-  const { source, zones, height } = drawn({}, W)
+  const { source, zones: all, height } = drawn({}, W)
+  const zones = all.filter(z => z.opens === 'worker')
   const frame = frameOf(source)!
   const stopX = middleOf(source, W < 430 ? 'P3' : 'P3 Check them')
   const held = labelsOf(source).filter(l => l.y > frame.top && l.y < frame.bottom)
@@ -209,7 +210,7 @@ test('the entrance covers each row where it is now, in the color of the frame', 
   const { zones, actorsAt } = drawn()
   const covers = [...actorsAt(0).source.matchAll(/<rect x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="38" fill="(#\w+)" class="gt-wipe"/g)]
   expect(covers.map(c => c[2])).toEqual(['#152f3b', '#0e2935', '#152f3b'])
-  expect(covers.slice(0, 2).map(c => Number(c[1]))).toEqual(zones.map(z => z.y))
+  expect(covers.slice(0, 2).map(c => Number(c[1]))).toEqual(zones.filter(z => z.opens === 'worker').map(z => z.y))
 })
 
 test('an entry with no table has its card over the Gantt as it is alone: no line, no phase count', () => {

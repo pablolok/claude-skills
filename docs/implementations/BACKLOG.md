@@ -23,8 +23,12 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
   "Next, in the backlog"; an edit of the register shows within about five seconds
 - **Real panel**: [[BKLG-004]] P2 — with no flow, or one with no entry, the Gantt shows what is under way and next in the backlog, and it
   opens from an empty circuit; in a project with no register it is as before
+- **Real panel**: [[BKLG-004]] P2b — a press on a phase opens its popup and a second one closes it; the worker's card names the phase and
+  lists the steps with their times, the one under way changing as the worker reports
 - **Real panel**: [[BKLG-006]] P1 — in a flow with rounds a press opens and closes a line, what was opened stays open, the round that ends
   folds into its line once, and a look-up after the end goes under "Outside the flow"
+- **Real panel**: [[BKLG-006]] P3 — a round opened in one view is open in the list and in the Gantt too; the Gantt's times cover the open
+  rounds alone; a look-up after the end does not move "Ended"
 - **Long flow**: [[BKLG-006]] P2 — with a goal to reach, findings are gathered and opened as whole rounds, with one check each and no
   question asked; tasks and checks per round, and cost, beside those in its doc
 - **Codex run**: [[BKLG-004]] P1 — a relay's Codex has no computer use, browser or connected apps, and fewer of its commands fail
@@ -33,15 +37,62 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 ## Open
 
+## BKLG-009 — savvy-flow: the same work for fewer tokens
+
+- **Status**: open — wanted by the owner on 2026-12-29, next once the work under way is published
+- **Priority**: high
+- **Added**: 2026-12-29
+- **Manual**: no
+- **Architecture**: —
+- **Doc**: —
+- **Summary**: measured on one long session, about $141 at list prices: the orchestrator 57%, eight Careful runs 41%, the relays 3%. Most
+  of it is context read again at every turn: 277k tokens on average for the orchestrator, 77k at the start of a Careful against 17k for a
+  relay, whose tools are few.
+  **Limit set by the owner: workers must not work worse.** Model, effort, quality skills, checks and review stay as they are.
+  1. A Careful and a Heavy with the tools for files, shell, skills and web, beside today's full ones, which stay for work through a
+     connected tool: of 759 Careful runs on this machine, 94 used a connected editor, so nothing is taken away. In doubt, the full one.
+  2. Long command output goes to a file and the worker reads totals and failures first, the rest when it needs it; code is read as now.
+  3. The parts of `SKILL.md` that few flows use move to `references/`, read when they apply; no rule is lost. It makes room for [[BKLG-007]].
+  4. One backlog entry per session, proposed at an entry's close.
+- **Acceptance**: each point is tried alone, on the same tasks before and after, and kept only if the checks pass, returns and defects found
+  in review do not rise, and the cost falls. One that makes the work worse is taken back.
+
+## BKLG-008 — backlog: the skill says that a commit names its entry in the subject
+
+- **Status**: open — wanted by the owner on 2026-12-29, to take after the work under way
+- **Priority**: medium
+- **Added**: 2026-12-29
+- **Manual**: no
+- **Architecture**: —
+- **Doc**: —
+- **Summary**: the dashboard picks "Working on now" and "last touched" from the newest commit whose subject names an entry, but only
+  the skill's `README.md` and `references/dashboard.md` say so. Seen on 2026-12-29: a day of commits with the id left out, or only in the
+  body, kept the previous day's entry on show. In `skills/backlog/SKILL.md`, step 5 of `process` and "Conventions" gain the rule: every
+  commit of a tracked change names its entry in the subject, in the form the project's log uses; an id only in the body is a mention.
+
+## BKLG-007 — savvy-flow: a task's check is run once before a worker gets it
+
+- **Status**: open — wanted by the owner on 2026-12-29, to take after the work under way
+- **Priority**: medium
+- **Added**: 2026-12-29
+- **Manual**: no
+- **Architecture**: —
+- **Doc**: —
+- **Summary**: seen in a real flow on 2026-12-29: the orchestrator wrote a `check` with the wrong test runner, which could not pass even
+  on the untouched code, and the panel sent a correct report back twice. In `skills/savvy-flow/SKILL.md`, the `check` bullet of
+  "Progress bar" and "Preflight a recipe before its brief" (section 4) gain one rule: take the command from the project's own scripts and run
+  it once on the unchanged tree before sending it to the bar. It must pass there, or fail only for the behaviour the task adds; a failure
+  of the setup (a missing environment, a runner that does not load the config) means the command is wrong. Patch version.
+
 ## BKLG-006 — savvy-flow and savvy-progress: a long flow works in rounds
 
-- **Status**: in-progress — design approved by the owner on 2026-12-29; P1, the circuit, and P2, the rule, are shipped in savvy-progress 1.39.0 and savvy-flow 2.8.0, both to see in a real flow; P3, the list and the Gantt, is next
+- **Status**: in-progress — design approved by the owner on 2026-12-29; P1, the circuit, and P2, the rule, are shipped in savvy-progress 1.39.0 and savvy-flow 2.8.0, and P3, the list and the Gantt, in savvy-progress 1.40.0; all to see in a real flow
 - **Priority**: high
 - **Added**: 2026-12-29
 - **Manual**: yes (look at the rounds in the real panel, during a long flow)
 - **Architecture**: —
 - **Doc**: [spec.md](features/work-in-rounds/spec.md)
-- **Spent**: 54 min · $22.2
+- **Spent**: 1 h 24 min · $39.1
 - **Summary**: a flow that started with 4 tasks reached 36, one or two at a time, and its board 50 workers. With no limit on them
   and no question asked, the work goes by rounds: what is found is gathered, then opened as a named group with its workers and one
   check at the end. The panel folds each finished round to a line that opens and closes, and keeps apart what is not the flow's.
@@ -62,13 +113,13 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 ## BKLG-004 — savvy-flow and savvy-progress: work from the project's backlog, when it has one
 
-- **Status**: in-progress — design approved on 2026-12-29; P1, the link, is proven in a command-line session; P2, the panel, is shipped in savvy-progress 1.37.0, and its Gantt with no entry named in 1.38.0; both to see in the real panel; P3, the trial, comes after [[BKLG-006]]
+- **Status**: in-progress — design approved on 2026-12-29; P1, the link, is proven in a command-line session; P2, the panel, is shipped in savvy-progress 1.37.0, its Gantt with no entry named in 1.38.0, and P2b, a phase in detail and a worker's steps, in 1.40.0; all to see in the real panel; P3, the trial, comes after [[BKLG-006]]
 - **Priority**: medium
 - **Added**: 2026-12-28
 - **Manual**: yes (look at the panel during the trial of P3)
 - **Architecture**: —
 - **Doc**: [spec.md](features/flow-from-backlog/spec.md)
-- **Spent**: 58 min · $26.9
+- **Spent**: 1 h 47 min · $44.2
 - **Summary**: where a project uses both the `backlog` skill and savvy-flow, a flow starts from an entry, follows its phases and leaves it
   up to date, with time and cost. The panel shows the entry's phases, the one under way opened into the workers' tasks, and what comes
   next; it reads the register itself, read-only, so it costs no tokens. Without a register nothing changes.

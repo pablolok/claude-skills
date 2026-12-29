@@ -99,7 +99,17 @@ export type EntryLog = { current?: EntryWork; left: EntryWork[] }
 
 /** A phase's state, by the mark its row's state cell opens with in the backlog. */
 export type PhaseState = 'done' | 'verify' | 'active' | 'planned' | 'dropped'
-export type EntryPhase = { name: string; label: string; state: PhaseState }
+export type EntryPhase = {
+  name: string
+  label: string
+  state: PhaseState
+  /** What it delivers: the other cells of its row, as plain text. */
+  about?: string
+  /** What its state cell says after the mark, as plain text. */
+  note?: string
+}
+/** What was pressed on the Gantt's line of phases: one of them, or what is folded at an end of it. */
+export type PhasePress = { phase: string } | { fold: 'before' | 'after' }
 export type BacklogRow = { id: string; title: string; priority?: 'high' | 'medium' | 'low' }
 export type BacklogOverview = {
   active: (BacklogRow & { phases: EntryPhase[] })[]
@@ -135,6 +145,15 @@ export type EntryPanel = {
 export type OverviewPanel = { project: string; snapshot: BacklogOverview | null; paths: string[] }
 
 export type AgentStatus = 'running' | 'done' | 'failed'
+
+/** An observed step. Its zero-based index is the worker's done count while it was under way. */
+export type RunStep = Readonly<{
+  index: number
+  name?: string
+  startedAt: number
+  endedAt?: number
+  note?: string
+}>
 
 export type AgentRun = {
   id: string
@@ -193,6 +212,8 @@ export type AgentRun = {
   stepDone?: number
   stepTotal?: number
   stepNote?: string
+  /** Steps observed during this run. A jump in the count leaves the intervening indices unknown. */
+  stepLog?: readonly RunStep[]
   /** Planned steps the worker left undone, as it reports them. */
   stepSkipped?: number
   /** At its stop with its count still open, the worker was asked once to close it (SubagentStop). */
@@ -320,7 +341,7 @@ export type Opened =
   | { kind: 'gantt'; at: number }
   | { kind: 'worker'; worker: string; from: null | 'gantt'; at: number; origin?: { x: number; y: number } }
 
-/** The card's worker trail, the Gantt's backlog reading, and how long each tier's tasks took. */
+/** The card's worker trail, the last backlog reading, and how long each tier's tasks took. */
 export type OpenedData = { trail?: Trail; durations: Record<string, number[]>; entry?: EntryBoard; overview?: BacklogOverview }
 
 // What the agents panel shows, copied from the live values once a second: the
@@ -364,6 +385,8 @@ declare module 'claude-code' {
       course: FlowCourse
       /** The circuit's lines the user opened or closed, the last pressed last; the others are open or not by themselves. Gone with the flow's rounds. */
       linePresses: LinePress[]
+      /** The phase whose popup is open in the Gantt; null for none. */
+      phasePress: PhasePress | null
       /** The backlog entry the flow works on; null until one is named, and once the flow is finished. */
       entry: EntryLog | null
       entryPanel: EntryPanel | null

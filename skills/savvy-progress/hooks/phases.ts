@@ -1,6 +1,6 @@
 // What a flow on a backlog entry shows around the Gantt: the entry's card, its phases as stops on a line, the frame of
 // the phase under way and what comes next. Pure pieces, each drawn from the height it is given; the Gantt puts them together.
-import type { BacklogOverview, BacklogRow, EntryBoard, EntryPhase } from '../types'
+import type { BacklogOverview, BacklogRow, EntryBoard, EntryPhase, PhasePress } from '../types'
 import { COLOR, cut, HEADING, LABEL, layStats, num, rect, STAT_H, text, widthOf, wrapped } from './sketch'
 import type { Stat, TextLook } from './sketch'
 
@@ -46,7 +46,8 @@ export const FRAME = { ground: '#0e2935', tinted: '#152f3b' } as const
 // ---------------------------------------------------------------------------
 // The phases.
 
-type Stopping = EntryPhase & { state: Exclude<EntryPhase['state'], 'dropped'> }
+/** A phase that has a stop. */
+export type Stopping = EntryPhase & { state: Exclude<EntryPhase['state'], 'dropped'> }
 /** The phases that have a stop, all but the dropped ones, and which of them is under way. */
 export type EntryPath = { stops: Stopping[]; current?: number; done: number; toVerify: number }
 
@@ -102,9 +103,10 @@ const STOPS: Readonly<Record<Stopping['state'], Stop>> = {
 }
 
 const FOLD = { size: 10, isBold: true }
+const pillW = (count: number): number => widthOf(`+${count}`, FOLD) + 12
 const foldPill = (x: number, y: number, count: number): string => {
   const label = `+${count}`
-  const w = widthOf(label, FOLD) + 12
+  const w = pillW(count)
   return rect(x - w / 2, y - 8, w, 16, COLOR.panel, ` rx="8" stroke="${COLOR.dashed}"`) + text(x, y + 3.5, label, { ...FOLD, fill: COLOR.soft, end: 'middle' })
 }
 
@@ -113,6 +115,9 @@ const LABELLED_GAP = 110
 const NAME_GAP = 5
 
 const HALO_CSS = '.gt-halo{animation:gt-halo 3.2s ease-in-out infinite}@keyframes gt-halo{50%{opacity:.65}}'
+
+/** A stop on the line, or the pill of an end: what a press on it opens, where its mark is, and how far it and its name reach. */
+export type Stand = { press: PhasePress; x: number; left: number; right: number; held: Stopping[]; isUnderWay: boolean }
 
 export type PhaseLine = {
   markup: string
@@ -123,6 +128,10 @@ export type PhaseLine = {
   bottom: number
   /** Where the stop under way is. */
   currentX?: number
+  /** The line of the marks. */
+  lineY: number
+  /** What stands on the line, from left to right. `held` is in its table's order, each phase in the state its stop shows. */
+  stands: Stand[]
 }
 
 /** The heading at `y` and the stops under it. `share` is how much of the phase under way is delivered, from 0 to 1. */
@@ -161,18 +170,46 @@ export const phaseLine = ({ stops, current }: EntryPath, W: number, y: number, s
     const taken = isFirst(beside) || isLast(beside) ? (gap - NAME_GAP) / 2 : widthOf(nameIn(beside, gap - NAME_GAP), nameLook(beside)) / 2
     return FIRST_X - PAD + gap - taken - NAME_GAP
   }
+  const held = stops.map((phase, stop): Stopping => (stop === current ? { ...phase, state: 'active' } : phase))
+  const foldStand = (fold: 'before' | 'after', x: number, own: Stopping[]): Stand[] =>
+    own.length ? [{ press: { fold }, x, left: x - pillW(own.length) / 2, right: x + pillW(own.length) / 2, held: own, isUnderWay: false }] : []
+  const stands = foldStand('before', startX, held.slice(0, from))
   stops.slice(from, to).forEach((phase, i) => {
     const stop = from + i
     const x = xOf(stop)
     const name = nameIn(stop, roomOf(stop))
     const half = widthOf(name, nameLook(stop)) / 2
+    const nameX = Math.max(PAD + half, Math.min(W - PAD - half, x))
     markup += (stop === current ? STOPS.active.mark(x, lineY) + pie(x, lineY, share) : STOPS[phase.state].mark(x, lineY))
-      + text(Math.max(PAD + half, Math.min(W - PAD - half, x)), bottom, name, { ...nameLook(stop), end: 'middle' })
+      + text(nameX, bottom, name, { ...nameLook(stop), end: 'middle' })
+    stands.push({ press: { phase: phase.name }, x, left: Math.min(x - DISC_R, nameX - half), right: Math.max(x + DISC_R, nameX + half), held: held.slice(stop, stop + 1), isUnderWay: stop === current })
   })
+  stands.push(...foldStand('after', endX, held.slice(to)))
   const currentX = current === undefined ? undefined : xOf(current)
-  return { markup, bottom, ...(currentX === undefined ? { actors: '', css: '' } : {
+  return { markup, bottom, lineY, stands, ...(currentX === undefined ? { actors: '', css: '' } : {
     // Around the disc and not over it: this layer lies above.
     currentX, css: HALO_CSS, actors: circle(currentX, lineY, 14, 'none', `stroke="${SKY}" stroke-width="4" opacity=".25" class="gt-halo"`) }) }
+}
+
+const SMALL_GAP = 26
+const SMALL_R = 5
+const SMALL_STOPS: Readonly<Record<Stopping['state'], Stop['mark']>> = {
+  done: (x, y) => circle(x, y, SMALL_R, PHASE_COLOR.done, ''),
+  verify: (x, y) => circle(x, y, SMALL_R, COLOR.board, `stroke="${PHASE_COLOR.verify}" stroke-width="1.500"`) + text(x, y + 2.5, '?', { size: 7.5, isBold: true, fill: COLOR.verify, end: 'middle' }),
+  active: (x, y) => circle(x, y, SMALL_R, DEEP, `stroke="${PHASE_COLOR.active}"`),
+  planned: (x, y) => circle(x, y, SMALL_R, COLOR.board, `stroke="${PHASE_COLOR.planned}" stroke-dasharray="2 2"`),
+}
+export const PHASE_NAME = { size: 12, isBold: true, fill: PALE }
+
+/** The stops small, in one line of text at `x`, `y`, the phase under way ringed; `right` is where they end. */
+export const smallStops = ({ stops, current }: Required<Pick<EntryPath, 'stops' | 'current'>>, x: number, y: number): { markup: string; right: number } => {
+  const xOf = (stop: number): number => x + SMALL_R + stop * SMALL_GAP
+  const [at, last] = [xOf(current), xOf(stops.length - 1)]
+  let markup = ''
+  if (current > 0) markup += `<path d="M${num(xOf(0))} ${num(y)}H${num(at)}" stroke="${COLOR.delivered}" stroke-width="3"/>`
+  if (last > at) markup += `<path d="M${num(at)} ${num(y)}H${num(last)}" stroke="${COLOR.dashed}" stroke-width="2" stroke-dasharray="3 3"/>`
+  stops.forEach(({ state }, i) => { markup += i === current ? circle(at, y, SMALL_R + 1, DEEP, RING) : SMALL_STOPS[state](xOf(i), y) })
+  return { markup, right: last + SMALL_R }
 }
 
 // ---------------------------------------------------------------------------

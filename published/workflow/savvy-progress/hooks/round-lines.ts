@@ -1,9 +1,11 @@
-// The circuit's lines: one for each round of the flow, and one for what ran outside it. A press opens and closes a line,
-// and its chips are under it while it is open. Pure: which lines are open, what each one says, and how it is drawn.
+// The lines every view shares: one for each round of the flow, and one for what ran outside it. A press opens and closes a
+// line, and its chips or rows are under it while it is open. Pure: which lines are open, what each one says, how it is drawn.
 import type { FlowCourse, LinePress } from '../types'
 import type { CircuitRun, CircuitTask } from './circuit'
 import type { Round, RoundsView } from './rounds'
+import { isOpen as isAtWork } from './run-order'
 import { BOARD_COLOR, COLOR, MINUTE_MS, cut, num, rect, text, tick, widthOf } from './sketch'
+import type { Zone } from './zones'
 
 export type LineWords = {
   round: (number: number, name?: string) => string
@@ -53,7 +55,7 @@ export type FlowLine = {
   /** What stands at its right: the first is the last to go when there is no room. */
   figures: string[]
   labels: { open: string; close: string }
-  /** None on a round nobody started, and on what is outside the flow. */
+  /** None on a round nobody started, and on what is outside the flow but while some of it is at work. */
   mark?: Round<unknown, unknown>['state']
   isUnderWay: boolean
   isOutside: boolean
@@ -104,7 +106,8 @@ export const linesOf = ({ rounds, outside }: RoundsView<CircuitTask, CircuitRun>
   })
   if (outside.length) lines.push({
     ...stateOf(OUTSIDE, false), title: words.outside, figures: [words.agents(new Set(outside.map(r => r.worker)).size), outsideCost ?? ''].filter(Boolean),
-    labels: { open: words.pressOutside(true), close: words.pressOutside(false) }, isUnderWay: false, isOutside: true, tasks: [], runs: outside,
+    labels: { open: words.pressOutside(true), close: words.pressOutside(false) },
+    ...(outside.some(isAtWork) ? { mark: 'underWay' as const } : {}), isUnderWay: false, isOutside: true, tasks: [], runs: outside,
   })
 
   const last = rounds.at(-1)
@@ -177,6 +180,10 @@ export const lineMarkup = (line: FlowLine, isOpen: boolean, w: number): string =
     + text(x, BASELINE, cut(line.title, room, TITLE), { ...TITLE, fill: ink })
     + text(w - PAD, BASELINE, figures, { fill: line.isOutside ? BOARD_COLOR.quiet : BOARD_COLOR.text, end: 'end' })
 }
+
+/** The button over a line drawn at `x`, `y`. */
+export const lineZone = ({ key, labels }: FlowLine, isOpen: boolean, { x, y, w }: { x: number; y: number; w: number }): Zone =>
+  ({ key: `line:${key}`, opens: 'line', line: key, isOpen: !isOpen, label: isOpen ? labels.close : labels.open, x, y, w, h: LINE_H })
 
 export const FOLD_SECONDS = 0.9
 export const FOLD_STILL_CSS = '.sv-fold{animation:none}'

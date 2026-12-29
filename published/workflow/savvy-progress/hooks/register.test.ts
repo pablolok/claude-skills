@@ -2108,6 +2108,16 @@ test('compact plan usage is grey text inside its SVG', async ($, on) => {
   expect(header.texts).not.toContain('41%')
 })
 
+test('the compact row of a wide panel full of workers stays within what the host draws', { options: { theme: 'halloween' } }, async ($, on) => {
+  const { state } = engine(on, { infos: [] })
+  await start($)
+  state.seed('agents', Array.from({ length: 40 }, (_, i) => run(`w${i}`, { type: 'savvy-flow:savvy-codex-luna', status: 'done', endedAt: 1 })))
+  state.seed('panel', { isCompact: true, isDoneCollapsed: false, autoOpenedFor: '' })
+  const { source } = await headerOf($, 200)
+  expect(source).toContain('>+20</text>')
+  expect(source.length).toBeLessThan(131_072)
+})
+
 test('compact usage leaves out an unread family', () => {
   expect(planUsageText({ codex: READINGS.codex })).toBe('Codex 2/9%')
   expect(planUsageText({ claude: READINGS.claude })).not.toContain('Codex')
@@ -5370,6 +5380,72 @@ test('a chip opens the card of its worker, an ended one too, and Back returns to
   expect((await screenOf($)).kind).toBe('circuit')
 })
 
+test('the step tool names the new step and shows later activity under its first note', async ($, on) => {
+  const { clock } = await working($, on, { now: 60_000 })
+  expect(await stepped($, 'w2', { done: 0, total: 4, note: 'Read the orders' })).toMatchObject({ result: 'ok' })
+  await clock.advance(60_000)
+  await stepped($, 'w2', { done: 1, note: 'Check the totals' })
+  await stepped($, 'w2', { done: 1, note: 'Compare the export' })
+  await pressed($, 'open-w2@6000')
+
+  const { kind, board } = await screenOf($)
+  expect(kind).toBe('card')
+  for (const label of ['1 of 4', 'Read the orders', '1 min', 'Check the totals', 'now: Compare the export', '2 more steps']) expect(board).toContain(`>${label}<`)
+  await pressed($, 'back')
+  expect((await panelOf($)).rows.find(row => row.includes('Compare the export'))).toContain('1/4')
+})
+
+test('the step tool names a previously unnamed step and uses the list wording for skipped steps', { options: { language: 'it' } }, async ($, on) => {
+  await working($, on)
+  await stepped($, 'w2', { done: 0, total: 3 })
+  await stepped($, 'w2', { note: 'Controllo ordini' })
+  await stepped($, 'w2', { done: 3, skipped: 2, note: 'Rapporto' })
+  await pressed($, 'open-w2@6000')
+
+  const { board } = await screenOf($)
+  for (const label of ['3 di 3 · 2 saltati', 'Controllo ordini', 'Passo 2', 'Passo 3']) expect(board).toContain(`>${label}<`)
+  expect(board).not.toContain('ora: Rapporto')
+  expect(board).not.toContain('ancora 1 passo')
+})
+
+test('changing only the plan size keeps the card history, and a lower done starts it afresh', async ($, on) => {
+  const { clock } = await working($, on)
+  await stepped($, 'w2', { done: 0, total: 4, note: 'Read the orders' })
+  await stepped($, 'w2', { done: 1, note: 'Check the totals' })
+  await stepped($, 'w2', { total: 2 })
+  await stepped($, 'w2', { total: 5 })
+  await pressed($, 'open-w2@6000')
+  const resized = (await screenOf($)).board
+  for (const label of ['1 of 5', 'Read the orders', 'Check the totals', '3 more steps']) expect(resized).toContain(`>${label}<`)
+
+  await stepped($, 'w2', { done: 0, note: 'Try a new order' })
+  await clock.advance(2000)
+  const restarted = (await screenOf($)).board
+  for (const label of ['0 of 5', 'Try a new order', '4 more steps']) expect(restarted).toContain(`>${label}<`)
+  expect(restarted).not.toContain('>Read the orders<')
+})
+
+test('both ways of resuming a worker start their step log afresh', async ($, on) => {
+  const { clock, state } = engine(on, { infos: [] })
+  state.seed(AGENTS, [run('worker', { description: 'old title', status: 'done' })])
+  answering(on)
+  on('tool.call', { tool: 'SendMessage' }, () => ({ result: { success: true } }))
+  await start($)
+  await stepped($, 'worker', { done: 0, total: 3, note: 'Old step' })
+
+  await resume($)
+  expect(byId(state.agents(), 'worker')).toMatchObject({ description: 'old title', round: 2 })
+  expect(byId(state.agents(), 'worker')?.stepLog).toBeUndefined()
+  await stepped($, 'worker', { done: 0, total: 2, note: 'New attempt' })
+  expect(byId(state.agents(), 'worker')?.stepLog).toMatchObject([{ index: 0, name: 'New attempt' }])
+
+  await clock.advance(1000)
+  await $.tool.call(REUSED_RELAY_SEND)
+  await reusedStep($)
+  expect(byId(state.agents(), 'worker')?.description).toBe(REUSED_RELAY_SEND.summary)
+  expect(byId(state.agents(), 'worker')?.stepLog).toBeUndefined()
+})
+
 test('in the list a row opens its card and a button beside the view one the Gantt', async ($, on) => {
   const { state } = await working($, on)
   const { labels } = await screenOf($)
@@ -6752,4 +6828,275 @@ test('a round named before any of its tasks is there already', async ($, on) => 
   state.seed('view', 'circuit')
   await progress($, { title: 'Orders', round: 'Forms' })
   expect(await linesShown($)).toEqual({ chips: [], lines: ['Close round 1: Forms'] })
+})
+
+// ---------------------------------------------------------------------------
+// The same lines in the list and in the Gantt.
+
+const showList = (state: { seed: (key: string, value: unknown) => void }): void => state.seed('view', 'list')
+/** The list from top to bottom: its lines by what a press on them does, its rows by title and state. */
+const listed = async ($: Engine): Promise<string[]> => {
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const said = (await ui.findAll({ type: 'Svg' })).map(e => String(e.props.alt)).slice(1)
+  await ui.unmount()
+  return said.map(alt => alt.replace(/: .*(finished|running|planned)$/, ' $1'))
+}
+/** The terminal's list the same way, its buttons and its rows as they are written. */
+const written = async ($: Engine): Promise<string[]> => {
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const tree = JSON.stringify(await ui.drawn())
+  await ui.unmount()
+  return [...tree.matchAll(/"label":"([^"]*)"|"▣"\]\},\{"type":"Text","props":\{"bold":true,"wrap":"truncate-end"\},"children":\["([^"]*)"|"▢"\]\}," ","?\d+"?,"\. ","([^"]*)"/g)].map(([, label, row, planned]) => label ?? row ?? planned ?? '')
+}
+
+test('each round of the list has its rows under its line: those at work, the finished ones, both newest first, and the planned ones, with no other heading', { options: { theme: 'classic' } }, async ($, on) => {
+  const { state, at } = await inTwoRounds($, on)
+  showList(state)
+  await progress($, { tasks: light('C', 'D', 'E', 'F') })
+  await at(20, [ranOn('A', 0, 5), ranOn('B', 0, 10), ranOn('C', 10, 15), ranOn('D', 11, 16), ranOn('E', 16, 0, { status: 'running', endedAt: undefined }), ranOn('Look around', 17, 18)])
+  expect(await listed($)).toEqual(['Open round 1: Forms', 'Close round 2: Areas', 'E running', 'Look around finished', 'D finished', 'C finished', '4. F planned'])
+  await pressLabel($, 'Open round 1: Forms')
+  expect(await listed($)).toEqual(['Close round 1: Forms', 'B finished', 'A finished', 'Close round 2: Areas', 'E running', 'Look around finished', 'D finished', 'C finished', '4. F planned'])
+  const { tree, buttons } = await paneOf($)
+  expect(tree).not.toMatch(/At work ·|Planned ·/)
+  expect(buttons.filter(b => /Finished ·/.test(b))).toEqual([])
+})
+
+test('the rows of the list are the same with rounds as with none, only under their lines', { options: { theme: 'classic' } }, async ($, on) => {
+  const { state } = await working($, on, { tasks: light('A', 'B', 'C'), history: [{ ...ranOn('A', 0, 5, { id: 'w1', agentId: 'w1' }), isTask: true }], rows: [ranOn('B', 6, 9, { id: 'w1', agentId: 'w1' }), ranOn('Look', 7, 8)] })
+  showList(state)
+  const rows = await listed($)
+  expect([...rows].sort()).toEqual(['3. C planned', 'A finished', 'B finished', 'Look finished'])
+  state.seed('plan', state.plan().map((t, i) => ({ ...t, flowRound: i + 1 })))
+  state.seed('course', { rounds: [{ openedAt: 0 }, { name: 'Two', openedAt: 6 * MINUTE }, { name: 'Three', openedAt: 9 * MINUTE }] })
+  state.seed('linePresses', [1, 2].map(n => ({ line: `round:${n}`, isOpen: true, at: n })))
+  state.seed('shown', null)
+  expect(await listed($)).toEqual(['Close round 1', 'A finished', 'Close round 2: Two', 'Look finished', 'B finished', 'Close round 3: Three', '3. C planned'])
+})
+
+test('the list drawn from the copy the panel holds has its rows under their lines too', { options: { theme: 'classic' } }, async ($, on) => {
+  const { state } = await inTwoRounds($, on)
+  showList(state)
+  const live = await listed($)
+  state.seed('shown', JSON.parse(JSON.stringify({ flow: state.flow(), agents: state.agents(), past: [], plan: state.plan(), course: state.valueOf('course'), now: 20 * MINUTE })))
+  expect(live).toEqual(['Open round 1: Forms', 'Close round 2: Areas', 'C finished'])
+  expect(await listed($)).toEqual(live)
+})
+
+test('in a list with rounds Clear finished is among the buttons at the top while a finished row is there, and the count of a line stays', { options: { theme: 'classic' } }, async ($, on) => {
+  const { state } = await inTwoRounds($, on)
+  showList(state)
+  await pressLabel($, 'Open round 1: Forms')
+  const before = await paneOf($)
+  expect(before.buttons.indexOf('Clear finished')).toBeGreaterThan(before.buttons.indexOf('Gantt'))
+  expect(before.buttons.indexOf('Clear finished')).toBeLessThan(before.buttons.indexOf('Close round 1: Forms'))
+  await pressed($, 'clear-done')
+  expect(await listed($)).toEqual(['Close round 1: Forms', 'Close round 2: Areas'])
+  const after = await paneOf($)
+  expect(after.buttons).not.toContain('Clear finished')
+  for (const { others } of [before, after]) expect(others.join('')).toContain('>2 tasks · 10m<')
+})
+
+test('a planned task stays under its own round when the next one opens', { options: { theme: 'classic' } }, async ($, on) => {
+  const { state } = roundFlow(on)
+  showList(state)
+  await progress($, { title: 'Orders', round: 'Forms', tasks: light('A') })
+  await progress($, { round: 'Areas' })
+  await pressLabel($, 'Open round 1: Forms')
+  expect(await listed($)).toEqual(['Close round 1: Forms', '1. A planned', 'Close round 2: Areas'])
+})
+
+test('in the terminal the lines are buttons of plain text, and a press opens the rows under one', { options: { theme: 'classic' } }, async ($, on) => {
+  const { state } = await inTwoRounds($, on)
+  showList(state)
+  await progress($, { tasks: light('C', 'D') })
+  const linesOn = async () => (await written($)).slice((await written($)).findIndex(t => /[▸▾]/.test(t)))
+  expect(await linesOn()).toEqual(['▸ ✓ Round 1 · Forms   2 tasks · 10m', '▾ ○ Round 2 · Areas   1 of 2 · 5m', 'C', 'D'])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'open-line:round:1' })
+  await ui.unmount()
+  expect(await linesOn()).toEqual(['▾ ✓ Round 1 · Forms   2 tasks · 10m', 'B', 'A', '▾ ○ Round 2 · Areas   1 of 2 · 5m', 'C', 'D'])
+  expect((await paneOf($, 'terminal')).buttons.filter(b => b === 'Clear finished')).toHaveLength(1)
+})
+
+test('with no rounds the list keeps its headings, and what ran outside the flow goes under its line', { options: { theme: 'classic' } }, async ($, on) => {
+  const { state, at } = roundFlow(on)
+  showList(state)
+  await progress($, { title: 'Orders', tasks: light('A') })
+  await at(5, [ranOn('A', 0, 5)])
+  const alone = await listed($)
+  await progress($, { finished: true, done: 1 })
+  await at(1531, [ranOn('A', 0, 5), LOOK_UP])
+  expect(alone).toEqual(['A finished'])
+  expect(await listed($)).toEqual(['A finished', 'Open what ran outside the flow'])
+  expect((await paneOf($)).buttons).toEqual(expect.arrayContaining(['▾ Finished · 1', 'Clear finished']))
+  await pressLabel($, 'Open what ran outside the flow')
+  expect(await listed($)).toEqual(['A finished', 'Close what ran outside the flow', 'Where is it finished'])
+})
+
+test('the compact panel has no lines', { options: { theme: 'classic' } }, async ($, on) => {
+  const { state } = await inTwoRounds($, on)
+  showList(state)
+  state.seed('panel', { isCompact: true, isDoneCollapsed: false, autoOpenedFor: '' })
+  for (const surface of ['desktop', 'terminal'] as const) expect((await paneOf($, surface)).buttons.filter(b => /round/i.test(b))).toEqual([])
+})
+
+const ganttRows = ({ labels }: { labels: string[] }): string[] => labels.filter(l => LINE_LABEL.test(l) || /^[A-Z]: /.test(l))
+
+test('a round opened in one view is open in the other two', { options: { theme: 'classic' } }, async ($, on) => {
+  const { state } = await inTwoRounds($, on)
+  await pressLabel($, 'Open round 1: Forms')
+  showList(state)
+  expect(await listed($)).toEqual(['Close round 1: Forms', 'B finished', 'A finished', 'Close round 2: Areas', 'C finished'])
+  await pressed($, 'gantt')
+  expect(ganttRows(await screenOf($))).toEqual(['Close round 1: Forms', 'A: A', 'B: B', 'Close round 2: Areas', 'C: C'])
+  await pressLabel($, 'Close round 2: Areas')
+  await pressed($, 'back')
+  expect(await listed($)).toEqual(['Close round 1: Forms', 'B finished', 'A finished', 'Open round 2: Areas'])
+  state.seed('view', 'circuit')
+  expect(await linesShown($)).toEqual({ chips: ['A', 'B'], lines: ['Close round 1: Forms', 'Open round 2: Areas'] })
+})
+
+test('a press on a line of the Gantt redraws it at once, and its entrance does not play again', { options: { theme: 'classic' } }, async ($, on) => {
+  const { state, at } = await inTwoRounds($, on)
+  showList(state)
+  await pressed($, 'gantt')
+  expect((await screenOf($)).actors).toContain('gt-wipe')
+  await at(21)
+  state.seed('shown', { flow: state.flow(), agents: state.agents(), past: [], plan: state.plan(), course: state.valueOf('course'), now: 21 * MINUTE })
+  await pressLabel($, 'Open round 1: Forms')
+  const screen = await screenOf($)
+  expect(ganttRows(screen)).toEqual(['Close round 1: Forms', 'A: A', 'B: B', 'Close round 2: Areas', 'C: C'])
+  expect(screen.actors).not.toContain('gt-wipe')
+})
+
+test("Back from a worker's card opened in the Gantt finds the Gantt with the same lines open", { options: { theme: 'classic' } }, async ($, on) => {
+  const { state } = await inTwoRounds($, on)
+  showList(state)
+  await pressed($, 'gantt')
+  await pressLabel($, 'Open round 1: Forms')
+  const before = ganttRows(await screenOf($))
+  await pressLabel($, 'A: A')
+  expect((await screenOf($)).kind).toBe('card')
+  await pressed($, 'back')
+  const screen = await screenOf($)
+  expect([screen.kind, ganttRows(screen)]).toEqual(['gantt', before])
+  expect(before).toContain('B: B')
+})
+
+// ---------------------------------------------------------------------------
+// The popup of a phase, and the phase in a worker's card.
+
+const phaseCard = (id = ORDER.id, title = 'Orders'): string => cardOf(id).replace('Orders', title)
+  + '| **P1** Count orders | Each order has a row | ✅ — seen in use |\n| **P2** Load orders | No order is lost | 📋 |\n\n'
+/** What the popup of a phase says, none when there is none. */
+const popupIn = async ($: Engine): Promise<string[]> => {
+  const { layers } = await screenOf($)
+  return layers.length > 2 ? textsOf(String(layers[2]?.source)) : []
+}
+// The one under way: what the flow has done takes the place of its note.
+const COUNT = ['P1 Count orders', 'under way', 'Each order has a row', '0 of 1 task delivered']
+const LOAD = ['P2 Load orders', 'not started', 'No order is lost']
+
+test('a press on a stop opens its popup, on another stop it moves there, and a second press closes it', async ($, on) => {
+  const { report, open } = await entryPane($, on, { [BACKLOG]: phaseCard() })
+  await report(ORDER)
+  await open()
+  expect(await popupIn($)).toEqual([])
+  await pressLabel($, 'Open phase P2 Load orders')
+  expect(await popupIn($)).toEqual(LOAD)
+  await pressLabel($, 'Open phase P1 Count orders')
+  expect(await popupIn($)).toEqual(COUNT)
+  await pressLabel($, 'Close phase P1 Count orders')
+  expect(await popupIn($)).toEqual([])
+})
+
+test('a press on the popup itself closes it', async ($, on) => {
+  const { state, report, open } = await entryPane($, on, { [BACKLOG]: phaseCard() })
+  await report(ORDER)
+  await open()
+  await pressLabel($, 'Open phase P2 Load orders')
+  await pressed($, (await screenOf($)).buttons.filter(b => b.label === 'Close phase P2 Load orders').at(-1)!.key)
+  expect(await popupIn($)).toEqual([])
+  expect(state.valueOf('phasePress')).toBeNull()
+})
+
+test('the popup lies over what moves, and does not play the entrance of the Gantt again', { options: { theme: 'classic' } }, async ($, on) => {
+  const { report, open, clock } = await entryPane($, on, { [BACKLOG]: phaseCard() })
+  await report(ORDER)
+  await open()
+  await clock.advance(3000)
+  const before = await screenOf($)
+  await pressLabel($, 'Open phase P2 Load orders')
+  const { board, actors, layers } = await screenOf($)
+  expect([board, actors, layers.length]).toEqual([before.board, before.actors, 3])
+  expect(actors).not.toContain('gt-wipe')
+})
+
+for (const [name, next] of [['a new flow on the same entry', { title: 'Invoices', entry: ORDER }], ['a new flow with no entry', { title: 'Invoices' }], ['another entry', { entry: OTHER }]] as const) {
+  test(`${name} closes the popup`, async ($, on) => {
+    const { state, report, open } = await entryPane($, on, { [BACKLOG]: phaseCard() + phaseCard(OTHER.id, 'Export') })
+    await report(ORDER)
+    await open()
+    await pressLabel($, 'Open phase P2 Load orders')
+    expect(await popupIn($)).toEqual(LOAD)
+    await progress($, { tasks: [{ title: 'Write it', tier: 'light' }], ...next })
+    expect(state.valueOf('phasePress')).toBeNull()
+    expect(await popupIn($)).toEqual([])
+  })
+}
+
+test('the popup stays open through a call that keeps the entry, and through a reload', async ($, on) => {
+  const { report, open } = await entryPane($, on, { [BACKLOG]: phaseCard() })
+  await report(ORDER)
+  await open()
+  await pressLabel($, 'Open phase P2 Load orders')
+  await progress($, { done: 1 })
+  await start($)
+  expect(await popupIn($)).toEqual(LOAD)
+})
+
+test('the popup closes when its phase leaves the table, and follows what its row says until then', async ($, on) => {
+  const { state, project, report, open, clock } = await entryPane($, on, { [BACKLOG]: phaseCard() })
+  await report(ORDER)
+  await open()
+  await pressLabel($, 'Open phase P2 Load orders')
+  project.files[BACKLOG] = phaseCard().replace('No order is lost', 'Every order is kept')
+  await clock.advance(5000)
+  expect((await popupIn($))[2]).toBe('Every order is kept')
+  project.files[BACKLOG] = phaseCard().replace('No order is lost | 📋', 'No order is lost | ⛔')
+  await clock.advance(5000)
+  expect(state.valueOf('phasePress')).toBeNull()
+  expect(await popupIn($)).toEqual([])
+})
+
+test("a worker's card names the phase from the last reading, and the register is not read for it", async ($, on) => {
+  const { state, project, report, clock } = await entryPane($, on, { [BACKLOG]: phaseCard() })
+  await report({ ...ORDER, phase: 'P2' })
+  state.seed(AGENTS, [run('w1', { ...RUNNING, description: 'Write it' })])
+  const [reads, stats] = [project.reads.length, project.stats.length]
+  await pressed($, 'open-w1@6000')
+  await clock.advance(10_000)
+  const { kind, board } = await screenOf($)
+  expect(kind).toBe('card')
+  expect(textsOf(board)).toEqual(expect.arrayContaining(['Phase', 'P2 Load orders', 'No order is lost']))
+  expect([project.reads.length, project.stats.length]).toEqual([reads, stats])
+})
+
+test('the card of a run outside the flow has no phase', async ($, on) => {
+  const { state, clock, report } = await entryPane($, on, { [BACKLOG]: phaseCard() })
+  await report(ORDER)
+  state.seed(AGENTS, [run('w1', { ...RUNNING, startedAt: 0, description: 'Write it' })])
+  await clock.set(MINUTE)
+  await progress($, { finished: true })
+  await clock.set(2 * MINUTE)
+  state.seed(AGENTS, [run('w1', { ...RUNNING, startedAt: 0, description: 'Write it' }), run('w2', { ...RUNNING, startedAt: 90_000, description: 'Where is it' })])
+  await pressed($, 'open-w1@0')
+  expect(textsOf((await screenOf($)).board)).toContain('Phase')
+  await pressed($, 'back')
+  await pressLabel($, 'Open what ran outside the flow')
+  await pressed($, 'open-w2@90000')
+  const { kind, board } = await screenOf($)
+  expect(kind).toBe('card')
+  expect(textsOf(board)).not.toContain('Phase')
 })

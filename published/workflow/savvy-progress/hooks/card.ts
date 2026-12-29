@@ -6,9 +6,11 @@ import type { CircuitRun, CircuitTask, CircuitWords } from './circuit'
 import { currentOf, inOrder, isOpen, lettersOf, linksOf, stepsOf } from './crew'
 import { forecast } from './forecast'
 import type { Durations, Slot } from './forecast'
+import { nameOf, PHASE_NAME, smallStops } from './phases'
+import type { EntryPath } from './phases'
 import { COLOR, coversMarkup, cut, dashedBar, endingOf, entranceOf, eventsOf, forecastAt, isWithinLimit, joinPixels, lasted, MINUTE_MS, num, pill, pillWidth, rect, shownAt, text, tick, TIME_WORDS, widthOf, wrapped } from './sketch'
-import type { Actors, Cover, Entrance, Layers, SketchLook, TimeWords } from './sketch'
-import { FONT, xml } from './text'
+import type { Actors, Cover, Entrance, Layers, SketchLook, TextLook, TimeWords } from './sketch'
+import { FONT, plainText, xml } from './text'
 import type { ActionKind, Trail, TrailAction, TrailCommand, TrailFile } from './trail'
 
 export type CardWords = TimeWords & {
@@ -23,7 +25,14 @@ export type CardWords = TimeWords & {
   kinds: Record<ActionKind | 'think', string>
   noTrail: string
   codex: string
+  phase: string
+  place: (place: number, all: number) => string
   steps: string
+  stepName: (place: number) => string
+  stepNow: (note: string) => string
+  stepsBefore: (count: number) => string
+  stepsLeft: (count: number) => string
+  stepsUndone: (count: number) => string
   time: string
   tokens: string
   context: string
@@ -51,7 +60,9 @@ export const CARD_WORDS: Readonly<Record<'en' | 'it', CardWords>> = {
     ...TIME_WORDS.en, doing: { read: 'is reading a file', edit: 'is writing a file', cmd: 'is running a command' }, stopped: 'has stopped', finished: 'has delivered',
     since: time => `for ${time}`, ago: time => `${time} ago`, remaining: time => `in ${time}`, kinds: { read: 'reads', edit: 'writes', cmd: 'commands', think: 'thinks' },
     noTrail: 'No record of what it did', codex: 'It works in Codex: what it does there is not seen here',
-    steps: 'Steps', time: 'Time', tokens: 'Tokens', context: 'Context', links: 'Links', uses: 'Uses the work of', serves: 'Is needed by',
+    phase: 'Phase', place: (place, all) => `${place} of ${all}`, steps: 'Steps', time: 'Time', tokens: 'Tokens', context: 'Context', links: 'Links', uses: 'Uses the work of', serves: 'Is needed by',
+    stepName: n => `Step ${n}`, stepNow: note => `now: ${note}`, stepsBefore: n => `${n} steps before`,
+    stepsLeft: n => `${n} more ${n === 1 ? 'step' : 'steps'}`, stepsUndone: n => `${n} ${n === 1 ? 'step' : 'steps'} not done`,
     timeline: 'Timeline', earlier: n => `${n} earlier ${n === 1 ? 'task' : 'tasks'}`, next: title => `after this: ${title}`,
     alsoWaits: tasks => `also waits for ${listed(tasks, 'and')}`, startsAfter: n => `starts once ${n} succeeds`, free: 'Then it is free to take another task',
     files: 'What it worked on', biggerIs: 'bigger = worked on it more', edits: n => `${n} ${n === 1 ? 'edit' : 'edits'}`, reads: n => `${n} ${n === 1 ? 'read' : 'reads'}`,
@@ -61,7 +72,9 @@ export const CARD_WORDS: Readonly<Record<'en' | 'it', CardWords>> = {
     ...TIME_WORDS.it, doing: { read: 'legge un file', edit: 'scrive un file', cmd: 'esegue un comando' }, stopped: 'si è fermato', finished: 'ha consegnato',
     since: time => `da ${time}`, ago: time => `${time} fa`, remaining: time => `tra ${time}`, kinds: { read: 'legge', edit: 'scrive', cmd: 'comandi', think: 'ragiona' },
     noTrail: 'Non c\'è traccia di quello che ha fatto', codex: 'Lavora in Codex: da qui non si vede cosa fa',
-    steps: 'Passi', time: 'Tempo', tokens: 'Token', context: 'Contesto', links: 'Collegamenti', uses: 'Usa il lavoro di', serves: 'Serve a',
+    phase: 'Fase', place: (place, all) => `${place} di ${all}`, steps: 'Passi', time: 'Tempo', tokens: 'Token', context: 'Contesto', links: 'Collegamenti', uses: 'Usa il lavoro di', serves: 'Serve a',
+    stepName: n => `Passo ${n}`, stepNow: note => `ora: ${note}`, stepsBefore: n => `${n} passi prima`,
+    stepsLeft: n => `ancora ${n} ${n === 1 ? 'passo' : 'passi'}`, stepsUndone: n => `${n} ${n === 1 ? 'passo non fatto' : 'passi non fatti'}`,
     timeline: 'Linea del tempo', earlier: n => `${n} ${n === 1 ? 'compito' : 'compiti'} prima`, next: title => `dopo di lui: ${title}`,
     alsoWaits: tasks => `aspetta anche ${listed(tasks, 'e')}`, startsAfter: n => `parte quando il ${n} riesce`, free: 'Poi è libero: può prendere un altro compito',
     files: 'Su cosa ha lavorato', biggerIs: 'più grande = ci ha lavorato di più', edits: n => `${n} ${n === 1 ? 'modifica' : 'modifiche'}`, reads: n => `${n} ${n === 1 ? 'lettura' : 'letture'}`,
@@ -77,6 +90,8 @@ export type CardInput = {
   durations: Durations
   /** What the worker of a run did, when it was remembered; its runs may share one trail. */
   trailOf: (run: CircuitRun) => Trail | undefined
+  /** The phases of the backlog entry a run's flow works on; none for a run outside the flow. */
+  phasesOf?: (run: CircuitRun) => EntryPath | undefined
   /** The figures of the run the card shows, as the list writes them; a missing one is left out. */
   numbers: { tokens?: string; cost?: string; context?: string }
   /** Where the pressed chip was, for the worker to come from there. */
@@ -280,10 +295,37 @@ const drawHead = (sheet: Sheet, from: CardInput['openedFrom']): Head => {
   return { body, bottom: EDGE + height, covers: screen.covers, actorsAt }
 }
 
+const PHASE_STOPS = 7
+const PHASE_LINES = 2
+// With less room than this beside the stops, a name that does not fit takes their place.
+const PHASE_NAME_ROOM = 120
+
+const drawPhase = ({ W, look: { words } }: Sheet, above: number, path: EntryPath | undefined): Section => {
+  const current = path?.current
+  const phase = current === undefined ? undefined : path?.stops[current]
+  if (!path || current === undefined || !phase) return null
+  const y = above + 24
+  const x = PAD + widthOf(words.phase, HEADING) + 14
+  const name = plainText(nameOf(phase))
+  const line = smallStops({ stops: path.stops, current }, x, y - 4)
+  const beside = W - PAD - line.right - 11
+  const hasStops = path.stops.length <= PHASE_STOPS && beside >= Math.min(PHASE_NAME_ROOM, widthOf(name, PHASE_NAME))
+  const place = words.place(current + 1, path.stops.length)
+  const nameX = hasStops ? line.right + 11 : x + widthOf(place, { size: 12 }) + 12
+  let body = text(PAD, y, words.phase, HEADING) + (hasStops ? line.markup : text(x, y, place, { size: 12, fill: COLOR.soft }))
+    + text(nameX, y, cut(name, W - PAD - nameX, PHASE_NAME), PHASE_NAME)
+  let bottom = y
+  for (const said of wrapped(phase.about ?? '', W - 2 * PAD, PHASE_LINES, LINE)) {
+    bottom += 17
+    body += text(PAD, bottom, said, { ...LINE, fill: COLOR.soft })
+  }
+  return { body, bottom }
+}
+
 // Thinner than this the steps are one bar.
 const STEP_MIN = 4
 
-const drawSteps = ({ W, look: { words }, facts: { run } }: Sheet, above: number): Section => {
+const drawStepBar = ({ W, look: { words }, facts: { run } }: Sheet, above: number): Section => {
   const steps = stepsOf(run)
   if (!steps) return null
   const { closed, total } = steps
@@ -300,6 +342,95 @@ const drawSteps = ({ W, look: { words }, facts: { run } }: Sheet, above: number)
     if (i === closed && isOpen(run)) body += rect(left, y + 9, width * .55, 6, run.color, ' class="wc-now" rx="3"')
   }
   return { body, bottom: y + 15 }
+}
+
+type StepRow = { mark: 'done' | 'current' | 'failed' | 'left'; name: string; time?: string; note?: string }
+const CLOSED_STEPS_SHOWN = 8
+
+const stepRows = ({ look: { words }, facts: { run, now } }: Sheet, closed: number, total: number): StepRow[] => {
+  const log = run.stepLog ?? []
+  const byIndex = new Map(log.map(step => [step.index, step]))
+  const open = isOpen(run)
+  const hasLast = closed < total
+  const last = hasLast ? byIndex.get(closed) : undefined
+  const delivered = hasLast && run.state === 'done'
+  const closedRows = closed + Number(delivered)
+  const earlier = closedRows > CLOSED_STEPS_SHOWN ? closedRows - (CLOSED_STEPS_SHOWN - 1) : 0
+  const rows: StepRow[] = []
+  if (earlier) {
+    const known = log.flatMap(step => step.index < earlier && step.endedAt !== undefined ? [Math.max(0, step.endedAt - step.startedAt)] : [])
+    const time = known.length === earlier ? lasted(known.reduce((sum, duration) => sum + duration, 0)) : undefined
+    rows.push({ mark: 'done', name: words.stepsBefore(earlier), time })
+  }
+  for (let index = earlier; index < closedRows; index++) {
+    const step = byIndex.get(index)
+    const end = delivered && index === closed ? run.endedAt : step?.endedAt
+    rows.push({ mark: 'done', name: step?.name ?? words.stepName(index + 1), time: step && end !== undefined ? lasted(end - step.startedAt) : undefined })
+  }
+  if (hasLast && !delivered) {
+    const end = open ? now : run.endedAt
+    const time = last && end !== undefined ? lasted(end - last.startedAt) : undefined
+    rows.push({ mark: open ? 'current' : 'failed', name: last?.name ?? words.stepName(closed + 1),
+      time: open && time ? words.since(time) : time, note: open && last?.note !== last?.name ? last?.note : undefined })
+  }
+  const left = total - closed - Number(hasLast)
+  if (left) rows.push({ mark: 'left', name: open ? words.stepsLeft(left) : words.stepsUndone(left) })
+  return rows
+}
+
+const stepMark = (mark: StepRow['mark'], x: number, y: number, color: string): string => {
+  switch (mark) {
+    case 'current': return `<circle cx="${x}" cy="${y}" r="6" fill="${COLOR.board}" stroke="${xml(color)}" stroke-width="2.5"/><circle class="wc-now" cx="${x}" cy="${y}" r="2.5" fill="${xml(color)}"/>`
+    case 'done': return `<circle cx="${x}" cy="${y}" r="7" fill="${COLOR.delivered}"/><path d="M${x - 3} ${y}l2.2 2.4 4-4.5" fill="none" stroke="${COLOR.board}" stroke-width="1.7"/>`
+    case 'failed': return `<circle cx="${x}" cy="${y}" r="7" fill="${COLOR.failed}"/><path d="M${x - 2.5} ${y - 2.5}l5 5m0-5-5 5" fill="none" stroke="${COLOR.board}" stroke-width="1.7"/>`
+    case 'left': return `<circle cx="${x}" cy="${y}" r="6" fill="${COLOR.board}" stroke="${COLOR.dashed}" stroke-dasharray="3 3"/>`
+  }
+}
+
+const STEP_ROW_HEIGHT = 23
+
+// The font measure is approximate. Keep a wide glyph inside its own column in the host's actual font.
+const stepLine = (x: number, y: number, room: number, label: string, face: TextLook): string => {
+  const fitted = cut(label.replace(/\s+/g, ' '), room, face)
+  if (!fitted) return ''
+  const id = `wc-step-line-${num(y)}`
+  return `<clipPath id="${id}"><rect x="${x}" width="${num(room)}" height="100%"/></clipPath>`
+    + `<g clip-path="url(#${id})">${text(x, y, fitted, face)}</g>`
+}
+
+const drawSteps = (sheet: Sheet, above: number): Section => {
+  const { W, look: { words }, facts: { run } } = sheet
+  if (!run.stepLog?.length) return drawStepBar(sheet, above)
+  const steps = stepsOf(run)
+  if (!steps) return null
+  const { closed, total } = steps
+  const countX = PAD + widthOf(words.steps, HEADING) + 12
+  const count = [words.place(closed, total), run.stepSkipped].filter(Boolean).join(' · ')
+  const countFace = { size: 12, fill: COLOR.soft }
+  let y = above + 26
+  let body = text(PAD, y, words.steps, HEADING) + text(countX, y, cut(count, W - PAD - countX, countFace), countFace)
+  y += 20
+  const dotX = PAD + 7, nameX = PAD + 24, right = W - PAD
+  let links = '', marks = '', previousY: number | undefined
+  for (const { mark, name, time, note } of stepRows(sheet, closed, total)) {
+    const cy = y - 4
+    const dashed = mark === 'left' ? ' stroke-dasharray="3 3"' : ''
+    if (previousY !== undefined) links += `<path d="M${dotX} ${previousY}V${cy}" stroke="${dashed ? COLOR.dashed : COLOR.delivered}" stroke-width="2"${dashed}/>`
+    marks += stepMark(mark, dotX, cy, run.color)
+    previousY = cy
+
+    const isCurrent = mark === 'current'
+    const face = { ...LINE, isBold: isCurrent, fill: isCurrent ? COLOR.strong : mark === 'left' ? COLOR.planned : COLOR.text }
+    const timeRoom = time ? widthOf(time, LINE) + 10 : 0
+    body += stepLine(nameX, y, right - nameX - timeRoom, name, face)
+    if (time) body += text(right, y, time, { ...LINE, fill: isCurrent ? run.color : COLOR.quiet, end: 'end' })
+    if (note) {
+      y += 16
+      body += stepLine(nameX, y, right - nameX, words.stepNow(note), LABEL)
+    }
+    y += STEP_ROW_HEIGHT
+  }
+  return { body: body + links + marks, bottom: y - STEP_ROW_HEIGHT + 4 }
 }
 
 const drawNumbers = ({ W, look: { words }, facts: { run, now } }: Sheet, above: number, numbers: CardInput['numbers']): Section => {
@@ -617,6 +748,7 @@ const draw = (input: CardInput, facts: Facts, W: number, look: CardLook, { hasFi
   let { body, bottom } = head
   const covers = [...head.covers]
   const sections: ((above: number) => Section)[] = [
+    above => drawPhase(sheet, above, input.phasesOf?.(run)),
     above => drawSteps(sheet, above),
     above => drawNumbers(sheet, above, input.numbers),
     above => drawLinks(sheet, above),

@@ -5,6 +5,7 @@ import type { CardInput, CardLook } from './card'
 import type { CircuitRun } from './circuit'
 import { AT, CIRCUIT_WORDS, dashedOf, done, face, isNear, labelsOf, longPlan, MIN, PLAIN, run, strangers, task, textsOf, trail, troubles, WIDTHS } from './drawings.fixture'
 import { figureCss, figureSvg } from './register'
+import type { EntryPath } from './phases'
 import { SOURCE_LIMIT } from './sketch'
 import { DRESSES } from './themes'
 import type { Trail } from './trail'
@@ -49,6 +50,85 @@ test('steps, numbers and links are said, and what is missing is left out', () =>
   const bare = textsOf(only({}, { numbers: {} }))
   for (const title of ['Steps', 'Tokens', 'Cost', 'Context', 'Links', 'What it worked on']) expect(bare).not.toContain(title)
   for (const title of ['Time', 'Timeline', 'Messages']) expect(bare).toContain(title)
+})
+
+const stepAt = (minutesAgo: number) => AT - minutesAgo * MIN
+const STEP_ROWS = [
+  { index: 0, name: 'Read the orders', startedAt: stepAt(8), endedAt: stepAt(5) },
+  { index: 2, name: 'Check the totals', startedAt: stepAt(2), note: 'comparing the export' },
+]
+const stepsCard = (over: Partial<CircuitRun>, W = 430, look = LOOK) =>
+  sourceOf({ runs: [run('a', 'Orders', { startedAt: stepAt(10), count: '2/5', stepLog: STEP_ROWS, ...over })], trailOf: () => undefined }, W, look)
+const stepLabels = (source: string) => {
+  const texts = textsOf(source)
+  return texts.slice(texts.findIndex(t => t === 'Steps' || t === 'Passi'), texts.indexOf('Time') < 0 ? texts.indexOf('Tempo') : texts.indexOf('Time'))
+}
+
+test('the steps show the closed, unnamed and current rows, and what is still ahead', () => {
+  const source = stepsCard({ stepSkipped: '1 skipped' })
+  expect(stepLabels(source)).toEqual([
+    'Steps', '2 of 5 · 1 skipped', 'Read the orders', '3 min', 'Step 2', 'Check the totals', 'for 2 min', 'now: comparing the export', '2 more steps',
+  ])
+  expect(source).toMatch(/<circle cx="23"[^>]*fill="#3aa97c"\/><path[^>]+l2\.2/)
+  expect(source).toMatch(/<path d="M23 \d+V\d+" stroke="#3aa97c"[^>]*\/><path d="M23 \d+V\d+"[^>]*stroke-dasharray="3 3"/)
+  expect(source).toContain('<circle class="wc-now" cx="23"')
+})
+
+test('a run that only ever reported its last step keeps the bar', () => {
+  expect(stepsCard({ count: '5/5', stepLog: [] })).toBe(stepsCard({ count: '5/5', stepLog: undefined }))
+})
+
+test('one step left is said in the singular', () => {
+  expect(stepLabels(stepsCard({ count: '2/4' })).at(-1)).toBe('1 more step')
+})
+
+test('a waiting step keeps its place and uses the Italian singular for one step left', () => {
+  const source = stepsCard({ state: 'waiting', count: '2/4', stepSkipped: '1 saltato', stepLog: [{ index: 2, name: 'Prova', startedAt: stepAt(2), note: 'Prova' }] }, 340, LOOKS.it)
+  expect(stepLabels(source)).toEqual(['Passi', '2 di 4 · 1 saltato', 'Passo 1', 'Passo 2', 'Prova', 'da 2 min', 'ancora 1 passo'])
+})
+
+test('a failed run marks the interrupted step and freezes its time at the stop', () => {
+  const source = stepsCard({ state: 'failed', endedAt: stepAt(1) })
+  expect(stepLabels(source)).toEqual(['Steps', '2 of 5', 'Read the orders', '3 min', 'Step 2', 'Check the totals', '1 min', '2 steps not done'])
+  expect(source).toMatch(/<circle cx="23"[^>]*fill="#ff7d72"\/><path[^>]+[mM][^>]+[mM]/)
+  expect(source).not.toContain('<circle class="wc-now" cx="23"')
+})
+
+test('delivery closes the last step even when the worker left its count open', () => {
+  const source = stepsCard({ state: 'done', endedAt: stepAt(1), count: '2/4' }, 430, LOOKS.it)
+  expect(stepLabels(source)).toEqual(['Passi', '2 di 4', 'Read the orders', '3 min', 'Passo 2', 'Check the totals', '1 min', '1 passo non fatto'])
+  expect(source.match(/<circle cx="23"[^>]*fill="#3aa97c"/g)).toHaveLength(3)
+  expect(source).not.toMatch(/<circle cx="23"[^>]*fill="#ff7d72"/)
+})
+
+test('eight closed steps stay visible and the ninth folds the oldest into one timed row', () => {
+  const stepLog = Array.from({ length: 9 }, (_, index) => ({ index, name: `Check ${index + 1}`, startedAt: stepAt(10 - index), endedAt: stepAt(9 - index) }))
+  expect(stepLabels(stepsCard({ count: '8/8', stepLog: stepLog.slice(0, 8) }))).toContain('Check 1')
+  const folded = stepLabels(stepsCard({ count: '9/9', stepLog }))
+  expect(folded.slice(2, 6)).toEqual(['2 steps before', '2 min', 'Check 3', '1 min'])
+  expect(folded.slice(-2)).toEqual(['Check 9', '1 min'])
+  expect(folded).not.toContain('Check 2')
+  expect(stepLabels(stepsCard({ count: '9/9', stepLog: stepLog.slice(1) })).slice(2, 4)).toEqual(['2 steps before', 'Check 3'])
+})
+
+test('step names and notes escape SVG markup', () => {
+  const source = stepsCard({ count: '0/1', stepLog: [{ index: 0, name: 'Read <a> & "b"', note: 'Open <b> & "c"', startedAt: stepAt(2) }] })
+  expect(source).toContain('Read &lt;a&gt; &amp; &quot;b&quot;')
+  expect(source).toContain('now: Open &lt;b&gt; &amp; &quot;c&quot;')
+})
+
+for (const lang of ['en', 'it'] as const) for (const W of WIDTHS) test(`${lang} at ${W} px: forty long steps fit the card and the source limit`, () => {
+  const name = 'Check all ' + 'W'.repeat(110)
+  const stepLog = Array.from({ length: 40 }, (_, index) => ({ index, name, startedAt: stepAt(40 - index),
+    ...(index < 39 ? { endedAt: stepAt(39 - index) } : { note: 'Looking again ' + 'W'.repeat(106) }) }))
+  const source = stepsCard({ count: '39/41', startedAt: stepAt(40), stepLog }, W, LOOKS[lang])
+  const labels = stepLabels(source)
+  expect(labels).toContain(lang === 'en' ? '32 steps before' : '32 passi prima')
+  expect(labels.some(t => t.startsWith('Check all') && t.endsWith('…'))).toBe(true)
+  expect(labels.some(t => t.includes('Looking again') && t.endsWith('…'))).toBe(true)
+  expect(labels).toContain(lang === 'en' ? 'for 1 min' : 'da 1 min')
+  expect(troubles(source, W)).toEqual([])
+  expect(source.length).toBeLessThanOrEqual(SOURCE_LIMIT)
 })
 
 test('a run is cut in what it did, with thinking in the gaps of three seconds or more', () => {
@@ -298,4 +378,73 @@ test('what a worker or a plan writes cannot open a tag', () => {
   expect(source).not.toContain('<script>')
   expect(source).toContain('&lt;script&gt;')
   expect(actorsOf({ tasks: [], runs: [run('a', bad, { color: bad, figure: bad })], trailOf: () => did })).not.toContain('<script>')
+})
+
+// ---------------------------------------------------------------------------
+// The phase of the backlog entry.
+
+const STATES = ['done', 'verify', 'active', 'planned', 'planned', 'planned', 'planned', 'planned'] as const
+/** `n` phases with the one at `current` under way. */
+const pathWith = (n: number, current: number | undefined, over: Partial<EntryPath['stops'][number]> = {}): EntryPath =>
+  ({ stops: Array.from({ length: n }, (_, i) => ({ name: `P${i + 1}`, label: `Step ${i + 1}`, state: STATES[i] ?? 'planned', about: 'Each order has a row.', ...over })), done: 1, toVerify: 1, ...(current === undefined ? {} : { current }) })
+const withPath = (path: EntryPath | undefined, W = 430, look = LOOK) => sourceOf({ phasesOf: () => path }, W, look)
+const yOf = (source: string, said: string) => labelsOf(source).find(l => l.text === said)?.y ?? NaN
+/** The small stops on the line of the heading, as their radius and stroke. */
+const smallOf = (source: string, heading = 'Phase') => [...source.matchAll(/<circle cx="[\d.]+" cy="([\d.]+)" r="([\d.]+)" fill="([^"]+)"([^/]*)\/>/g)]
+  .filter(([, y]) => Math.abs(Number(y) - yOf(source, heading)) < 8).map(([, , r, fill, look = '']) => [Number(r), fill, /stroke="([^"]+)"/.exec(look)?.[1], look.includes('dasharray')])
+
+test('the phase the flow works on stands between the head and the steps, with what it delivers', () => {
+  const source = withPath(pathWith(5, 2))
+  const heights = ['A is running a command', 'Phase', 'Each order has a row.', 'Steps'].map(said => yOf(source, said))
+  expect(heights).toEqual([...heights].sort((a, b) => a - b))
+  expect(new Set(heights).size).toBe(4)
+  expect(yOf(source, 'P3 Step 3')).toBe(yOf(source, 'Phase'))
+})
+
+test('its small stops have the shape and the color of their states, the one under way larger and ringed', () => {
+  // Done, to verify, the one of the flow, and two not started.
+  expect(smallOf(withPath(pathWith(5, 2)))).toEqual([
+    [5, '#3aa97c', undefined, false], [5, '#08201c', '#b79cff', false], [6, '#12304a', '#8fc4ff', false], [5, '#08201c', '#6f7f86', true], [5, '#08201c', '#6f7f86', true]])
+})
+
+test('with more than seven phases the place is said in words instead', () => {
+  expect(smallOf(withPath(pathWith(7, 2)))).toHaveLength(7)
+  const source = withPath(pathWith(8, 2))
+  expect(smallOf(source)).toEqual([])
+  expect(textsOf(source)).toEqual(expect.arrayContaining(['3 of 8', 'P3 Step 3']))
+  expect(textsOf(withPath(pathWith(8, 2), 430, LOOKS.it))).toEqual(expect.arrayContaining(['Fase', '3 di 8']))
+})
+
+test('where the stops leave the name too little room the place is said in words', () => {
+  const long = { label: 'Every order of the shop goes to its warehouse' }
+  expect(smallOf(withPath(pathWith(6, 2, long), 430))).toHaveLength(6)
+  const narrow = withPath(pathWith(6, 2, long), 240)
+  expect(smallOf(narrow)).toEqual([])
+  expect(textsOf(narrow)).toContain('3 of 6')
+})
+
+test('what the phase delivers takes two lines at most, and none when it is not said', () => {
+  const linesOfAbout = (source: string) => labelsOf(source).filter(l => l.y > yOf(source, 'Phase') && l.y < yOf(source, 'Steps')).map(l => l.text)
+  const long = linesOfAbout(withPath(pathWith(3, 2, { about: 'Each order has a row. '.repeat(20) })))
+  expect(long).toHaveLength(2)
+  expect(long[1]).toMatch(/…$/)
+  expect(linesOfAbout(withPath(pathWith(3, 2, { about: undefined })))).toEqual([])
+})
+
+test('with no entry, no table or no phase under way the card is as it was', () => {
+  const plain = sourceOf()
+  expect(withPath(undefined)).toBe(plain)
+  expect(withPath({ stops: [], done: 0, toVerify: 0 })).toBe(plain)
+  expect(withPath(pathWith(3, undefined))).toBe(plain)
+})
+
+test('only the runs that have the entry\'s phases show one', () => {
+  const phasesOf = (r: CircuitRun) => (r === NOW ? pathWith(3, 1) : undefined)
+  expect(textsOf(sourceOf({ phasesOf }))).toContain('Phase')
+  expect(textsOf(sourceOf({ phasesOf, worker: 'b' }))).not.toContain('Phase')
+})
+
+for (const lang of ['en', 'it'] as const) for (const W of WIDTHS) test(`${lang} at ${W} px: a phase of any length keeps inside the card`, () => {
+  const long = { label: 'Every <order> of the shop goes to its warehouse '.repeat(3), about: 'Each order has a row & its own time. '.repeat(20) }
+  for (const n of [1, 7, 47]) expect([n, troubles(withPath(pathWith(n, n - 1, long), W, LOOKS[lang]), W)]).toEqual([n, []])
 })

@@ -110,6 +110,12 @@ The animated drawing the owner approved: [mockup](mockup/index.html).
 - **The chip's own "round 2"**, a task given back, becomes "attempt 2", in every view: two meanings of one word cannot
   stand side by side.
 - A worker who walks from a chip of a folded round walks from that round's line.
+- **Something at work outside the flow** shows the ring on that line, in every view.
+- **List**: the same lines in the same order, each with its rows under it: at work, finished, planned. The line takes the
+  place of the "Finished" heading; "Clear finished" stays, among the buttons at the top.
+- **Gantt**: the same lines between the rows. The time runs over the open rounds only, so that the one under way is not
+  squeezed by the hours before it; a folded round says its time in its line. What is outside the flow has its start and how
+  long it took in words, with no bar, and does not move "Ended". A press holds in all three views: they share it.
 
 ## 4. Design decisions
 
@@ -132,7 +138,7 @@ and the flow cannot be finished with lines still in it.
 |---|---|---|
 | **P1** Rounds in the circuit | 🔎 — shipped in savvy-progress 1.39.0 on 2026-12-29; to see in the real panel | the `round` field, the folded lines, what is outside the flow set apart, the time at work |
 | **P2** The rule | 🔎 — shipped in savvy-flow 2.8.0 on 2026-12-29; to see in a long flow | savvy-flow gathers, opens rounds whole, checks once per round |
-| **P3** List and Gantt | 📋 | the same rounds in the other two views |
+| **P3** List and Gantt | 🔎 — shipped in savvy-progress 1.40.0 on 2026-12-29, to see in the real panel | the same rounds in the other two views |
 
 P1 and P2 ship together: neither gives the owner the order asked for without the other.
 

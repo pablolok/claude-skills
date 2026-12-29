@@ -3,6 +3,7 @@
 // `register-cases.fixture.ts`. Pure: the caller reads the files.
 
 import type { BacklogOverview, BacklogRow, EntryPhase, PhaseState } from '../types'
+import { plainText } from './text'
 
 export const CONFIG_FILE = '.claude/backlog.json'
 const DOCS_DIR = 'docs/implementations'
@@ -169,6 +170,12 @@ const PHASE_MARKS: ReadonlyArray<readonly [string, PhaseState]> = [
   ['✅', 'done'], ['🔎', 'verify'], ['⏳', 'active'], ['🔨', 'active'], ['📋', 'planned'], ['⛔', 'dropped'],
 ]
 
+const CELL_END = /(?<!\\)\|/
+/** Cells as words: a pipe written `\\|` is part of its cell, and one with a dash alone says nothing. */
+const wordsOf = (cells: readonly string[]): string[] =>
+  cells.join('|').split(CELL_END).map(cell => plainText(cell.replace(/\\\|/g, '|'))).filter(words => !/^[—–-]?$/.test(words))
+const NOTE_START = /^\uFE0F?\s*(?:[—–-]\s*)?/
+
 /** Open-board rows are read as written, including marked examples inside fences. */
 export const entryPhases = (entry: RegisterEntry, docTexts?: ReadonlyMap<string, string>): EntryPhase[] => {
   const phases = new Map<string, EntryPhase>()
@@ -182,11 +189,16 @@ export const entryPhases = (entry: RegisterEntry, docTexts?: ReadonlyMap<string,
       const name = bold.trim()
       if (phases.has(name)) continue
       const between: string[] = []
-      for (const cell of rest) {
+      for (const [i, cell] of rest.entries()) {
         const content = cell.trim()
-        const state = PHASE_MARKS.find(([mark]) => content.startsWith(mark))?.[1]
-        if (state) {
-          phases.set(name, { name, label: inline.trim() || between.join(' · '), state })
+        const [mark, state] = PHASE_MARKS.find(([sign]) => content.startsWith(sign)) ?? []
+        if (mark && state) {
+          const label = inline.trim()
+          const [stateCell = '', ...after] = rest.slice(i).join('|').split(CELL_END)
+          // With no label beside the name, the cells before the state are the label.
+          const about = [...(label ? wordsOf(rest.slice(0, i)) : []), ...wordsOf(after)].join(' · ')
+          const [note = ''] = wordsOf([stateCell.trim().slice(mark.length).replace(NOTE_START, '')])
+          phases.set(name, { name, label: label || between.join(' · '), state, ...(about ? { about } : {}), ...(note ? { note } : {}) })
           break
         }
         if (content) between.push(content)

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { blank, gridOf } from './zones'
+import { blank, gridOf, zonesUnder } from './zones'
 import type { Zone } from './zones'
 
 const zone = (key: string, x: number, y: number, w: number, h: number): Zone => ({ key, opens: 'gantt', label: key, x, y, w, h })
@@ -49,6 +49,11 @@ test('with no zones there is nothing to lay', () => {
 test('parts of a pixel are rounded at the edges, so that they never add up along a row', () => {
   const third = 200 / 3
   expect(placed([0, 1, 2].map(i => zone(`z${i}`, i * third, 0, third, 10.4)))).toEqual({ z0: [0, 0, 67, 10], z1: [67, 0, 66, 10], z2: [133, 0, 67, 10] })
+})
+
+test('under a box a zone keeps what shows of it from 14 pixels up, and one below it is whole', () => {
+  const zones = [zone('covered', 0, 10, 50, 40), zone('sliver', 0, 60, 50, 53), zone('part', 60, 60, 50, 54), zone('below', 0, 120, 50, 10)]
+  expect(zonesUnder(zones, 100)).toEqual([zone('part', 60, 100, 50, 14), zone('below', 0, 120, 50, 10)])
 })
 
 test('a blank is a transparent image of exactly its size', () => {

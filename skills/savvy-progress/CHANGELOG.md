@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.40.0] - 2026-12-29
+- The rounds of a long flow show in the List and in the Gantt too; a press on a phase of the backlog entry opens a popup with what it delivers, its state and its tasks; a worker's card names the phase it works for and lists its steps one by one, with their durations and the one that failed
+
+
 ## [1.39.0] - 2026-12-29
 - the circuit shows a long flow in rounds: progress takes an optional round, each round is a line that a press opens and closes, and the last one is open. What runs after the flow is finished is under a line of its own, out of the flow's cost, tokens and time. The time shown is the time with at least one worker at work. A task given back says attempt 2 instead of round 2.
 

@@ -2,12 +2,13 @@
 // chip it works on. Pure: the panel hands it rows already put into words, colors and figures. It comes as two drawings,
 // one over the other: the board, drawn again whenever a word on it changes, and the actors, all that moves. A drawing
 // that is replaced starts its movements again, so the actors change only with the flow's events, never with the time.
+import type { RunStep } from '../types'
 import { HATCH_SECONDS, ROLL_SECONDS, rollEasing, rollTimeAt, SHELL_CSS, SHELL_STILL_CSS, SHELL_W, shellHalves, shellMarkup, shellTiming } from './egg'
 import type { Shell } from './egg'
 import { currentOf, inOrder } from './run-order'
 import type { RunState } from './run-order'
-import { fitting, FOLD_SECONDS, FOLD_STILL_CSS, foldingOf, foldMarkup, LINE_H, lineMarkup, NO_LINES, openingsOf, OUTSIDE } from './round-lines'
-import type { FlowLine, FlowLines } from './round-lines'
+import { fitting, FOLD_SECONDS, FOLD_STILL_CSS, foldingOf, foldMarkup, LINE_H, lineMarkup, lineZone, NO_LINES, openingsOf, OUTSIDE } from './round-lines'
+import type { FlowLines } from './round-lines'
 import { BOARD_COLOR as COLOR, cut, joinPixels, num, rect, SOURCE_LIMIT, text as write, widthOf } from './sketch'
 import type { TextLook } from './sketch'
 import { FONT } from './text'
@@ -44,6 +45,9 @@ export type CircuitRun = Face & {
   round: number
   note: string
   count: string
+  /** Optional detail for the worker's card. */
+  stepLog?: readonly RunStep[]
+  stepSkipped?: string
   /** 0 to 1, null when the worker reports no steps. */
   progress: number | null
 }
@@ -782,9 +786,6 @@ const drawActors = (board: Board, W: number, look: CircuitLook, layout: Layout, 
   return svgOf(W, boardHeight(board, layout), `${look.css}${motionCss}<defs>${[...defs.values()].join('')}</defs>${dots}${folding}${lead}${seated}${travelling}`)
 }
 
-const lineZone = ({ key, labels }: FlowLine, W: number, { y, isOpen }: LinePlace): Zone =>
-  ({ key: `line:${key}`, opens: 'line', line: key, isOpen: !isOpen, label: isOpen ? labels.close : labels.open, x: LEFT, y, w: lineWidth(W), h: LINE_H })
-
 // The orchestrator opens the Gantt, each chip somebody took the card of its worker, each line what is under it.
 const zonesOf = (board: Board, W: number, layout: Layout, words: CircuitWords): Zone[] => [
   { key: 'lead', opens: 'gantt', label: `${words.lead}: ${GANTT_LABEL}`, x: 4, y: LEAD_TOP, w: W - 8, h: leadHeight(W) },
@@ -794,7 +795,7 @@ const zonesOf = (board: Board, W: number, layout: Layout, words: CircuitWords): 
   }),
   ...board.lines.flatMap((line): Zone[] => {
     const place = layout.lines.get(line.key)
-    return place ? [lineZone(line, W, place)] : []
+    return place ? [lineZone(line, place.isOpen, { x: LEFT, y: place.y, w: lineWidth(W) })] : []
   }),
 ]
 

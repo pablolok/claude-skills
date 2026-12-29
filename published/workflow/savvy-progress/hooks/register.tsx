@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, CommandRunInput, EngineInterface, Register, SessionMessage, SessionRateLimit } from 'claude-code'
 
-import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, EntryLog, Flow, FlowCourse, Lead, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RunSample, TierEstimates, Trail, UsageReadings, WindowHistory } from '../types'
+import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, EntryLog, EntryPanel, Flow, FlowCourse, Lead, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PhasePress, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RunSample, TierEstimates, Trail, UsageReadings, WindowHistory } from '../types'
 import { boardOf, circuit, isDrawable } from './circuit'
 import { CARD_WORDS, workerCard } from './card'
 import { isChange, isCheckRun } from './check'
@@ -12,14 +12,18 @@ import { backlogWatcher, boardOfEntry, namedEntry, panelFor, readEntry, rootPath
 import type { BacklogWatcher } from './entry-board'
 import { readsAsRecipe, saysWhyNotTools } from './fit'
 import { gantt, GANTT_WORDS } from './gantt'
-import { ENTRANCE_MS } from './sketch'
+import type { GanttDrawing } from './gantt'
+import { ENTRANCE_MS, joinPixels } from './sketch'
 import type { Actors, Layers } from './sketch'
-import { LINE_WORDS, linesOf, withPress } from './round-lines'
-import type { FlowLines } from './round-lines'
+import { pathOf } from './phases'
+import { hasPressed } from './phase-popup'
+import { LINE_H, LINE_WORDS, lineMarkup, linesOf, withPress } from './round-lines'
+import type { FlowLine, FlowLines } from './round-lines'
 import { NO_COURSE, courseAfter, isOutsideFlow, roundOfTask, roundsOf } from './rounds'
 import type { CourseCall } from './rounds'
 import { entriesOf, entryCost, followed, isSameEntry, settled, workTime } from './spent'
 import type { EntryReading } from './spent'
+import { recordStep } from './step-log'
 import { CLAY, INK, codexBadge, codexBody, crabBody, pixels, stamp, withBody } from './sprite'
 import type { Fill } from './sprite'
 import { FONT, fitText, fmtCost, textWidth, xml } from './text'
@@ -39,6 +43,7 @@ const past = atom({ plugin: 'savvy-progress', key: 'past' } as const, [])
 const lastPlan = atom({ plugin: 'savvy-progress', key: 'plan' } as const, [])
 const course = atom({ plugin: 'savvy-progress', key: 'course' } as const, NO_COURSE)
 const linePresses = atom({ plugin: 'savvy-progress', key: 'linePresses' } as const, [])
+const phasePress = atom({ plugin: 'savvy-progress', key: 'phasePress' } as const, null)
 const entryLog = atom({ plugin: 'savvy-progress', key: 'entry' } as const, null)
 const entryPanel = atom({ plugin: 'savvy-progress', key: 'entryPanel' } as const, null)
 const overviewPanel = atom({ plugin: 'savvy-progress', key: 'overviewPanel' } as const, null)
@@ -553,7 +558,8 @@ async function goBack($: EngineInterface, watcher: BacklogWatcher): Promise<void
 async function openedData($: EngineInterface, what: Opened, rows: AgentRun[]): Promise<OpenedData> {
   const finished = rows.flatMap(a => (a.status === 'done' && a.endedAt !== undefined ? [{ title: norm(a.description), tier: tierOf(a.type), ms: Math.max(0, a.endedAt - a.startedAt) }] : []))
   const trail = what.kind === 'worker' ? (await read($, trails))[what.worker] : undefined
-  const backlog = what.kind === 'gantt' ? await read($, entryPanel) : null
+  // The last reading, also for a card: only the Gantt has the register looked at again.
+  const backlog = await read($, entryPanel)
   const overview = what.kind === 'gantt' && !backlog && !(await read($, entryLog))?.current ? (await read($, overviewPanel))?.snapshot : null
   return { ...(trail ? { trail } : {}), ...(backlog ? { entry: boardOfEntry(backlog) } : {}), ...(overview ? { overview } : {}),
     durations: flowDurations(await read($, runs), (await read($, recordedRuns)).tasks, finished) }
@@ -1905,11 +1911,13 @@ const headerHeight = (title: string, W: number, usage: UsageReadings): number =>
   return (title ? 88 : 60) + (tiles === 0 ? 0 : 88 * (W < 360 ? tiles : Math.ceil(tiles / 2)))
 }
 
+const skippedSteps = (count: number): string => `${count} ${count === 1 ? tr().skippedOne : tr().skipped}`
+
 // The task's own progress when the worker reports steps; a finished run is full.
 // A worker's own count as its row reads it: the steps it left undone stand beside
 // the count, so 6/6 with one skipped is not taken for 6/6.
 const stepCount = (a: AgentRun): string =>
-  a.stepTotal ? `${stepShare(a)}${a.stepSkipped ? ` · ${a.stepSkipped} ${a.stepSkipped === 1 ? tr().skippedOne : tr().skipped}` : ''}` : ''
+  a.stepTotal ? `${stepShare(a)}${a.stepSkipped ? ` · ${skippedSteps(a.stepSkipped)}` : ''}` : ''
 
 // Its share alone, where the steps left undone have no room.
 const stepShare = (a: AgentRun): string => (a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}` : '')
@@ -2017,6 +2025,15 @@ ${statusMark(W - 8, 16, 'planned', color)}
   )
 }
 
+// A line of the list, its own height and the space around it.
+const LIST_LINE_H = 32
+const listLineSvg = (W: number, line: FlowLine): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${LIST_LINE_H}" viewBox="0 0 ${W} ${LIST_LINE_H}" font-family="${FONT}"><g transform="translate(1,${(LIST_LINE_H - LINE_H) / 2})">${lineMarkup(line, line.isOpen, W - 2)}</g></svg>`
+
+const LINE_GLYPH: Record<NonNullable<FlowLine['mark']>, string> = { delivered: '✓', failed: '✗', underWay: '○' }
+const lineText = ({ isOpen, mark, title, figures }: FlowLine): string =>
+  [`${isOpen ? '▾' : '▸'}${mark ? ` ${LINE_GLYPH[mark]}` : ''} ${title}`, figures.join(' · ')].filter(Boolean).join('   ')
+
 const compactSvg = (W: number, list: AgentRun[], planned: Planned[], t: ReturnType<typeof totals>, usage: UsageReadings, at: number): string => {
   const icons = [
     ...list.filter(a => a.status === 'running').map(a => ({ k: costumeOf(a.type), c: colorOf(tierOf(a.type)), s: 'running', dim: false })),
@@ -2033,7 +2050,7 @@ const compactSvg = (W: number, list: AgentRun[], planned: Planned[], t: ReturnTy
   return svg(
     W,
     compactHeight(usage),
-    `${body}${more ? `<text class="s" x="${x}" y="21" font-family="${FONT}" font-size="12">+${more}</text>` : ''}
+    `${joinPixels(body)}${more ? `<text class="s" x="${x}" y="21" font-family="${FONT}" font-size="12">+${more}</text>` : ''}
 <text class="s" x="0" y="48" font-family="${FONT}" font-size="11">≈ ${xml(familyCosts(t))}</text>
 <text class="s" x="0" y="64" font-family="${FONT}" font-size="11">${xml(familyTokens(t))} · ${fmtTime(t.time)}</text>
 ${hasPlans(usage) ? `<text class="s" x="0" y="80" font-family="${FONT}" font-size="11">${xml(fitText(planUsageText(usage, at), 11, W))}</text>` : ''}`,
@@ -2066,6 +2083,7 @@ const circuitRun = (a: PastRun, isLive: boolean, at: number, hints: ModelHints):
     state: isParked(a) ? 'waiting' : a.status, startedAt: a.startedAt, endedAt: a.endedAt, round: a.round,
     tag: tier === 'other' ? a.type : tier, color: colorOf(tier), model: runModel(a, true, hints), figure: costumeOf(a.type),
     note: chipNote(a, at), count: stepShare(a), progress: progressOf(a),
+    ...(a.stepLog ? { stepLog: a.stepLog, ...(a.stepSkipped ? { stepSkipped: skippedSteps(a.stepSkipped) } : {}) } : {}),
   }
 }
 
@@ -2087,12 +2105,40 @@ const circuitRuns = (view: PaneView, at: number): CircuitRun[] => {
   return [...(view.past ?? []).map(a => circuitRun(a, false, at, hints)), ...view.agents.map(a => circuitRun(a, true, at, hints))]
 }
 
-// The lines of the circuit: the flow's rounds, and what ran outside it.
+// The lines of every view: the flow's rounds, and what ran outside it.
 const linesIn = (view: PaneView, tasks: CircuitTask[], runs: CircuitRun[], at: number, presses: LinePress[]): FlowLines => {
   const course = view.course ?? NO_COURSE
   const outside = outsideOf(view, [...(view.past ?? []), ...view.agents])
   const outsideCost = outside.length ? wholeCost(totals(outside, at, view.usage ?? EMPTY_USAGE)) : undefined
   return linesOf(roundsOf(course, tasks, runs, at), { course, presses, ...(outsideCost === undefined ? {} : { outsideCost }) }, LINE_WORDS[lang])
+}
+
+// The list's rows, each group newest first but the planned ones, which are in the plan's order.
+type ListRows = { running: AgentRun[]; finished: AgentRun[]; planned: Planned[] }
+
+// The list's rows under the flow's lines: every one under a single line in a flow with rounds; with none, `own` holds
+// those that did not run outside the flow. As with a drawing, an error leaves the panel its rows.
+const listOf = (view: PaneView, rows: ListRows, at: number, presses: LinePress[]): { own: ListRows; under: { line: FlowLine; rows: ListRows }[] } => {
+  try {
+    return underLines(view, rows, at, presses)
+  } catch {
+    return { own: rows, under: [] }
+  }
+}
+
+const underLines = (view: PaneView, rows: ListRows, at: number, presses: LinePress[]): ReturnType<typeof listOf> => {
+  const [tasks, runs] = [circuitTasks(view), circuitRuns(view, at)]
+  const { lines } = linesIn(view, tasks, runs, at, presses)
+  // The runs are the panel's rows in their order, so a row is told by what it is, not by its title.
+  const lineOfRun = new Map(lines.flatMap(l => l.runs.map((r): [CircuitRun, string] => [r, l.key])))
+  const lineOfRow = new Map([...(view.past ?? []), ...view.agents].flatMap((a, i): [AgentRun, string | undefined][] => (runs[i] ? [[a, lineOfRun.get(runs[i])]] : [])))
+  const lineOfTask = new Map(lines.flatMap(l => l.tasks.map((t): [string, string] => [t.key, l.key])))
+  const lastRound = lines.findLast(l => !l.isOutside)?.key
+  const rowsOf = (line?: string): ListRows => {
+    const isHere = (a: AgentRun): boolean => lineOfRow.get(a) === line
+    return { running: rows.running.filter(isHere), finished: rows.finished.filter(isHere), planned: rows.planned.filter(p => (lineOfTask.get(norm(p.title)) ?? lastRound) === line) }
+  }
+  return { own: rowsOf(), under: lines.map(line => ({ line, rows: rowsOf(line.key) })) }
 }
 
 // The circuit of what the panel shows, `W` wide: 'empty' with nothing to put on the board, null when it cannot be
@@ -2116,7 +2162,7 @@ const circuitOf = (view: PaneView, W: number, at: number, moveAt: number, since:
 }
 
 // The card or the Gantt that is open, `W` wide; null when it cannot be drawn, and the view under it is.
-const openedOf = (what: Opened, data: OpenedData, view: PaneView, W: number, at: number, moveAt: number): (Layers & { zones: Zone[] }) | null => {
+const openedOf = (what: Opened, data: OpenedData, view: PaneView, W: number, at: number, moveAt: number, pressed: { lines: LinePress[]; phase: PhasePress | null }): GanttDrawing | null => {
   try {
     const usage = view.usage ?? EMPTY_USAGE
     const tasks = circuitTasks(view)
@@ -2126,14 +2172,17 @@ const openedOf = (what: Opened, data: OpenedData, view: PaneView, W: number, at:
     const rows = [...(view.past ?? []), ...view.agents]
     if (what.kind === 'gantt') {
       const cost = wholeCost(flowTotals(view, rows, at))
-      return gantt({ ...shared, lead: leadName(view.lead), ...(cost === undefined ? {} : { cost }),
+      return gantt({ ...shared, lines: linesIn(view, tasks, shared.runs, at, pressed.lines).lines, lead: leadName(view.lead), ...(cost === undefined ? {} : { cost }),
+        ...(pressed.phase ? { phasePress: pressed.phase } : {}),
         ...(data.entry ? { entry: data.entry } : {}), ...(data.overview ? { overview: data.overview } : {}) }, W, { ...look, words: { ...circuitWords(), ...GANTT_WORDS[lang] } }, moveAt)
     }
     // The run the card is about: the last one its worker started.
     const row = rows.filter(a => (a.agentId ?? a.id) === what.worker).reduce<AgentRun | undefined>((last, a) => (last && last.startedAt > a.startedAt ? last : a), undefined)
     const { tokens, cost } = row ? rowAccount(row, usage) : {}
     const numbers = { ...(tokens === undefined ? {} : { tokens: fmtTokens(tokens) }), ...(cost === undefined ? {} : { cost: fmtCost(cost) }), ...(row && hasContext(row) ? { context: `${ctxOf(row)}%` } : {}) }
-    const card = workerCard({ ...shared, worker: what.worker, trailOf: run => (run.worker === what.worker ? data.trail : undefined), numbers, ...(what.origin ? { openedFrom: what.origin } : {}) },
+    const path = data.entry?.isFound ? pathOf(data.entry) : undefined
+    const outside = new Set(roundsOf(view.course ?? NO_COURSE, tasks, shared.runs, at).outside)
+    const card = workerCard({ ...shared, worker: what.worker, phasesOf: run => (outside.has(run) ? undefined : path), trailOf: run => (run.worker === what.worker ? data.trail : undefined), numbers, ...(what.origin ? { openedFrom: what.origin } : {}) },
       W, { ...look, words: { ...circuitWords(), ...CARD_WORDS[lang] } }, moveAt)
     return card && { ...card, zones: [] }
   } catch {
@@ -2521,9 +2570,19 @@ function lookBacklog($: EngineInterface, watcher: BacklogWatcher, immediate = fa
         const next = { ...current, ...(files && 'before' in files ? { snapshot: files.snapshot ?? current.snapshot, paths: files.paths } : {}), cost: work ? cost : current.cost }
         return JSON.stringify(current) === JSON.stringify(next) ? current : next
       })
+      await settlePhasePress($, target)
       if (isCurrent()) await showPanel($, false, isCurrent)
     },
   }, immediate)
+}
+
+// The popup of a phase closes once its entry, or its stop, is no longer there. `before` is the entry it was opened on.
+async function settlePhasePress($: EngineInterface, before: EntryPanel | null): Promise<void> {
+  if (!(await read($, phasePress))) return
+  const held = await read($, entryPanel)
+  const isSame = held && before && isSameEntry({ project: held.project, id: held.snapshot.id }, { project: before.project, id: before.snapshot.id })
+  const phases = isSame && held.snapshot.isFound ? held.snapshot.phases : []
+  await update($, phasePress, press => (press && hasPressed(phases, press) ? press : null))
 }
 
 // The entry after a `progress` call, and the lines the call's answer gains. `reading` is taken before a new flow clears
@@ -2551,6 +2610,7 @@ async function followEntry($: EngineInterface, input: ProgressInput, prev: Flow 
   if (files || (previous && !nextPanel)) resetLook()
   if (JSON.stringify(previous) !== JSON.stringify(nextPanel)) {
     await update($, entryPanel, () => nextPanel)
+    await settlePhasePress($, previous)
     if ((await read($, opened))?.kind === 'gantt') {
       const hadOverview = !previous && Boolean((await read($, overviewPanel))?.snapshot)
       await showPanel($, named !== undefined && (hadOverview || previous?.phase !== nextPanel?.phase))
@@ -2979,7 +3039,10 @@ export const register: Register = (on, options) => {
     let moved: MovedTask[] = []
     // One right after the other, every read done, or a call that overlaps this one leaves them on different plans.
     await update($, course, held => (step = courseAfter(held, roundCall)).course)
-    if (step.isAfresh) await update($, linePresses, () => [])
+    if (step.isAfresh) {
+      await update($, linePresses, () => [])
+      await update($, phasePress, () => null)
+    }
     await update($, flow, p => merge(p, input, step.opensRound))
     if (step.isAfresh || sent.length) await update($, lastPlan, stored => {
       const { rounds } = step.course
@@ -3014,6 +3077,7 @@ export const register: Register = (on, options) => {
     if (input.codexStatus !== undefined && (typeof input.codexStatus !== 'string' || !STATUS_NAME.test(input.codexStatus))) return { deny: tr().badStatus }
     const agentId = e.agentId
     if (!agentId) return { result: tr().ignoredSteps }
+    const at = await $.clock.now()
     // Set on every run of the updater, which may run again on a conflict.
     let isMatched = false
     await update($, agents, list => {
@@ -3023,12 +3087,14 @@ export const register: Register = (on, options) => {
         const total = Math.max(0, Math.round(input.total ?? a.stepTotal ?? 0))
         const done = Math.max(0, Math.round(input.done ?? a.stepDone ?? 0))
         const skipped = Math.min(total || Infinity, Math.max(0, Math.round(input.skipped ?? a.stepSkipped ?? 0)))
+        const stepLog = recordStep(a, { done, total, note: input.note }, at)
         const { stepSkipped: _, ...row } = a
         return {
           ...row,
           stepTotal: total,
           stepDone: total ? Math.min(total, done) : done,
           stepNote: input.note === undefined ? a.stepNote : input.note.trim() || undefined,
+          ...(stepLog ? { stepLog } : {}),
           ...(tierOf(a.type) in CODEX_WEARS ? {
             ...(input.model?.trim() ? { codexModel: input.model.trim() } : {}),
             ...(input.effort?.trim() ? { codexEffort: input.effort.trim() } : {}),
@@ -3539,6 +3605,8 @@ export const register: Register = (on, options) => {
     const running = list.filter(a => a.status === 'running').reverse()
     const finished = list.filter(a => a.status !== 'running' && isShown(a)).reverse()
     const planned = plannedOf(f, everyRun)
+    const presses = await read($, linePresses)
+    const { own, under } = listOf(view, { running, finished, planned }, at, presses)
     const t = flowTotals(view, everyRun, at)
     // The pane's title says "Agents"; inside, only the flow's own name.
     const title = f && !f.isFinished ? f.title : ''
@@ -3557,7 +3625,7 @@ export const register: Register = (on, options) => {
     const toggleDone = (
       <Button
         key="done"
-        label={`${p.isDoneCollapsed ? '▸' : '▾'} ${s.finished} · ${finished.length}`}
+        label={`${p.isDoneCollapsed ? '▸' : '▾'} ${s.finished} · ${own.finished.length}`}
         plain
         onPress={() => update($, panel, prev => ({ ...prev, isDoneCollapsed: !prev.isDoneCollapsed }))}
       />
@@ -3579,7 +3647,9 @@ export const register: Register = (on, options) => {
         {clearButton}
       </Box>
     )
-    const isEmpty = list.filter(isShown).length === 0 && planned.length === 0
+    // Under a line there is no Finished heading to stand beside.
+    const isClearOnTop = finished.length > 0 && !own.finished.length
+    const isEmpty = list.filter(isShown).length === 0 && planned.length === 0 && !under.length
     const controls = ({ first, more = [] }: { first?: typeof toggleCompact; more?: (typeof toggleCompact)[] } = {}) => (
       <Box flexDirection="row" flexWrap="wrap" alignItems="center" gap={1}>
         {first}
@@ -3589,6 +3659,12 @@ export const register: Register = (on, options) => {
         {languagePicker}
       </Box>
     )
+    // The chips move: the trips already under way do not start again there.
+    const pressLine = async (line: string, isOpen: boolean) => {
+      await remounted($)
+      const pressedAt = await $.clock.now()
+      await update($, linePresses, held => withPress(held, { line, isOpen, at: pressedAt }))
+    }
     const summary = `≈ ${familyCosts(t)}, ${familyTokens(t)} ${s.tokensWord}, ${fmtTime(t.time)}`
 
     if (e.surface === 'desktop' && 'Svg' in ui) {
@@ -3613,29 +3689,29 @@ export const register: Register = (on, options) => {
       const ganttButton = <Button key="gantt" label={GANTT_LABEL} plain onPress={openGantt} />
       const openWorker = async (worker: string, from: null | 'gantt', origin?: { x: number; y: number }) =>
         openInPane($, { kind: 'worker', worker, from, at: await $.clock.now(), ...(origin ? { origin } : {}) }, watcher)
-      // The chips move: the trips already under way do not start again there.
-      const pressLine = async (line: string, isOpen: boolean) => {
-        await remounted($)
-        const pressedAt = await $.clock.now()
-        await update($, linePresses, presses => withPress(presses, { line, isOpen, at: pressedAt }))
-      }
       const press = (zone: Zone, from: null | 'gantt') => {
         switch (zone.opens) {
           case 'gantt': return openGantt()
           case 'worker': return openWorker(zone.worker, from, { x: zone.x + zone.w / 2, y: zone.y + zone.h / 2 })
           case 'line': return pressLine(zone.line, zone.isOpen)
+          case 'phase': return update($, phasePress, () => (zone.isOpen ? zone.press : null))
           default: return zone satisfies never
         }
       }
       const spacer = (key: string, across: number, down: number) => <Svg key={key} source={blankSvg(across, down)} alt="" width={across} height={down} />
       // The board is replaced whenever a word on it changes; what moves lies over it, and is replaced only when the flow
-      // does. Over both, a grid of transparent buttons.
-      const layers = (board: { source: string; alt: string; height: number; zones: Zone[] }, actors: Actors, from: null | 'gantt') => (
+      // does. The popup of a phase over both, then a grid of transparent buttons.
+      const layers = (board: Pick<GanttDrawing, 'source' | 'alt' | 'height' | 'zones' | 'popup'>, actors: Actors, from: null | 'gantt') => (
         <Box position="relative">
           <Svg key="board" source={board.source} alt={board.alt} width={W} height={board.height} />
           <Box position="absolute" top={0} left={0}>
             <Svg key="actors" source={actors.source} alt={s.agentsCount} width={W} height={actors.height} />
           </Box>
+          {board.popup && (
+            <Box key="popup" position="absolute" top={0} left={0}>
+              <Svg key="popup" source={board.popup.source} alt={board.popup.alt} width={W} height={board.popup.height} />
+            </Box>
+          )}
           {board.zones.length > 0 && (
             <Box position="absolute" top={0} left={0} flexDirection="column" gap={0}>
               {gridOf(board.zones).flatMap((row, i) => [
@@ -3658,7 +3734,7 @@ export const register: Register = (on, options) => {
       )
       const what = await read($, opened)
       const held = view.opened
-      const inside = what && openedOf(what, held && JSON.stringify(held.what) === JSON.stringify(what) ? held.data : await openedData($, what, everyRun), view, W, at, clockAt)
+      const inside = what && openedOf(what, held && JSON.stringify(held.what) === JSON.stringify(what) ? held.data : await openedData($, what, everyRun), view, W, at, clockAt, { lines: presses, phase: await read($, phasePress) })
       if (what && inside) {
         // Replaced during the entrance, what moves goes on from there. Past it the entrance leaves the source, so that a
         // panel the host puts on the screen again does not play it again.
@@ -3691,7 +3767,7 @@ export const register: Register = (on, options) => {
       )
       if (width.W !== W) width = { W, since: width.W ? clockAt : 0 }
       // The panel's copy can lag behind, so a redraw uses the current time for trips.
-      const drawn = isCircuit ? circuitOf(view, W, at, clockAt, Math.max(width.since, await read($, remountedAt)), await read($, linePresses)) : null
+      const drawn = isCircuit ? circuitOf(view, W, at, clockAt, Math.max(width.since, await read($, remountedAt)), presses) : null
       if (drawn) {
         return (
           <Box flexDirection="column">
@@ -3710,21 +3786,34 @@ export const register: Register = (on, options) => {
           </Button>
         )
       }
+      const plannedRow = (pl: Planned) => (
+        <Svg key={`plan-${pl.n}`} source={plannedSvg(W, pl, hints)} alt={`${pl.n}. ${pl.title}: ${s.isPlanned}`} width={W} height={46} />
+      )
+      const lineButton = (line: FlowLine) => {
+        const said = line.isOpen ? line.labels.close : line.labels.open
+        return (
+          <Button key={`open-line:${line.key}`} plain label={said} onPress={() => pressLine(line.key, !line.isOpen)}>
+            <Svg key={line.key} source={listLineSvg(W, line)} alt={said} width={W} height={LIST_LINE_H} />
+          </Button>
+        )
+      }
       return (
         <Box flexDirection="column">
           {header}
-          {controls({ more: [toggleView, ganttButton] })}
+          {controls({ more: [toggleView, ganttButton, ...(isClearOnTop ? [clearButton] : [])] })}
           {isCircuit && <Text dimColor>{s.noCircuit}</Text>}
           {isEmpty && <Text dimColor>{s.empty}</Text>}
-          {running.length > 0 && section('h-run', `${s.running} · ${running.length}`)}
-          {running.map(a => agentRow(a, s.isRunning))}
-          {finished.length > 0 && doneHeader}
+          {own.running.length > 0 && section('h-run', `${s.running} · ${own.running.length}`)}
+          {own.running.map(a => agentRow(a, s.isRunning))}
+          {own.finished.length > 0 && doneHeader}
           {!p.isDoneCollapsed &&
-            finished.map(a => agentRow(a, s.isFinished))}
-          {planned.length > 0 && section('h-plan', `${s.planned} · ${planned.length}`)}
-          {planned.map(pl => (
-            <Svg key={`plan-${pl.n}`} source={plannedSvg(W, pl, hints)} alt={`${pl.n}. ${pl.title}: ${s.isPlanned}`} width={W} height={46} />
-          ))}
+            own.finished.map(a => agentRow(a, s.isFinished))}
+          {own.planned.length > 0 && section('h-plan', `${s.planned} · ${own.planned.length}`)}
+          {own.planned.map(plannedRow)}
+          {under.flatMap(({ line, rows }) => [
+            lineButton(line),
+            ...(line.isOpen ? [...rows.running.map(a => agentRow(a, s.isRunning)), ...rows.finished.map(a => agentRow(a, s.isFinished)), ...rows.planned.map(plannedRow)] : []),
+          ])}
         </Box>
       )
     }
@@ -3767,6 +3856,21 @@ export const register: Register = (on, options) => {
       )
     }
 
+    const plannedRow = (pl: Planned) => {
+      const waits = pl.after.length ? `${s.after} ${pl.after.join(', ')}` : ''
+      return (
+        <Box key={`plan-${pl.n}`} flexDirection="column" marginBottom={1}>
+          <Text dimColor wrap="truncate-end">
+            <Text color={colorOf(plannedTier(pl))}>▢</Text> {pl.n}. {pl.title} ◷
+          </Text>
+          <Text dimColor wrap="truncate-end">
+            {'  '}
+            {[plannedName(pl), plannedModel(pl, hints), waits].filter(Boolean).join(' · ')}
+          </Text>
+        </Box>
+      )
+    }
+
     return (
       <Box flexDirection="column">
         <Box flexDirection="row" justifyContent="space-between">
@@ -3780,6 +3884,7 @@ export const register: Register = (on, options) => {
         </Text>
         {themePicker}
         {languagePicker}
+        {!p.isCompact && isClearOnTop && clearButton}
         {p.isCompact ? (
           <Text wrap="truncate-end">
             {[...running, ...finished].map(a => (
@@ -3796,25 +3901,16 @@ export const register: Register = (on, options) => {
         ) : (
           <Box flexDirection="column" marginTop={1}>
             {isEmpty && <Text dimColor>{s.empty}</Text>}
-            {running.length > 0 && <Text dimColor>{s.running} · {running.length}</Text>}
-            {running.map(row)}
-            {finished.length > 0 && doneHeader}
-            {!p.isDoneCollapsed && finished.map(row)}
-            {planned.length > 0 && <Text dimColor>{s.planned} · {planned.length}</Text>}
-            {planned.map(pl => {
-              const waits = pl.after.length ? `${s.after} ${pl.after.join(', ')}` : ''
-              return (
-                <Box key={`plan-${pl.n}`} flexDirection="column" marginBottom={1}>
-                  <Text dimColor wrap="truncate-end">
-                    <Text color={colorOf(plannedTier(pl))}>▢</Text> {pl.n}. {pl.title} ◷
-                  </Text>
-                  <Text dimColor wrap="truncate-end">
-                    {'  '}
-                    {[plannedName(pl), plannedModel(pl, hints), waits].filter(Boolean).join(' · ')}
-                  </Text>
-                </Box>
-              )
-            })}
+            {own.running.length > 0 && <Text dimColor>{s.running} · {own.running.length}</Text>}
+            {own.running.map(row)}
+            {own.finished.length > 0 && doneHeader}
+            {!p.isDoneCollapsed && own.finished.map(row)}
+            {own.planned.length > 0 && <Text dimColor>{s.planned} · {own.planned.length}</Text>}
+            {own.planned.map(plannedRow)}
+            {under.flatMap(({ line, rows }) => [
+              <Button key={`open-line:${line.key}`} plain label={lineText(line)} onPress={() => pressLine(line.key, !line.isOpen)} />,
+              ...(line.isOpen ? [...rows.running.map(row), ...rows.finished.map(row), ...rows.planned.map(plannedRow)] : []),
+            ])}
           </Box>
         )}
       </Box>

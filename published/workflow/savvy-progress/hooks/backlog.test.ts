@@ -10,7 +10,8 @@ for (const { name, config, register, id, entry, docPaths, docTexts, phases, open
     const found = entryIn(register, id, file)
     expect(found && { title: found.title, ...(found.spent === undefined ? {} : { spent: found.spent }) }).toEqual(entry ?? undefined)
     if (docPaths) expect(found?.docs).toEqual(docPaths)
-    if (phases) expect(found && entryPhases(found, new Map(docTexts?.map(({ path, text }) => [path, text])))).toEqual(phases)
+    // The other cells of a row are this reader's alone, tested below.
+    if (phases) expect(found && entryPhases(found, new Map(docTexts?.map(({ path, text }) => [path, text]))).map(({ name, label, state }) => ({ name, label, state }))).toEqual(phases)
     if (open) expect(openEntriesIn(register, file)).toEqual(open)
   })
 }
@@ -118,6 +119,28 @@ test('a 47-row table is returned whole and in order', () => {
   const entry = entryIn(register, 'BKLG-001', defaultFile())
   if (!entry) throw new Error('Expected the entry')
   expect(entryPhases(entry)).toEqual(numbers.map(n => ({ name: `P${n}`, label: `Step ${n}`, state: 'planned' })))
+})
+
+/** The one phase of a table with this row. */
+const phaseIn = (row: string) => {
+  const entry = entryIn(['### BKLG-001 — Import', '| Phase | What | State |', '|---|---|---|', row].join('\n'), 'BKLG-001', defaultFile())
+  if (!entry) throw new Error('Expected the entry')
+  return entryPhases(entry)[0]
+}
+for (const [name, row, phase] of [
+  ['the other cells say what it delivers', '| **P1** Orders | Each order has a row | a week | 📋 |', { name: 'P1', label: 'Orders', state: 'planned', about: 'Each order has a row · a week' }],
+  ['cells after the state count too', '| **P1** Orders | 📋 | Each order has a row |', { name: 'P1', label: 'Orders', state: 'planned', about: 'Each order has a row' }],
+  ['with no label beside the name the cells before the state are the label alone', '| **P1** | Orders | in | ⏳ | Each order has a row |', { name: 'P1', label: 'Orders · in', state: 'active', about: 'Each order has a row' }],
+  ['the text after the mark is its note, without the dash', '| **P1** Orders | ✅ — 2026-12-01, seen in use |', { name: 'P1', label: 'Orders', state: 'done', note: '2026-12-01, seen in use' }],
+  ['a note needs no dash', '| **P1** Orders | 🔎 to see at the end of the month |', { name: 'P1', label: 'Orders', state: 'verify', note: 'to see at the end of the month' }],
+  ['cells that are empty or a dash alone say nothing', '| **P1** Orders | — |  | 📋 — |', { name: 'P1', label: 'Orders', state: 'planned' }],
+  ['Markdown is taken off both', '| **P1** Orders | **Each** `order_id` of [the plan](a/b.md) and [[BKLG-012]] | ✅ — *seen* in [use](c.md) |',
+    { name: 'P1', label: 'Orders', state: 'done', about: 'Each order_id of the plan and BKLG-012', note: 'seen in use' }],
+  ['a pipe written with a backslash is part of its cell', '| **P1** Orders | One \\| two | ✅ — a \\| b |', { name: 'P1', label: 'Orders', state: 'done', about: 'One | two', note: 'a | b' }],
+  ['stars that are no Markdown stay, and so does what is in a code span', '| **P1** Orders | Files src/*.ts and 2 * 3 * 4, `**kept**` | 📋 |',
+    { name: 'P1', label: 'Orders', state: 'planned', about: 'Files src/*.ts and 2 * 3 * 4, **kept**' }],
+] as const) test(`the words of a phase: ${name}`, () => {
+  expect(phaseIn(row)).toEqual(phase)
 })
 
 test('the overview ranks each list, counts the extra active entries and reads phases for those shown', () => {

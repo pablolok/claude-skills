@@ -35,6 +35,9 @@ the mod needs.
   orchestrator can do the same with the progress tool's `clearFinished: true`. The cleared runs stay counted in the
   header's cost, tokens and time and in the tier estimates, running runs and planned tasks are untouched, and a
   cleared run that runs again comes back.
+  In a flow with rounds the list shows the circuit's lines (see below), in the terminal as plain text buttons, and under
+  each open one its rows: at work, finished, planned. The headings go, and Clear finished moves among the buttons at the
+  top; it hides rows and leaves the count of a line as it is.
   Claude runs name the resolved model the engine reports (for example `Opus 5.5 · xhigh`); a planned alias learns
   its version from the newest resolved run of that family in the session (an alias resolves to the newest, so a run
   pinned to an older model never relabels it) and keeps the bare alias until then. The
@@ -80,7 +83,8 @@ the mod needs.
   what is under it. The last round is open and the others are folded; what a press decides holds until a new flow. When
   the open rounds are too much to draw, the ones pressed longest ago fold again. What ran after the flow was finished
   and is no task of it is under a dashed line of its own, "Outside the flow", closed at first, also in a flow with no
-  rounds.
+  rounds; it has the ring of what is under way while one of its runs is at work. The list and the Gantt show the same
+  lines, and what is opened in one view is open in the others.
 - **Card and Gantt**: on the desktop app, a press on a worker, running or finished, opens its card: what it is doing,
   its steps, tokens, cost and context, the tasks it needs and the ones that need it, its times, the files and commands
   it worked on, its messages. The orchestrator on the circuit, or the Gantt button of the list, opens the plan over
@@ -90,7 +94,11 @@ the mod needs.
   Estimates use past durations and, once two steps are closed, the worker's pace. With no past durations the Gantt
   shows the order alone. A running task past its usual duration without enough steps to measure its pace is marked
   “longer than usual.” Tasks waiting on it name its number, and the Gantt header leaves out the plan end until that
-  clears. A new flow closes what is open, and so does clearing the worker's finished runs. None of this uses model tokens.
+  clears. In a flow with rounds the rows are under the rounds' lines, and the times cover the open rounds alone. What ran
+  outside the flow has, in place of a bar, the clock it began at and how long it took; it moves neither the times nor the
+  plan's end. When the flow works on a backlog entry, a press on one of the entry's phases opens a popup that says what the
+  phase delivers, and the worker's card names the phase the flow is on. A new flow closes what is open, and so does
+  clearing the worker's finished runs. None of this uses model tokens.
 - **Live tool call**: a running worker's row shows the tool call it has been in for 30 seconds or more, with its
   description (or a file's own name, a pattern, a command's program) and its time, in place of its step note
   (`2/6 · Bash: Run the full test suite · 3:05`); the note comes back when the call returns. A worker parked on its
@@ -297,6 +305,15 @@ the mod needs.
   `BACKLOG-HISTORY.md`, leaves the last good board in place.
   The finished flow keeps its board until a new flow starts. A re-plan that names the same entry keeps it.
 
+  A press on a phase stop opens a popup over the drawing: the phase's name and state, the other cells of its row in the
+  phase table, and the text after the state's mark. For the phase under way it says how many workers are at work and
+  how many tasks are delivered instead of that text. A `+N` at an end of the line lists the phases it holds. A second
+  press, on the stop or on the popup, closes it; a new flow or another entry closes it too. A worker's card has a
+  "Phase" line with small stops, or the phase's place when there are more than seven, and two lines of what the phase
+  delivers. It uses the panel's last reading: opening a card reads no file.
+  Its "Steps" column shows how long each reported step took, the worker's latest activity on the current step, and
+  how many steps are left. Runs saved without a step history show the progress bar.
+
   With no entry named, the Gantt shows the session project's backlog. Up to three entries under way have their phase
   counts and a strip of phase colors, with a count for any further entries. Up to three entries come next. Each list
   follows priority, then register order, and leaves out blocked entries. The overview says when the flow is unlinked
@@ -417,9 +434,10 @@ payload and timing are unconfirmed, and that transition order is a tested race s
 | `hooks/backlog.ts` | The pure reader for an entry, its linked phases, and what comes next in the register. |
 | `hooks/entry-board.ts` | The shared entry and `Spent` reading, and the Gantt's file checks. |
 | `hooks/phases.ts` | The phase stops and entry details drawn around the Gantt, with tests beside it. |
+| `hooks/phase-popup.ts` | The popup of a phase stop, and the buttons on the stops; its tests are in `phase-popup.test.ts`. |
 | `hooks/spent.ts` | The time at work, and the entry's time and cost calculation for the Gantt and the tool's answer. |
 | `hooks/rounds.ts` | The flow's rounds: what a call does to them, what each one holds, and what ran outside the flow; its tests are in `rounds.test.ts`. |
-| `hooks/round-lines.ts` | The circuit's lines, one for each round and one for what ran outside the flow: which are open, what they say, their drawing; its tests are in `round-lines.test.ts`. |
+| `hooks/round-lines.ts` | The lines the circuit, the list and the Gantt share, one for each round and one for what ran outside the flow: which are open, what they say, their drawing; its tests are in `round-lines.test.ts`. |
 | `hooks/run-order.ts` | The order of runs, and which one a task shows. |
 | `hooks/zones.ts` | The pressable parts of a drawing, and the grid that lays a button over each. |
 | `hooks/sketch.ts` | What the drawings share: shapes, measured text, the two layers, the entrance. |

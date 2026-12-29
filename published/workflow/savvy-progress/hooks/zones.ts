@@ -2,8 +2,11 @@
 // desktop app has no known size in pixels, so no button can be placed by its offsets: images of an exact size, one
 // after the other, take each button to its place.
 
-/** What a press does: it opens the plan over time, or a worker's card, or it opens or closes a line of the circuit. */
+import type { PhasePress } from '../types'
+
+/** What a press does: it opens the plan over time, or a worker's card, or it opens or closes a line of the flow or the popup of a phase. */
 export type ZonePress = { opens: 'gantt' } | { opens: 'worker'; worker: string } | { opens: 'line'; line: string; isOpen: boolean }
+  | { opens: 'phase'; press: PhasePress; isOpen: boolean }
 
 /** `key` is the zone's own address: two zones can open the same worker. */
 export type Zone = ZonePress & { key: string; label: string; x: number; y: number; w: number; h: number }
@@ -37,6 +40,16 @@ export const gridOf = (zones: readonly Zone[]): GridRow[] => {
       cells: across.map(({ zone, x, y, right, bottom }, k) => ({ zone, before: x - (across[k - 1]?.right ?? 0), above: y - top, w: right - x, h: bottom - y })) }
   })
 }
+
+// Less than this of a zone is too little to press.
+const LEAST_H = 14
+
+/** The zones under a box that covers them down to `bottom`: a partly covered one keeps what shows of it. */
+export const zonesUnder = (zones: readonly Zone[], bottom: number): Zone[] => zones.flatMap(zone => {
+  if (zone.y >= bottom) return [zone]
+  const h = zone.y + zone.h - bottom
+  return h >= LEAST_H ? [{ ...zone, y: bottom, h }] : []
+})
 
 /** A transparent image `w` by `h` pixels: the space between the zones, and what a zone's button holds. */
 export const blank = (w: number, h: number): string =>

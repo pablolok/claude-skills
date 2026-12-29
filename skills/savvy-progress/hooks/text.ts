@@ -25,4 +25,19 @@ export const fitText = (s: string, size: number, maxW: number, widthOf = (text: 
   return out + '…'
 }
 
+const CODE = /`+([^`]+)`+/g
+const CITED = /\[\[([^[\]]+)\]\]/g
+const LINK = /!?\[([^[\]]*)\]\([^()]*\)/g
+const BOLD = /\*\*([^*]+)\*\*/g
+// Not the stars of a path or of a sum.
+const ITALIC = /(?<![\w/*])\*(?=[^\s*])([^*]*[^\s*])\*(?![\w/*])/g
+const HELD = /\uE000(\d+)\uE001/g
+
+/** A line of Markdown as it reads: no bold, no italics, no code marks, a link as its label. What is in a code span stays as written. */
+export const plainText = (markdown: string): string => {
+  const codes: string[] = []
+  const held = markdown.replace(CODE, (_, code: string) => `\uE000${codes.push(code) - 1}\uE001`)
+  return held.replace(CITED, '$1').replace(LINK, '$1').replace(ITALIC, '$1').replace(BOLD, '$1').replace(HELD, (_, i: string) => codes[Number(i)] ?? '').trim()
+}
+
 export const fmtCost = (usd: number): string => `$${usd < 10 ? usd.toFixed(2) : usd.toFixed(1)}`

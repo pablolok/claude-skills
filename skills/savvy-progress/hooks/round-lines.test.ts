@@ -3,7 +3,9 @@ import { expect, test } from 'claude-code/testing'
 import type { FlowRound, LinePress } from '../types'
 import { boardOf, circuit, layoutOf } from './circuit'
 import type { CircuitRun, CircuitTask } from './circuit'
-import { AT, CIRCUIT_WORDS, MIN, PLAIN, WIDTHS, labelsOf, run, task } from './drawings.fixture'
+import { AT, CIRCUIT_WORDS, dashedOf, MIN, PLAIN, WIDTHS, labelsOf, run, strangers, task, textsOf, troubles } from './drawings.fixture'
+import { gantt, GANTT_WORDS } from './gantt'
+import type { GanttInput } from './gantt'
 import { LINE_WORDS, foldingOf, linesOf, openingsOf, withPress } from './round-lines'
 import { roundsOf } from './rounds'
 import { SOURCE_LIMIT } from './sketch'
@@ -94,6 +96,16 @@ test('what ran outside the flow is one line at the end: its agents, each once, a
   expect([last?.key, last?.title, last?.figures, last?.mark, last?.isOpen]).toEqual(['outside', 'Outside the flow', ['2 agents', '$1.20'], undefined, false])
   expect(linesFrom(flow).lines.at(-1)?.figures).toEqual(['2 agents'])
   expect(last?.labels).toEqual({ open: 'Open what ran outside the flow', close: 'Close what ran outside the flow' })
+})
+
+for (const [name, over, mark] of [
+  ['at work puts the ring on its line', {}, 'underWay'], ['parked does too', { state: 'waiting' }, 'underWay'],
+  ['that ended leaves no mark', { state: 'done', endedAt: AT + 75 * MIN }, undefined], ['that failed leaves none either', { state: 'failed', endedAt: AT + 75 * MIN }, undefined],
+] as const) test(`a run outside the flow ${name}`, () => {
+  const flow = { ...FORMS_AND_ERRORS, runs: [...FORMS_AND_ERRORS.runs!, ...LOOK_UPS, ran('z', 'Look again', 74, undefined, over)], finishedAt: AT + 60 * MIN }
+  const last = linesFrom(flow).lines.at(-1)
+  expect([last?.key, last?.mark, last?.isUnderWay]).toEqual(['outside', mark, false])
+  expect(/<circle [^>]*stroke="#d6b25e"/.test(lineIn(drawnFrom(flow).source, 'Outside'))).toBe(mark === 'underWay')
 })
 
 // ---------------------------------------------------------------------------
@@ -375,4 +387,169 @@ test('the time and a note change the lines or the chips, never what moves', () =
   expect(later!.source).toContain('>1 of 3 · 27m<')
   expect(later!.actors).toBe(before!.actors)
   expect(later!.height).toBe(before!.height)
+})
+
+// ---------------------------------------------------------------------------
+// The same lines in the Gantt.
+
+const GANTT_LOOK = { ...PLAIN, words: { ...CIRCUIT_WORDS.en, ...GANTT_WORDS.en } }
+const ganttFrom = (flow: FlowState, W = 430, over: Partial<GanttInput> = {}) =>
+  gantt({ tasks: flow.tasks ?? [], runs: flow.runs ?? [], durations: { careful: [10 * MIN] }, lead: 'Opus 5.6', cost: '$9.40', lines: linesFrom(flow).lines, ...over }, W, GANTT_LOOK, flow.at ?? STILL)
+/** The lines of a Gantt, each placed as its button, and what is written in it from its own corner. */
+const ganttLines = (source: string): { x: number; y: number; texts: ReturnType<typeof labelsOf> }[] =>
+  [...source.matchAll(/<g class="gt-line" transform="translate\(([\d.]+),([\d.]+)\)">(.*?)<!--line--><\/g>/g)].map(([, x, y, body = '']) => ({ x: Number(x), y: Number(y), texts: labelsOf(body) }))
+const withoutLines = (source: string): string => source.replace(/<g class="gt-line".*?<!--line--><\/g>/g, '')
+/** The times over the rows, from the left; the card's are higher. */
+const timesOf = (source: string): string[] => labelsOf(withoutLines(source)).filter(l => l.top > 110 && /^\d\d:\d\d$/.test(l.text)).sort((a, b) => a.x - b.x).map(l => l.text)
+const barsOf = (source: string): number => (source.match(/height="16" fill="#[^"]*" rx="3"\/>/g) ?? []).length
+const wiresOf = (source: string): number => (source.match(/marker-end="url\(#gt-arrow/g) ?? []).length
+/** What the orchestrator's card says, up to the heading of the plan. */
+const cardOf = (source: string): string[] => textsOf(source.split(`>${GANTT_WORDS.en.overTime}<`)[0]!)
+const PHASED: GanttInput['entry'] = { isFound: true, id: 'BKLG-031', title: 'Orders in one place', cost: '$212', current: 'P2', phases: [{ name: 'P1', label: 'contract', state: 'done' }, { name: 'P2', label: 'silent errors', state: 'active' }, { name: 'P3', label: 'public site', state: 'planned' }], next: [] }
+
+const FINISHED = forty({ isOver: true, finishedAt: AT + 60 * MIN, runs: LOOK_UPS, outsideCost: '$1.20', presses: [press('outside', true)] })
+for (const [name, flow, workers, planned, lines, entry] of [
+  ['the last round open', forty(), 3, 2, 6, undefined],
+  ['every round open', forty({ presses: ALL_OPEN }), 39, 2, 6, undefined],
+  ['every round open in the phase of an entry', forty({ presses: ALL_OPEN }), 39, 2, 6, PHASED],
+  ['finished, with what ran outside the flow open', FINISHED, 8, 0, 7, undefined],
+] as const) for (const W of WIDTHS) test(`the Gantt of forty tasks in six rounds at ${W} px, ${name}: nothing outside the drawing, nothing over anything, a source the panel takes`, () => {
+  const { source, height, zones, actorsAt } = ganttFrom(flow, W, entry ? { entry } : {})
+  expect(Math.max(source.length, actorsAt(0).source.length)).toBeLessThanOrEqual(SOURCE_LIMIT)
+  expect([zones.filter(z => z.opens === 'worker').length, (source.match(/ r="8" fill="none"/g) ?? []).length, zones.filter(z => z.opens === 'line').length]).toEqual([workers, planned, lines])
+  expect(troubles(withoutLines(source), W)).toEqual([])
+  expect(strangers(source, 'gt-')).toEqual([])
+  expect(overlapping(zones)).toEqual([])
+  expect(zones.filter(z => z.x < 0 || z.x + z.w > W || z.y < 60 || z.y + z.h > height)).toEqual([])
+  expect(gridOf(zones).flatMap(row => row.cells).filter(cell => cell.before < 0 || cell.above < 0)).toEqual([])
+  const buttons = zones.filter(z => z.opens === 'line')
+  const drawn = ganttLines(source)
+  expect(drawn.map(({ x, y }) => [x, y])).toEqual(buttons.map(({ x, y }) => [x, y]))
+  const texts = labelsOf(withoutLines(source))
+  expect(texts.filter(t => buttons.some(b => t.top < b.y + b.h && b.y < t.bottom))).toEqual([])
+  for (const { texts: [title, figures] } of drawn) {
+    expect(title!.x).toBeGreaterThan(0)
+    expect((figures ?? title)!.r).toBeLessThanOrEqual(buttons[0]!.w)
+    if (figures) expect(title!.r).toBeLessThan(figures.x)
+  }
+})
+
+test('an open round of the Gantt has its rows under it: its tasks, each with its number in the plan, then what is no task', () => {
+  const flow = { ...FORMS_AND_ERRORS, presses: [press('round:1', true)], runs: [...FORMS_AND_ERRORS.runs!, ran('x', 'Look around', 2, 3)] }
+  const { source } = ganttFrom(flow)
+  const said = [...ganttLines(source).map(l => ({ text: l.texts[0]!.text, y: l.y })), ...labelsOf(withoutLines(source)).filter(l => ['Orders', 'Export', 'Look around', 'Prices', 'Guide', 'Tests'].includes(l.text)).map(l => ({ text: l.text, y: l.top }))]
+  expect(said.sort((a, b) => a.y - b.y).map(l => l.text)).toEqual(['Round 1 · Forms', 'Orders', 'Export', 'Look around', 'Round 2 · Silent errors', 'Prices', 'Guide', 'Tests'])
+  expect(textsOf(source).filter(t => /^\d ·/.test(t)).map(t => t[0])).toEqual(['1', '2', '3', '4', '5'])
+})
+
+test('the times are for the rows of the open rounds: they begin with the first run there, and a folded round never stretches them', () => {
+  // Round 1 went from 08:00 to 08:15, round 2 has its first run at 08:20.
+  const [folded, open] = [[], [press('round:1', true)]].map(presses => ganttFrom({ ...FORMS_AND_ERRORS, presses }).source)
+  expect([timesOf(folded!)[0], timesOf(open!)[0]]).toEqual(['08:20', '08:00'])
+})
+
+for (const [name, flow] of Object.entries<FlowState>({
+  'with every round folded': { ...FORMS_AND_ERRORS, presses: [press('round:2', false)] },
+  'with an open round that has no rows yet': { rounds: [opened(0, 'Forms'), opened(20, 'Next')], tasks: [inRound(1, 'Orders')], runs: [ran('a', 'Orders', 0, 10)] },
+})) test(`${name} the Gantt is its lines, with no times and no bars`, () => {
+  const { source, zones } = ganttFrom(flow)
+  expect(ganttLines(source)).toHaveLength(2)
+  expect(zones.map(z => z.opens)).toEqual(['line', 'line'])
+  expect(timesOf(source)).toEqual([])
+  expect([barsOf(source), dashedOf(source).length, wiresOf(source)]).toEqual([0, 0, 0])
+  expect(textsOf(source)).not.toContain('now')
+  expect(source).not.toMatch(/NaN|Infinity/)
+})
+
+test('a wire of the Gantt is drawn between tasks of open rounds, never to a folded one', () => {
+  const flow: FlowState = { rounds: [opened(0, 'A'), opened(20, 'B')], tasks: [inRound(1, 'Orders'), inRound(2, 'Prices', [1]), inRound(2, 'Guide', [2])], runs: [ran('a', 'Orders', 0, 10), ran('b', 'Prices', 20)] }
+  expect(wiresOf(ganttFrom(flow).source)).toBe(1)
+  expect(wiresOf(ganttFrom({ ...flow, presses: [press('round:1', true)] }).source)).toBe(2)
+})
+
+test('with no past durations an open round is drawn from the first column, whatever its tasks wait for in a folded one', () => {
+  const flow: FlowState = { rounds: [opened(0, 'A'), opened(20, 'B')], tasks: [inRound(1, 'Orders'), inRound(2, 'Prices', [1])] }
+  const [bar, ...others] = dashedOf(ganttFrom(flow, 430, { durations: {} }).source)
+  // One column, so its bar goes nearly all along the 430 pixels beside its name: after a second one it would be half that.
+  expect(bar?.w).toBeGreaterThan(215)
+  expect(others).toEqual([])
+})
+
+test('a line of the Gantt is drawn after the times, the present and the wires, on a ground that hides them', () => {
+  const { source } = ganttFrom(forty({ presses: ALL_OPEN }))
+  const first = source.indexOf('class="gt-line"')
+  for (const under of ['opacity=".07"', 'class="gt-now" d=', 'marker-end="url(#gt-arrow']) {
+    expect(source.lastIndexOf(under)).toBeGreaterThan(0)
+    expect(source.lastIndexOf(under)).toBeLessThan(first)
+  }
+  for (const [, line = ''] of source.matchAll(/<g class="gt-line"[^>]*>(.*?)<!--line-->/g)) expect(line).toMatch(/^<rect x="0" y="0" width="414" height="24" fill="#[0-9a-f]{6}"(?![^>]*opacity)/)
+})
+
+test('what ran outside the flow has in the Gantt its clock and how long it took, no bar, and never stretches the times', () => {
+  const flow = { ...FORMS_AND_ERRORS, runs: [...FORMS_AND_ERRORS.runs!.slice(0, 3), ran('b', 'Guide', 30, 35), ran('a', 'Tests', 30, 35), ran('x', 'Where is it', 1500, 1503)], finishedAt: AT + 60 * MIN, at: AT + 1510 * MIN }
+  const [folded, open] = [ganttFrom(flow).source, ganttFrom({ ...flow, presses: [press('outside', true)] }).source]
+  expect(textsOf(folded)).not.toContain('Where is it')
+  // 1500 minutes after 08:00.
+  expect(textsOf(open)).toEqual(expect.arrayContaining(['Where is it', '09:00 · 3 min']))
+  expect([barsOf(open), timesOf(open)]).toEqual([barsOf(folded), timesOf(folded)])
+  expect(timesOf(open).at(-1)).toBe('08:35')
+  expect(ganttFrom({ ...flow, presses: [press('outside', true)] }).zones.map(z => z.label)).toContain('C: Where is it')
+})
+
+for (const [name, over] of Object.entries<FlowState>({ 'with rounds': { rounds: [opened(0, 'Forms')], tasks: [inRound(1, 'Orders')] }, 'with none': { tasks: [task('Orders')] }, 'with no plan': {} })) test(`a look-up after the end moves neither "Ended" nor the count, nor the times, ${name}`, () => {
+  const flow: FlowState = { runs: [ran('a', 'Orders', 0, 10)], finishedAt: AT + 12 * MIN, at: AT + 90 * MIN, ...over }
+  const { source } = ganttFrom(flow)
+  // With no plan nothing says when it was to end.
+  expect(cardOf(source)).toEqual(expect.arrayContaining(over.tasks ? ['1 of 1', 'Ended', '08:10'] : ['1 of 1']))
+  expect(timesOf(source).at(-1)).toBe('08:10')
+  for (const presses of [[], [press('outside', true)]]) {
+    const later = ganttFrom({ ...flow, presses, runs: [...flow.runs!, ran('x', 'Where is it', 70, 80)] }).source
+    expect([cardOf(later), timesOf(later)]).toEqual([cardOf(source), timesOf(source)])
+  }
+})
+
+test('the figures of the card and the sentence of the chain are for the whole plan, whatever is open', () => {
+  const [last, all, none] = [[], ALL_OPEN, [press('round:6', false)]].map(presses => textsOf(ganttFrom(forty({ presses })).source))
+  for (const texts of [last!, all!, none!]) expect(texts).toContain('36 of 40')
+  const chain = last!.find(t => t.startsWith('If '))
+  expect(chain).toBeDefined()
+  expect([all!.find(t => t.startsWith('If ')), none!.find(t => t.startsWith('If '))]).toEqual([chain, chain])
+})
+
+test('in a flow with rounds the delivered tasks of an open one are never folded in one row, in a flow with none they still are', () => {
+  const many = Array.from({ length: 20 }, (_, i) => `Part ${i}`)
+  const runs = many.map((title, i) => ran(`w${i}`, title, i, i + 5))
+  expect(textsOf(ganttFrom({ rounds: [opened(0)], tasks: many.map(t => inRound(1, t)), runs }).source)).toEqual(expect.arrayContaining(many))
+  const folded = textsOf(ganttFrom({ tasks: many.map(t => task(t)), runs }).source)
+  expect(folded).toContain(GANTT_LOOK.words.folded(20))
+  expect(folded).not.toContain('Part 3')
+})
+
+test('too long, the Gantt cuts the rows of each open round and says how many, never a line nor its button', () => {
+  const flow = { ...huge(400), presses: [press('round:1', true), press('round:2', true)] }
+  const { source, zones } = ganttFrom(flow)
+  expect(source.length).toBeLessThanOrEqual(SOURCE_LIMIT)
+  expect(ganttLines(source).map(l => l.texts[0]!.text)).toEqual(['Round 1 · A', 'Round 2 · B', 'Round 3 · C'])
+  expect(zones.map(z => z.label)).toEqual(['Close round 1: A', 'Close round 2: B', 'Close round 3: C'])
+  expect(textsOf(source).filter(t => /^Part/.test(t))).toHaveLength(39)
+  expect(textsOf(source).filter(t => t === GANTT_LOOK.words.more(387))).toHaveLength(3)
+  expect(troubles(withoutLines(source), 430)).toEqual([])
+})
+
+test('with no rounds the Gantt is the one of today without what ran outside the flow, then its line', () => {
+  const flow: FlowState = { tasks: [task('Orders'), task('Prices', [1])], runs: [ran('a', 'Orders', 0, 5), ran('b', 'Prices', 6, 9)], finishedAt: AT + 20 * MIN }
+  const alone = ganttFrom(flow)
+  const { source, zones, height } = ganttFrom({ ...flow, runs: [...flow.runs!, ...LOOK_UPS] })
+  expect(alone.source).not.toContain('gt-line')
+  expect(ganttLines(source).map(l => l.texts.map(t => t.text))).toEqual([['Outside the flow', '2 agents']])
+  expect(textsOf(withoutLines(source))).toEqual(textsOf(alone.source))
+  expect(zones.slice(0, -1)).toEqual(alone.zones)
+  expect(zones.at(-1)).toMatchObject({ opens: 'line', label: 'Open what ran outside the flow' })
+  expect(height).toBeGreaterThan(alone.height)
+})
+
+test('a flow with neither rounds nor anything outside is drawn as if there were no lines', () => {
+  const flow: FlowState = { tasks: [task('Orders'), task('Prices', [1])], runs: [ran('a', 'Orders', 0, 5), ran('x', 'Look', 6, 7)] }
+  expect(linesFrom(flow).lines).toEqual([])
+  for (const W of WIDTHS) expect(ganttFrom(flow, W).source).toBe(ganttFrom(flow, W, { lines: undefined }).source)
 })
