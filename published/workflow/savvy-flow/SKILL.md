@@ -69,8 +69,9 @@ Task from the user: $ARGUMENTS
 If the tool `mcp__savvy-progress__progress` is available, keep it current; skip silently if it is not. Call it:
 - after presenting the plan: `title` (a few words), `total` (number of worker tasks), `tasks` (`[{ title, tier, size, after }]` in plan order; `tier` without the `savvy-` prefix (`tools` included), `after` the numbers of the tasks it waits for; plus `effort`, `model` and `agent` where section "Models" says so, and `check`, all repeated every time the task is sent again), `phase: "delegate"` (or `"design"` while in section 2);
 - `check`: on a task that changes code, the one command that proves it, exactly as its brief gives it, a few minutes long at most. The panel sends the worker's report back until it has passed after the last change, and the report ends with the outcome. One that has not passed yet in this flow you first run yourself on the unchanged tree: if its setup fails, the command is wrong. Leave it out when no command proves the task;
+- `asks: true`, if the schema offers it, on a task whose result the user must approve: accept it on their yes; the panel times what follows from there;
 - each time a task is accepted in review: `done` (accepted so far); switch `phase` to `"review"` while reviewing;
-- in that same call, drop the accepted task from `tasks` and pass `total` and `done` again (`tasks` alone resets `total` to its length): an accepted task left in the list reads as "Planned", work not started. `tasks` holds only the open tasks, numbered again from 1, with `after` renumbered to match;
+- in that same call, drop the accepted task from `tasks` and pass `total` and `done` again (`tasks` alone resets `total` to its length): left in, it reads as "Planned". `tasks` holds only the open tasks, numbered again from 1, with `after` renumbered to match;
 - if re-planning changes the tasks: the new `tasks` and `total`, which replace the bar's plan, under the same `title` (a new title starts a new flow); work not in the plan means re-planning first: the plan gate refuses a launch whose `description` is not a task title;
 - a call that sets `tasks` answers with a routing card, given again after a compaction: re-tier each open task against it before its launch;
 - when the flow works in rounds: `round`, only if the tool's schema offers it (`references/rounds.md`);
@@ -78,7 +79,7 @@ If the tool `mcp__savvy-progress__progress` is available, keep it current; skip 
 - when the user asks to clear the panel's finished list: `clearFinished: true` (the totals stay);
 - once at close: `finished: true`.
 
-When delegating, pass the task's `title` verbatim as the Agent tool's `description` (a return reuses it too): the panel matches runs to tasks, and to their `check`, by it, and a task whose run has another name stays "Planned" for ever. So:
+When delegating, pass the task's `title` verbatim as the Agent tool's `description` (a return reuses it too): the panel matches runs to tasks, and to their `check`, by it. So:
 - send the plan to the bar **before** the first worker starts, and copy each `description` from it character for character;
 - a task handed to a worker already running (SendMessage) carries the task's title as its `summary`;
 - a worker relaunched for the same task keeps its title; a task that changes is re-planned in the bar first.
@@ -397,7 +398,7 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
   already holds goes unapplied in a piece that never loaded it. A brief that writes or changes code also requires the
   quality skills, each at its moment, and asks for the ones loaded in the report (section "Quality skills").
 - Before delegating a task, check that nobody else already holds it — other people's open pull requests, branches and
-  coordination notes when the work is shared; a duplicate is found only after both copies are done.
+  coordination notes when the work is shared.
 - Parallel workers share one machine: anything that measures time (benchmarks, timing probes) runs alone, and each
   worker runs only the tests of what it touched — the full suite runs once, by the orchestrator, before merging, its
   log saved to a file and only the exit code, totals and failures read.

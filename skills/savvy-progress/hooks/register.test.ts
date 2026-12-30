@@ -47,6 +47,7 @@ const flowOf = (over: Partial<Flow> = {}): Flow => ({
 const store = (on: On) => {
   const values = new Map<string, { value: unknown; version: number }>()
   const versionOf = (key: string): number => values.get(key)?.version ?? 0
+  const beforeWrite = new Map<string, () => void>()
   const reads: string[] = []
   on('state.get', ($, e) => {
     reads.push(e.key)
@@ -55,6 +56,9 @@ const store = (on: On) => {
   const written: string[] = []
   on('state.set', ($, e) => {
     written.push(e.key)
+    const before = beforeWrite.get(e.key)
+    beforeWrite.delete(e.key)
+    before?.()
     const version = versionOf(e.key)
     if (e.ifVersion !== undefined && e.ifVersion !== version) return { value: { isSet: false, version } }
     values.set(e.key, { value: e.value, version: version + 1 })
@@ -62,6 +66,7 @@ const store = (on: On) => {
   })
   return {
     seed: (key: string, value: unknown): void => void values.set(key, { value, version: versionOf(key) + 1 }),
+    beforeNextWrite: (key: string, before: () => void): void => void beforeWrite.set(key, before),
     // Every key the plugin read, and wrote, in order.
     reads,
     written,
@@ -5081,6 +5086,45 @@ test('the board plan: a delivered task the call leaves out keeps its size, and o
   expect(state.plan().map(t => [t.title, t.size])).toEqual([['API orders', 'L'], ['Export', 'M'], ['Guide', 'M']])
 })
 
+test('the board plan: only `asks: true` is kept, and a task with anything else has the shape it always had', async ($, on) => {
+  const { state } = await working($, on, { tasks: [{ title: 'API orders', tier: 'careful', asks: true }, { title: 'Export', tier: 'careful', asks: false }, { title: 'Guide', tier: 'light', asks: 'yes' }] })
+  expect(state.plan()).toEqual([{ title: 'API orders', tier: 'careful', after: [], asks: true }, { title: 'Export', tier: 'careful', after: [] }, { title: 'Guide', tier: 'light', after: [] }])
+})
+
+test('the board plan: a task the call leaves out was accepted and asks no more, one sent again asks if it says so', async ($, on) => {
+  const { state } = await working($, on, { tasks: ['API orders', 'Export', 'Guide'].map(title => ({ title, tier: 'careful', size: 'L', asks: true })) })
+  await plan($, [{ title: 'Export', tier: 'careful' }, { title: 'Guide', tier: 'careful', asks: true }])
+  expect(state.plan()).toEqual([{ title: 'API orders', tier: 'careful', after: [], size: 'L' }, { title: 'Export', tier: 'careful', after: [] }, { title: 'Guide', tier: 'careful', after: [], asks: true }])
+})
+
+test('the board plan: a call with no tasks leaves what is asked as it is', async ($, on) => {
+  const { state } = await working($, on, { tasks: [{ title: 'API orders', tier: 'careful', asks: true }] })
+  await $.tool.call({ tool: 'mcp__savvy-progress__progress', done: 1 })
+  expect(state.plan()).toEqual([{ title: 'API orders', tier: 'careful', after: [], asks: true }])
+})
+
+test('the board plan: an empty list means that every task left was accepted, so none asks any more and none goes', async ($, on) => {
+  const { state } = await working($, on, { tasks: [{ title: 'API orders', tier: 'careful', size: 'L', asks: true }, { title: 'Export', tier: 'careful', after: [1] }] })
+  await $.tool.call({ tool: 'mcp__savvy-progress__progress', done: 2, total: 2, tasks: [] })
+  expect(state.plan()).toEqual([{ title: 'API orders', tier: 'careful', after: [], size: 'L' }, { title: 'Export', tier: 'careful', after: [1] }])
+})
+
+test('the board plan: once the flow is finished nothing asks any more', async ($, on) => {
+  const { state } = await working($, on, { tasks: [{ title: 'API orders', tier: 'careful', asks: true }] })
+  await $.tool.call({ tool: 'mcp__savvy-progress__progress', done: 1, finished: true })
+  expect(state.plan()).toEqual([{ title: 'API orders', tier: 'careful', after: [] }])
+})
+
+test('the Gantt of the panel says which task needs a yes and what comes after it', async ($, on) => {
+  const { state } = await working($, on, { now: 3_600_000, tasks: [{ title: 'API orders', tier: 'careful', asks: true }, { title: 'Guide', tier: 'careful', after: [1] }] })
+  state.seed('runs', { careful: [{ at: 1, ms: 600_000, usd: 0, model: 'm', rounds: 1, sentBack: 0 }] })
+  state.seed('shown', null)
+  await pressed($, 'gantt')
+  const texts = textsOf((await screenOf($)).board)
+  expect(texts.some(t => t.startsWith('1 ·') && t.includes('waits for your yes'))).toBe(true)
+  expect(texts.some(t => /^2 · .* after your yes$/.test(t))).toBe(true)
+})
+
 test('the board plan: a new flow keeps no task of the one before, not even one still running', async ($, on) => {
   const { state } = await working($, on)
   await $.tool.call({ tool: 'mcp__savvy-progress__progress', title: 'Another flow', total: 1, tasks: [{ title: 'Paint', tier: 'light' }] })
@@ -7141,6 +7185,7 @@ const roundFlow = (on: On) => {
 }
 const light = (...titles: string[]) => titles.map(title => ({ title, tier: 'light' }))
 const ranOn = (title: string, from: number, to: number, over: Partial<AgentRun> = {}): AgentRun => worked(title, from, to, { description: title, costUsd: 1, tokens: 1000, ...over })
+const batch = (prefix: string, count: number): string[] => Array.from({ length: count }, (_, i) => `${prefix} ${i + 1}`)
 // The figures as the terminal writes them: `≈ Claude $2.00, Claude 2k tokens, 10:00`.
 const summaryOf = async ($: Engine): Promise<string> => /≈ Claude [^"]*/.exec((await panelOf($)).terminal)?.[0] ?? ''
 
@@ -7157,6 +7202,90 @@ test('a flow that sends no round stores its tasks as it always did', async ($, o
   await progress($, { title: 'Orders', tasks: light('A', 'B') })
   expect(state.plan()).toEqual([{ title: 'A', tier: 'light', after: [] }, { title: 'B', tier: 'light', after: [] }])
   expect(state.valueOf('course')).toEqual({ rounds: [] })
+})
+
+test('a full plan with no rounds folds its accepted tasks and moves the open tasks with their runs', { options: { theme: 'classic' } }, async ($, on) => {
+  const { state, at, inRounds, movedLines } = roundFlow(on)
+  const accepted = batch('Form', 10)
+  await progress($, { title: 'Orders', phase: 'delegate', tasks: light(...accepted, 'Export', 'List', 'Guide') })
+  const running = run('exporter', { description: 'Export', startedAt: MINUTE })
+  await at(5, [...accepted.map(title => ranOn(title, 0, 5)), running])
+
+  const answer = await progress($, { done: 10, tasks: light('Export', 'List', 'Guide') })
+
+  expect(answer).toContain('\nRound 1 was full (10 accepted). Round 2 now holds the open tasks.\n')
+  expect(movedLines(answer)).toEqual([])
+  expect(state.flow()).toMatchObject({ done: 10, total: 13 })
+  expect(state.valueOf('course')).toMatchObject({ rounds: [{ openedAt: 0 }, { openedAt: 5 * MINUTE }] })
+  expect(inRounds()).toEqual([...accepted.map(title => [title, undefined]), ['Export', 2], ['List', 2], ['Guide', 2]])
+  expect(state.agents().find(a => a.id === running.id)).toEqual(running)
+  expect(await listed($)).toEqual(['Open round 1', 'Close round 2', 'Export running', '2. List planned', '3. Guide planned'])
+})
+
+test('the progress answer reports an automatic opening in Italian', { options: { language: 'it' } }, async ($, on) => {
+  const { state } = engine(on, { infos: [] })
+  await start($)
+  const accepted = batch('Modulo', 10)
+  await progress($, { title: 'Ordini', round: 'Moduli', tasks: light(...accepted, 'Elenco', 'Guida', 'Esportazione') })
+  state.seed(AGENTS, [...accepted.map(title => ranOn(title, 0, 1)), run('exporter', { description: 'Esportazione' })])
+
+  const answer = await progress($, { done: 10, tasks: light('Elenco', 'Guida', 'Esportazione') })
+
+  expect(answer).toContain('\nIl giro 1 era pieno (10 accettati). Il giro 2 ora contiene i compiti aperti.\n')
+  expect(answer).not.toContain('spostati in questo giro')
+})
+
+test('a second full round folds on its own and keeps the flow total', async ($, on) => {
+  const { state, at, inRounds, names, movedLines } = roundFlow(on)
+  const first = batch('Form', 10), second = batch('Area', 10)
+  await progress($, { title: 'Orders', round: 'Delivery', tasks: light(...first) })
+  const firstRuns = first.map(title => ranOn(title, 0, 5))
+  await at(5, firstRuns)
+  await progress($, { done: 10, tasks: light(...second) })
+  await at(10, [...firstRuns, ...second.map(title => ranOn(title, 5, 10))])
+
+  const answer = await progress($, { done: 20, tasks: light('List', 'Export', 'Guide') })
+
+  expect(answer).toContain('\nRound 2 was full (10 accepted). Round 3 now holds the open tasks.\n')
+  expect(movedLines(answer)).toEqual([])
+  expect(names()).toEqual(['Delivery', 'Delivery', 'Delivery'])
+  expect(state.flow()).toMatchObject({ done: 20, total: 23 })
+  expect(inRounds()).toEqual([...first.map(title => [title, 1]), ...second.map(title => [title, 2]), ['List', 3], ['Export', 3], ['Guide', 3]])
+})
+
+test('a planned task that never ran does not fill the round or change the answer', async ($, on) => {
+  const { state, at, inRounds } = roundFlow(on)
+  const accepted = batch('Form', 9)
+  const tasks = light('List', 'Export', 'Guide')
+  await progress($, { title: 'Orders', phase: 'delegate', tasks: [...light(...accepted, 'Unused'), ...tasks] })
+  await at(5, accepted.map(title => ranOn(title, 0, 5)))
+
+  const answer = await progress($, { done: 9, total: 12, tasks })
+
+  expect(state.valueOf('course')).toEqual({ rounds: [] })
+  expect(state.flow()).toMatchObject({ done: 9, total: 12 })
+  expect(inRounds()).toEqual([...accepted, 'List', 'Export', 'Guide'].map(title => [title, undefined]))
+  expect(answer).toMatch(/^ok: Tasks 9\/12\nbudget: [^\n]+\nrouting: re-tier each open task/)
+  expect(answer).toEqual(await progress($, { done: 9, total: 12, tasks }))
+})
+
+test('a course write conflict checks the board again before deciding whether the round is full', async ($, on) => {
+  const { state, at, inRounds } = roundFlow(on)
+  const first = batch('Form', 9), tasks = light('List', 'Export', 'Guide')
+  await progress($, { title: 'Orders', round: 'Forms', tasks: [...light(...first), ...tasks] })
+  const settled = first.map(title => ranOn(title, 0, 5))
+  await at(5, settled)
+  state.beforeNextWrite('course', () => {
+    state.seed('course', { rounds: [{ name: 'Forms', openedAt: 0 }] })
+    state.seed('plan', [...state.plan(), { title: 'Last form', tier: 'light', after: [], flowRound: 1 }])
+    state.seed(AGENTS, [...settled, ranOn('Last form', 0, 5)])
+  })
+
+  const answer = await progress($, { done: 10, tasks })
+
+  expect(answer).toContain('\nRound 1 was full (10 accepted). Round 2 now holds the open tasks.\n')
+  expect(inRounds()).toContainEqual(['Last form', 1])
+  expect(inRounds()).toContainEqual(['List', 2])
 })
 
 test('tasks belong to the round their call names, and with none to the one under way', async ($, on) => {

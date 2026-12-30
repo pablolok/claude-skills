@@ -85,6 +85,8 @@ export type PlannedTask = {
   agent?: string
   check?: string
   size?: Size
+  /** Its result goes to the user, and what waits for it waits for their yes. */
+  asks?: true
   /** The number of the flow's round it is in: the last whose call held it. None in a flow with no rounds, or from before its first. */
   flowRound?: number
 }

@@ -54,7 +54,8 @@ const frameOf = (source: string) => {
 
 test('the card says the entry, how many phases are done, when this one ends and what the entry cost', () => {
   const texts = textsOf(sourceOf())
-  for (const said of ['Order desk', 'BKLG-001', 'Phases', '1 of 4', 'Phase ends', '08:20–08:40', 'Entry cost', '$148']) expect(texts).toContain(said)
+  // Check ends at 08:06 and Export, five minutes later, at 08:21: from 15 to 38 minutes away.
+  for (const said of ['Order desk', 'BKLG-001', 'Phases', '1 of 4', 'Phase ends', '08:15–08:40', 'Entry cost', '$148']) expect(texts).toContain(said)
   for (const gone of ['Orchestrator', 'Opus 5.6 · high', 'Delivered', 'Plan ends', '9.40 $']) expect(texts).not.toContain(gone)
 })
 
@@ -257,7 +258,7 @@ test('in Italian its words are Italian', () => {
 })
 
 test('the alternative text names the entry, the count and the phase under way', () => {
-  expect(drawn().alt).toBe('BKLG-001 Order desk: Phases 1 of 4, Phase ends 08:20–08:40, Entry cost $148, 1 to verify · P3 Check them · 2 → 3')
+  expect(drawn().alt).toBe('BKLG-001 Order desk: Phases 1 of 4, Phase ends 08:15–08:40, Entry cost $148, 1 to verify · P3 Check them · 2 → 3')
 })
 
 const LONG = 'MOVE EVERY ORDER OF THE WAREHOUSE TO THE NEW MODEL, THEN CHECK THE WIDGETS AND THE LABELS ONE BY ONE'

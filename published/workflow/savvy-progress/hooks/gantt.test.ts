@@ -28,8 +28,8 @@ const nowOf = (source: string) => Number(/class="gt-now" d="M([\d.]+) /.exec(sou
 
 test('the header says how much is delivered, when the plan ends and the cost', () => {
   const texts = textsOf(sourceOf())
-  // One at a time, five minutes between two: Check to 08:06, then Prices again, Export and End to 08:51.
-  for (const said of ['Orchestrator', 'Opus 5.6 · high', '1 of 5', 'Plan ends', '08:45–09:40', '9.40 $']) expect(texts).toContain(said)
+  // One at a time, five minutes between two: Check to 08:06, then Prices again, Export and End to 08:51. From 36 to 92 minutes away.
+  for (const said of ['Orchestrator', 'Opus 5.6 · high', '1 of 5', 'Plan ends', '08:35–09:30', '9.40 $']) expect(texts).toContain(said)
 })
 
 test('each task has a row with its number, its worker and its state', () => {
@@ -40,9 +40,10 @@ test('each task has a row with its number, its worker and its state', () => {
 test('the likely end names its days where they are not today, and leaves them out where the panel is narrow', () => {
   // AT is a Friday, at 08:00.
   const endsIn = (hours: number, W: number) => textsOf(sourceOf({ tasks: PLAN.slice(0, 1), runs: [run('a', 'Orders', { startedAt: AT })], durations: { careful: [hours * 60 * MIN] } }, W))
-  expect(endsIn(10, 430)).toContain('17:00–Sat 04:00')
-  expect(endsIn(40, 430)).toContain('Sat 20:00–Mon 16:00')
-  expect(endsIn(40, 240)).toContain('20:00–16:00')
+  // From 7 to 18 hours away, then from 28 to 72.
+  expect(endsIn(10, 430)).toContain('15:00–Sat 02:00')
+  expect(endsIn(40, 430)).toContain('Sat 12:00–Mon 08:00')
+  expect(endsIn(40, 240)).toContain('12:00–08:00')
   for (const W of WIDTHS) for (const look of Object.values(LOOKS)) {
     expect(troubles(sourceOf({ durations: { careful: [2000 * MIN] } }, W, look), W)).toEqual([])
   }
@@ -50,8 +51,8 @@ test('the likely end names its days where they are not today, and leaves them ou
 
 test('the figures of the header keep their places as the digits of the end change', () => {
   const costOf = (hours: number) => labelsOf(sourceOf({ tasks: PLAN.slice(0, 1), runs: [run('a', 'Orders', { startedAt: AT })], durations: { careful: [hours * 60 * MIN] } }, 340)).find(l => l.text === '9.40 $')
-  // 11:00–14:30, whose digits are thin in the rough measure, then 13:30–20:00.
-  const [thin, wide] = [costOf(3.2), costOf(6)]
+  // 11:00–15:30, whose digits are thin in the rough measure, then 08:40–09:50.
+  const [thin, wide] = [costOf(4.3), costOf(1)]
   expect(thin).toBeDefined()
   expect([thin?.x, thin?.y]).toEqual([wide?.x, wide?.y])
 })
@@ -65,8 +66,9 @@ test('the card and the Gantt give a task the same end: with a late worker, this 
   const board = gantt({ ...shared, lead: '', lines: linesOf(rounds, { course, presses: [] }, LINE_WORDS.en).lines }, 430, LOOK, AT)
   const card = workerCard({ ...shared, outside: new Set(rounds.outside), worker: 'b', numbers: {}, trailOf: () => undefined }, 430, { ...PLAIN, words: { ...CIRCUIT_WORDS.en, ...CARD_WORDS.en } }, AT)
 
-  // 24 minutes of the usual 20: twelve more. Then the two others in the one place there is, the look-up having none.
-  const ends = ['ends ~08:12', 'ends ~08:37', 'ends ~09:02']
+  // The usual is 17.5 minutes: 10 once, and this flow's 20 three times. 24 are gone: twelve more. Then the two others in the
+  // one place there is, five minutes between two, the look-up having none.
+  const ends = ['ends ~08:12', 'ends ~08:34', 'ends ~08:57']
   for (const source of [board.source, card?.source ?? '']) expect(textsOf(source).flatMap(t => /ends ~\d\d:\d\d/.exec(t) ?? [])).toEqual(ends)
 })
 
@@ -187,17 +189,22 @@ test('work outside the plan has its row, with no number and nothing foreseen; it
   expect(textsOf(sourceOf({ tasks: [], runs: [] }))).toContain('Nothing to show yet')
 })
 
-test('past sixteen rows the delivered ones fold in one, and at sixteen they do not', () => {
-  const plan = (n: number) => Array.from({ length: n }, (_, i) => task(`Task ${i + 1}`))
-  const runs = plan(5).map((t, i) => run(`w${i}`, t.title, done(-9, -5)))
-  const [open, folded] = [gantt(input({ tasks: plan(16), runs }), 430, LOOK, AT), gantt(input({ tasks: plan(17), runs }), 430, LOOK, AT)]
-  expect(open.zones).toHaveLength(5)
-  expect(textsOf(open.source)).toContain('Task 1')
-  expect(textsOf(folded.source)).toContain('5 finished')
-  expect(textsOf(folded.source)).not.toContain('Task 1')
-  expect(textsOf(folded.source)).toContain('Task 6')
-  expect(folded.zones).toEqual([])
-  expect(textsOf(folded.source)).toContain('5 of 17')
+test('however long the plan, each delivered task has a row that opens its worker', () => {
+  const plan = Array.from({ length: 30 }, (_, i) => task(`Task ${i + 1}`))
+  const { source, zones } = gantt(input({ tasks: plan, runs: plan.slice(0, 20).map((t, i) => run(`w${i}`, t.title, done(-9, -5))) }), 430, LOOK, AT)
+  expect(textsOf(source)).toEqual(expect.arrayContaining([...plan.map(t => t.title), '20 of 30']))
+  expect(zones).toHaveLength(20)
+})
+
+test('when only some rows can be drawn the delivered ones give way to those at work and to do, in the plan\'s order', () => {
+  const tasks = longPlan(900)
+  // The first 870 are delivered but for the fifth, at work; then thirty to do.
+  const runs = tasks.slice(0, 870).map((t, i) => run(`w${i}`, t.title, i === 4 ? {} : done(-9, -5)))
+  const { source } = gantt(input({ tasks, runs }), 430, LOOK, AT)
+  const numbers = textsOf(source).flatMap(t => /^(\d+) ·/.exec(t)?.[1] ?? []).map(Number)
+  expect(source.length).toBeLessThanOrEqual(SOURCE_LIMIT)
+  expect(numbers).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, ...Array.from({ length: 30 }, (_, i) => 871 + i)])
+  expect(textsOf(source)).toContain('and 860 more')
 })
 
 for (const lang of ['en', 'it'] as const) for (const W of WIDTHS) test(`${lang} at ${W} px: every text inside, none over another`, () => {
@@ -389,4 +396,139 @@ test('past the longest source the money stays whole and the last rows of the pla
   expect(textsOf(long.source)).toContain('and 860 more')
   expect(textsOf(long.source).slice(-4)).toEqual(['Orders', '$3.50', 'Prices', '$1.60'])
   expect(textsOf(long.source)).toContain('Outside the plan')
+})
+
+// ---------------------------------------------------------------------------
+// The user's yes.
+
+const VIOLET = '#b79cff'
+// Orders asks for a yes and Export waits for it; Prices needs none, so it goes first.
+const ASKING = [{ ...task('Orders'), asks: true as const }, task('Export', [1]), task('Prices')]
+const DELIVERED = [run('a', 'Orders', done(-20, -10))]
+const YES_KEY = { en: 'after your yes', it: 'dopo il tuo sì' }
+
+for (const [lang, atWork, delivered] of [
+  // At work until 08:06, Prices 08:11-08:21, Export 08:26-08:36.
+  ['en', ['1 · A · then your yes · ends ~08:06', '2 · 30 min after your yes', '3 · in line · ends ~08:21'], ['1 · A · waits for your yes', '2 · 30 min after your yes', '3 · ready to start · ends ~08:15']],
+  ['it', ['1 · A · poi serve il tuo sì · fine ~08:06', '2 · 30 min dopo il tuo sì', '3 · in coda · fine ~08:21'], ['1 · A · aspetta il tuo sì', '2 · 30 min dopo il tuo sì', '3 · pronto a partire · fine ~08:15']],
+] as const) test(`${lang}: a row says that its task needs a yes, and one after it how long after`, () => {
+  expect(rowsOf(sourceOf({ tasks: ASKING, runs: [run('a', 'Orders')] }, 900, LOOKS[lang]))).toEqual([...atWork])
+  // Now can be the yes: Prices 08:05-08:15, Export 08:20-08:30.
+  expect(rowsOf(sourceOf({ tasks: ASKING, runs: DELIVERED }, 900, LOOKS[lang]))).toEqual([...delivered])
+})
+
+test('what waits for the user is violet, the bar of what comes after a yes too, and nothing else is', () => {
+  const source = sourceOf({ tasks: ASKING, runs: [run('a', 'Orders')] }, 900)
+  expect(labelsOf(source).filter(l => l.fill === VIOLET).map(l => l.text)).toEqual(['1 · A · then your yes · ends ~08:06', '2 · 30 min after your yes'])
+  // Its bar, and the key's.
+  expect(source.match(new RegExp(`fill="${VIOLET}"[^>]*stroke-dasharray`, 'g'))).toHaveLength(2)
+  expect(sourceOf()).not.toContain(VIOLET)
+})
+
+test('a task between two yeses says both, and only what it asks where there is no room', () => {
+  const tasks = [ASKING[0]!, { ...task('Export', [1]), asks: true as const }, task('Guide', [2])]
+  // Export 08:05-08:15, Guide 08:20-08:30, which counts from the yes on Export.
+  const over = { tasks, runs: DELIVERED }
+  expect(rowsOf(sourceOf(over, 900))).toEqual(['1 · A · waits for your yes', '2 · then your yes · 15 min after your yes', '3 · 15 min after your yes'])
+  expect(rowsOf(sourceOf(over, 240))).toEqual(['1 · A · waits for your yes', '2 · then your yes', '3 · yes + 15 min'])
+})
+
+test('a task to do again after a yes still says so', () => {
+  const tasks = [...ASKING.slice(0, 2), task('Guide', [2])]
+  const runs = [...DELIVERED, run('b', 'Guide', { ...done(-9, -5), state: 'failed' })]
+  expect(rowsOf(sourceOf({ tasks, runs }, 900))[2]).toBe('3 · B · to do again · 30 min after your yes')
+})
+
+test('once a task that waits for the yes has begun, no row speaks of it', () => {
+  const source = sourceOf({ tasks: ASKING, runs: [...DELIVERED, run('b', 'Export')] }, 900)
+  expect(rowsOf(source)).toEqual(['1 · A · delivered', '2 · B · at work · ends ~08:06', '3 · in line · ends ~08:21'])
+  expect(source).not.toContain(VIOLET)
+})
+
+for (const [lang, said] of [['en', '~7 h after your yes'], ['it', '~7 h dopo il tuo sì']] as const) for (const W of [340, 430, 900]) test(`${lang} at ${W} px: a plan that ends after a yes says about how long after`, () => {
+  // Five minutes and 412: 6 h 57 min, to the half hour.
+  const over = { tasks: ASKING.slice(0, 2), runs: DELIVERED, durations: { careful: [412 * MIN] } }
+  expect(textsOf(sourceOf(over, W, LOOKS[lang]))).toContain(said)
+  expect(textsOf(sourceOf(over, W, LOOKS[lang])).some(t => t.startsWith('2 · 6 h 57 min'))).toBe(true)
+})
+
+for (const [lang, said, row] of [['en', '~yes + 7h', '2 · yes + 6 h 57 min'], ['it', '~sì + 7h', '2 · sì + 6 h 57 min']] as const) test(`${lang}: a narrow panel says it in short, whole and with the number of the task`, () => {
+  const texts = textsOf(sourceOf({ tasks: ASKING.slice(0, 2), runs: DELIVERED, durations: { careful: [412 * MIN] } }, 240, LOOKS[lang]))
+  expect(texts).toContain(said)
+  expect(texts).toContain(row)
+})
+
+for (const [lang, said] of [['en', '~2 h 10 min after your yes'], ['it', '~2 h 10 min dopo il tuo sì']] as const) test(`${lang}: a panel 340 wide has the whole of a longer one too`, () => {
+  expect(textsOf(sourceOf({ tasks: ASKING.slice(0, 2), runs: DELIVERED, durations: { careful: [125 * MIN] } }, 340, LOOKS[lang]))).toContain(said)
+})
+
+/** The times on the axis, and where its lines are. */
+const axisOf = (source: string) => ({ times: textsOf(source).filter(t => /^\d\d:\d\d$/.test(t)),
+  lines: [...source.matchAll(/<path d="M([\d.]+) [^"]*" stroke="#fff" opacity="\.07"/g)].map(m => Number(m[1])) })
+
+for (const lang of ['en', 'it'] as const) for (const W of [240, 430, 900]) test(`${lang} at ${W} px: past what needs no yes the axis has lines and no times`, () => {
+  // Orders ends at 08:56 and Export, five minutes later and an hour long, at 10:01, had the yes come at once.
+  const over = { tasks: ASKING.slice(0, 2), runs: [run('a', 'Orders')], durations: { careful: [60 * MIN] } }
+  const source = sourceOf(over, W, LOOKS[lang])
+  const { times, lines } = axisOf(source)
+  expect(times[0]).toBe('07:56')
+  expect(times.filter(t => t > '08:56')).toEqual([])
+  const yes = dashedOf(source).filter(b => b.x > 45).at(-1)!
+  expect(lines.some(x => isNear(x, yes.x + yes.w))).toBe(true)
+  expect(troubles(source, W)).toEqual([])
+})
+
+test('once the task that asks is delivered the times stop at the present', () => {
+  // Orders was at work from 07:40 to 07:50; Export would go from 08:05 to 09:05.
+  const { times } = axisOf(sourceOf({ tasks: ASKING.slice(0, 2), runs: DELIVERED, durations: { careful: [60 * MIN] } }, 900))
+  expect(times.length).toBeGreaterThan(1)
+  expect(times.filter(t => t > '08:00')).toEqual([])
+})
+
+test('the axis has the time of the end when what ends last needs no yes', () => {
+  const tasks = [ASKING[0]!, task('Export', [1], 'light'), task('Prices', [], 'heavy')]
+  const runs = [run('a', 'Orders'), run('b', 'Prices', { figure: 'heavy' })]
+  expect(axisOf(sourceOf({ tasks, runs, durations: { careful: [10 * MIN], light: [2 * MIN], heavy: [60 * MIN] } }, 900)).times).toContain('08:56')
+})
+
+test('a plan whose last task needs no yes keeps its range', () => {
+  // Export ends at 08:13, five minutes after Orders and two long; Prices, at work beside them, 56 minutes from now.
+  const tasks = [ASKING[0]!, task('Export', [1], 'light'), task('Prices', [], 'heavy')]
+  const runs = [run('a', 'Orders'), run('b', 'Prices', { figure: 'heavy' })]
+  const texts = textsOf(sourceOf({ tasks, runs, durations: { careful: [10 * MIN], light: [2 * MIN], heavy: [60 * MIN] } }))
+  expect(texts).toContain('08:40–09:40')
+  expect(texts).toContain('2 · 7 min after your yes')
+})
+
+for (const lang of ['en', 'it'] as const) test(`${lang}: the key of the violet bars is there only with one of them`, () => {
+  const keyOf = (over: Partial<GanttInput>) => textsOf(sourceOf(over, 430, LOOKS[lang])).includes(YES_KEY[lang])
+  expect(keyOf({ tasks: ASKING, runs: DELIVERED })).toBe(true)
+  // Nothing waits for the yes; a plan with none; and no times.
+  expect([keyOf({ tasks: [ASKING[0]!, ASKING[2]!], runs: DELIVERED }), keyOf({}), keyOf({ tasks: ASKING, runs: [], durations: {} })]).toEqual([false, false, false])
+})
+
+for (const [lang, said] of [
+  ['en', 'Plan ends ~20 min after your yes, Cost 9.40 $ · 3 → 2 · then your yes: 4 · waits for your yes: 1 · after your yes: 2 (21 min)'],
+  ['it', 'Fine del piano ~20 min dopo il tuo sì, Costo 9.40 $ · 3 → 2 · poi serve il tuo sì: 4 · aspetta il tuo sì: 1 · dopo il tuo sì: 2 (21 min)'],
+] as const) test(`${lang}: the alternative text says what needs a yes and what comes after one`, () => {
+  // Prices and Guide are at work until 08:06; Export has the place that Prices leaves, 08:11-08:21.
+  const tasks = [...ASKING, { ...task('Guide'), asks: true as const }]
+  expect(gantt(input({ tasks, runs: [...DELIVERED, run('b', 'Prices'), run('c', 'Guide')] }), 430, LOOKS[lang], AT).alt).toContain(said)
+})
+
+for (const lang of ['en', 'it'] as const) for (const W of [240, 340, 430]) test(`${lang} at ${W} px: what is said of a yes stays inside and over nothing`, () => {
+  const long = longPlan(12).map((t, i) => ({ ...t, ...(i % 3 ? {} : { asks: true as const }), ...(i % 2 ? { size: 'XL' as const } : {}) }))
+  const crew = long.slice(0, 2).map((t, i) => run(`w${i}`, t.title, i ? {} : done(-60, -40)))
+  const entry = { id: 'BKLG-012', title: 'Orders', isFound: true, cost: '$148', current: 'P1', phases: [{ name: 'P1', label: 'Forms', state: 'active' }], next: [] } as unknown as NonNullable<GanttInput['entry']>
+  for (const plan of [{ tasks: ASKING, runs: DELIVERED }, { tasks: ASKING, runs: [run('a', 'Orders')] }, { tasks: ASKING, runs: [] }, { tasks: long, runs: crew }]) {
+    for (const minutes of [10, 125, 700]) for (const over of [{}, { entry }]) {
+      const source = sourceOf({ ...plan, ...over, durations: { careful: [minutes * MIN] } }, W, LOOKS[lang])
+      expect(labelsOf(source).some(l => l.fill === VIOLET)).toBe(true)
+      expect(troubles(source, W)).toEqual([])
+      // The bars begin where the texts of the rows end.
+      const rows = labelsOf(source).filter(l => /^\d+ .*·/.test(l.text))
+      expect(Math.max(...rows.map(l => l.r))).toBeLessThan(Math.min(...dashedOf(source).filter(b => b.x > 45).map(b => b.x), nowOf(source)))
+    }
+    expect(troubles(sourceOf({ ...plan, durations: {} }, W, LOOKS[lang]), W)).toEqual([])
+  }
 })

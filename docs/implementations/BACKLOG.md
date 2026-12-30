@@ -6,9 +6,23 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 ## Pending verification
 
-Nothing pending.
+- **Panel**: [[BKLG-013]] P1 (savvy-progress 1.44.0) — in a real flow of more than ten accepted tasks, see a round open by itself, the one before
+  fold and open again, and what waits for a yes in violet with no clock time
 
 ## Open
+
+## BKLG-013 — savvy-progress and savvy-flow: a timeline a project can trust
+
+- **Status**: in-progress — P1 is published on 2026-12-30 (savvy-progress 1.44.0, savvy-flow 2.12.0), to see in a real long flow; P2, the project's file, is next
+- **Priority**: medium
+- **Size**: L — two parts: the times and the Gantt first, then the project's file
+- **Added**: 2026-12-30
+- **Manual**: yes (look at the Gantt in the real panel during a long flow)
+- **Architecture**: —
+- **Doc**: [spec.md](features/project-activities/spec.md)
+- **Summary**: in a long flow the Gantt squeezes the work left into a corner and foresees its end hours too soon. The mean of the past
+  tasks replaces the median (80% to 97% of the true time, in every project), long flows fold in rounds by themselves, and what comes after a task that
+  needs the person's yes has no clock time. A project's file may say which kinds of work need that yes and what there is only one of.
 
 ## BKLG-009 — savvy-flow: the same work for fewer tokens
 

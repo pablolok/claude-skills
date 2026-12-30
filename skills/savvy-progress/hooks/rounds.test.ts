@@ -18,21 +18,69 @@ const NOW = 100 * MIN
 // ---------------------------------------------------------------------------
 // What a call does to the rounds.
 
-const call = (over: Partial<CourseCall> = {}): CourseCall => ({ round: undefined, at: 50, isNewFlow: false, isFinished: false, hasTasks: false, hasPlan: false, ...over })
+const call = (over: Partial<CourseCall> = {}): CourseCall => ({ round: undefined, at: 50, isNewFlow: false, isFinished: false, board: [], open: [], started: new Set(), ...over })
+const WORK = [task('write it')]
 const FORMS: FlowCourse = { rounds: [{ name: 'Forms', openedAt: 10 }] }
 const FORMS_THEN_AREAS: FlowCourse = { rounds: [{ name: 'Forms', openedAt: 10 }, { name: 'Areas', openedAt: 20 }] }
 const OVER: FlowCourse = { ...FORMS, finishedAt: 30 }
 
+const workCall = (accepted: number, open: number, over: Partial<CourseCall> = {}, flowRound?: number) => {
+  const finished = Array.from({ length: accepted }, (_, i) => task(`finished ${i + 1}`, flowRound))
+  const sent = Array.from({ length: open }, (_, i) => task(`open ${i + 1}`, flowRound))
+  return call({
+    board: [...finished, ...sent, task('planned away', flowRound)], open: sent,
+    started: new Set([...finished, ...sent.slice(0, 1)].map(t => t.key)),
+    ...over,
+  })
+}
+
+for (const [accepted, open, opensRound] of [[9, 3, false], [10, 2, false], [10, 3, true]] as const) {
+  test(`with no rounds, ${accepted} accepted and ${open} open ${opensRound ? 'opens' : 'keeps'} the plan`, () => {
+    const step = courseAfter(NO_COURSE, workCall(accepted, open))
+    expect(step.opensRound).toBe(opensRound)
+    expect(step.course.rounds).toEqual(opensRound ? [{ openedAt: 0 }, { openedAt: 50 }] : [])
+  })
+}
+
+test('a full named round continues with the same name and a repeated name stays there', () => {
+  const full = workCall(10, 3)
+  const step = courseAfter(FORMS, full)
+  expect(step.course.rounds).toEqual([{ name: 'Forms', openedAt: 10 }, { name: 'Forms', openedAt: 50 }])
+
+  const board = [...full.board.slice(0, 10), ...full.open.map(t => ({ ...t, flowRound: 2 }))]
+  const repeat = { ...full, board, round: ' FORMS ', at: 60 }
+  expect(courseAfter(step.course, repeat).course).toEqual(step.course)
+})
+
+test('a full unnamed round opens another unnamed round, counting only its own accepted tasks', () => {
+  const course: FlowCourse = { rounds: [{ openedAt: 0 }, { openedAt: 20 }] }
+  expect(courseAfter(course, workCall(10, 3)).course).toEqual(course)
+  expect(courseAfter(course, workCall(10, 3, {}, 2)).course.rounds).toEqual([{ openedAt: 0 }, { openedAt: 20 }, { openedAt: 50 }])
+})
+
+test('a new name takes precedence over a full round', () => {
+  expect(courseAfter(FORMS, workCall(10, 3, { round: 'Areas' })).course.rounds).toEqual([{ name: 'Forms', openedAt: 10 }, { name: 'Areas', openedAt: 50 }])
+})
+
+test('finishing a flow with a full round closes the flow', () => {
+  expect(courseAfter(FORMS, workCall(10, 3, { isFinished: true })).course).toEqual({ ...FORMS, finishedAt: 50 })
+})
+
+test('a resumed flow and a new title start afresh even when the previous round was full', () => {
+  expect(courseAfter(OVER, workCall(10, 3))).toEqual({ course: NO_COURSE, opensRound: false, isAfresh: true })
+  expect(courseAfter(FORMS, workCall(10, 3, { isNewFlow: true }))).toEqual({ course: NO_COURSE, opensRound: false, isAfresh: true })
+})
+
 test('a flow that names no round has none', () => {
-  expect(courseAfter(NO_COURSE, call({ hasTasks: true, hasPlan: true }))).toEqual({ course: { rounds: [] }, opensRound: false, isAfresh: false })
+  expect(courseAfter(NO_COURSE, call({ open: WORK, board: WORK }))).toEqual({ course: { rounds: [] }, opensRound: false, isAfresh: false })
 })
 
 test('the first name in a flow with no tasks yet is round 1', () => {
-  expect(courseAfter(NO_COURSE, call({ round: 'Forms', hasTasks: true }))).toEqual({ course: { rounds: [{ name: 'Forms', openedAt: 50 }] }, opensRound: true, isAfresh: false })
+  expect(courseAfter(NO_COURSE, call({ round: 'Forms', open: WORK }))).toEqual({ course: { rounds: [{ name: 'Forms', openedAt: 50 }] }, opensRound: true, isAfresh: false })
 })
 
 test('the first name in a flow that has tasks is round 2, after one with no name', () => {
-  expect(courseAfter(NO_COURSE, call({ round: 'Forms', hasPlan: true })).course.rounds).toEqual([{ openedAt: 0 }, { name: 'Forms', openedAt: 50 }])
+  expect(courseAfter(NO_COURSE, call({ round: 'Forms', board: WORK })).course.rounds).toEqual([{ openedAt: 0 }, { name: 'Forms', openedAt: 50 }])
 })
 
 test('the name under way in another case and spacing is the same round', () => {
@@ -60,16 +108,16 @@ test('the end is remembered once: closing the flow again does not move it', () =
 })
 
 test('a call with no work after the end leaves it where it was', () => {
-  expect(courseAfter(OVER, call({ at: 90, hasPlan: true }))).toEqual({ course: OVER, opensRound: false, isAfresh: false })
+  expect(courseAfter(OVER, call({ at: 90, board: WORK }))).toEqual({ course: OVER, opensRound: false, isAfresh: false })
 })
 
 test('a new flow has no rounds and no end', () => {
-  expect(courseAfter(OVER, call({ isNewFlow: true, hasPlan: true }))).toEqual({ course: { rounds: [] }, opensRound: false, isAfresh: true })
-  expect(courseAfter(OVER, call({ isNewFlow: true, hasPlan: true, round: 'Forms' })).course).toEqual({ rounds: [{ name: 'Forms', openedAt: 50 }] })
+  expect(courseAfter(OVER, call({ isNewFlow: true, board: WORK }))).toEqual({ course: { rounds: [] }, opensRound: false, isAfresh: true })
+  expect(courseAfter(OVER, call({ isNewFlow: true, board: WORK, round: 'Forms' })).course).toEqual({ rounds: [{ name: 'Forms', openedAt: 50 }] })
 })
 
 test('tasks sent after the end, with no title, begin afresh', () => {
-  expect(courseAfter(OVER, call({ hasTasks: true, hasPlan: true }))).toEqual({ course: { rounds: [] }, opensRound: false, isAfresh: true })
+  expect(courseAfter(OVER, call({ open: WORK, board: WORK }))).toEqual({ course: { rounds: [] }, opensRound: false, isAfresh: true })
 })
 
 test('the money is kept as the flow started and as it was finished, until another starts', () => {
@@ -81,7 +129,7 @@ test('the money is kept as the flow started and as it was finished, until anothe
   const last = { sessionUsd: 90, workersUsd: 5 }
   expect(courseAfter(closed, call({ isFinished: true, spent: last })).course.spentAtEnd).toEqual(later)
   // Taken up again: the $26 its orchestrator had cost stay, the $50 spent since do not count.
-  const again = courseAfter(closed, call({ hasTasks: true, spent: last })).course
+  const again = courseAfter(closed, call({ open: WORK, spent: last })).course
   expect(again).toEqual({ rounds: [], spentBefore: { sessionUsd: 64, workersUsd: 5 } })
   expect(courseAfter(closed, call({ isNewFlow: true })).course).toEqual({ rounds: [] })
 })

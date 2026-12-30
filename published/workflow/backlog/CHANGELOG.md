@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.17.2] - 2026-12-30
+- The launcher works when several runs start at once on a new version and mends a half-made download; look for the proof of a pending check yourself
+
+
 ## [1.17.1] - 2026-12-29
 - The dashboard pane finds the register when the session is in a subfolder: it goes up to the nearest project with one, never out of the git work tree.
 

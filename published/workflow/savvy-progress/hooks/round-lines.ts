@@ -75,7 +75,7 @@ export const NO_LINES: FlowLines = { lines: [] }
 export const OUTSIDE = 'outside'
 
 /** `52m`, `1h`, `1h 08m`; nothing under a minute. */
-const atWork = (ms: number): string => {
+export const shortTime = (ms: number): string => {
   const minutes = Math.floor(ms / MINUTE_MS)
   const [hours, rest] = [Math.floor(minutes / 60), minutes % 60]
   if (!hours) return minutes ? `${minutes}m` : ''
@@ -99,7 +99,7 @@ export const linesOf = ({ rounds, outside }: RoundsView<CircuitTask, CircuitRun>
     const { number, name, state, isUnderWay, tasks, tasksDone, runs } = round
     const count = !tasks.length ? '' : isUnderWay || state === 'underWay' ? words.tasksDone(tasksDone, tasks.length) : words.tasks(tasks.length)
     return {
-      ...stateOf(`round:${number}`, number === rounds.length), title: words.round(number, name), figures: [count, atWork(round.ms)].filter(Boolean),
+      ...stateOf(`round:${number}`, number === rounds.length), title: words.round(number, name), figures: [count, shortTime(round.ms)].filter(Boolean),
       labels: { open: words.press(true, number, name), close: words.press(false, number, name) },
       ...(runs.length ? { mark: state } : {}), isUnderWay, isOutside: false, openedAt: course.rounds[number - 1]?.openedAt, tasks, runs,
     }

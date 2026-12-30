@@ -530,3 +530,38 @@ test('where there is no room for all three the model stays as it is and the size
   expect(sizedCard('M', 240, wordy).source).toBe(sizedCard(undefined, 240, wordy).source)
   expect(textsOf(sizedCard('M', 430, wordy).source)).toEqual(expect.arrayContaining(['3 · codex-terra · M', 'Codex · Terra 6.1 · medium']))
 })
+
+// ---------------------------------------------------------------------------
+// The user's yes.
+
+const VIOLET = '#b79cff'
+// Orders asks for a yes, Export waits for it and Guide for Export.
+const ASKING = [{ ...task('Orders'), asks: true as const }, task('Export', [1]), task('Guide', [2])]
+const DELIVERED = run('a', 'Orders', done(-20, -10))
+const AFTER_YES = { en: { wide: '15 min after your yes', narrow: 'yes + 15 min', redo: '30 min after your yes' }, it: { wide: '15 min dopo il tuo sì', narrow: 'sì + 15 min', redo: '30 min dopo il tuo sì' } }
+
+for (const lang of ['en', 'it'] as const) for (const W of WIDTHS) test(`${lang} at ${W} px: what waits for a yes has no time of the clock, only how long after it`, () => {
+  // The yes can come now: Export 08:05-08:15.
+  const source = sourceOf({ tasks: ASKING, runs: [DELIVERED], trailOf: () => undefined }, W, LOOKS[lang])
+  const said = AFTER_YES[lang][W < 300 ? 'narrow' : 'wide']
+  expect(labelsOf(source).filter(l => l.fill === VIOLET).map(l => l.text)).toEqual([said])
+  expect(source.match(new RegExp(`fill="${VIOLET}"[^>]*stroke-dasharray`, 'g'))).toHaveLength(1)
+  expect(textsOf(source).filter(t => /08:[^0]|08:0[^0]/.test(t))).toEqual([])
+  // Also hours long, and beside what else holds the next task back.
+  const others = [...ASKING, task('Check', [1, 2, 3])]
+  for (const minutes of [10, 125, 700]) expect(troubles(sourceOf({ tasks: others, runs: [DELIVERED], durations: { careful: [minutes * MIN] }, trailOf: () => undefined }, W, LOOKS[lang]), W)).toEqual([])
+})
+
+for (const lang of ['en', 'it'] as const) test(`${lang}: a failed task to do again after a yes says so in its own lane`, () => {
+  // Export 08:05-08:15, then Guide 08:20-08:30.
+  const source = sourceOf({ worker: 'b', tasks: ASKING, runs: [DELIVERED, run('b', 'Guide', { ...done(-9, -5), state: 'failed' })], trailOf: () => undefined }, 430, LOOKS[lang])
+  expect(labelsOf(source).filter(l => l.fill === VIOLET).map(l => l.text)).toEqual([AFTER_YES[lang].redo])
+  expect(source.match(new RegExp(`fill="${VIOLET}"[^>]*stroke-dasharray`, 'g'))).toHaveLength(1)
+  expect(textsOf(source).filter(t => t.includes('08:30'))).toEqual([])
+})
+
+test('a plan with no yes keeps its times and has nothing violet', () => {
+  const source = sourceOf({ tasks: PLAN.map(t => ({ ...t })), trailOf: () => undefined })
+  expect(textsOf(source).some(t => /^ends ~\d\d:\d\d/.test(t))).toBe(true)
+  expect(source).not.toContain(VIOLET)
+})

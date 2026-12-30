@@ -51,7 +51,8 @@ const runs = atom({ plugin: 'savvy-progress', key: 'runs' } as const, {})
 const recordedRuns = atom({ plugin: 'savvy-progress', key: 'recorded' } as const, { tasks: {}, codexUsd: {} })
 const past = atom({ plugin: 'savvy-progress', key: 'past' } as const, [])
 const lastPlan = atom({ plugin: 'savvy-progress', key: 'plan' } as const, [])
-const course = atom({ plugin: 'savvy-progress', key: 'course' } as const, NO_COURSE)
+const COURSE_STATE = { plugin: 'savvy-progress', key: 'course' } as const
+const course = atom(COURSE_STATE, NO_COURSE)
 const linePresses = atom({ plugin: 'savvy-progress', key: 'linePresses' } as const, [])
 const phasePress = atom({ plugin: 'savvy-progress', key: 'phasePress' } as const, null)
 const entryLog = atom({ plugin: 'savvy-progress', key: 'entry' } as const, null)
@@ -96,7 +97,7 @@ type ProgressInput = {
   done?: number
   phase?: Phase
   finished?: boolean
-  tasks?: { title?: string; tier?: string; after?: number[]; effort?: string; model?: string; agent?: string; check?: string; size?: string }[]
+  tasks?: { title?: string; tier?: string; after?: number[]; effort?: string; model?: string; agent?: string; check?: string; size?: string; asks?: unknown }[]
   clearFinished?: boolean
   round?: unknown
   entry?: unknown
@@ -210,6 +211,7 @@ const STRINGS = {
     ignoredFlow: 'ignored: only the main session reports the flow',
     ignoredEntry: 'entry ignored: its id must be like BKLG-012',
     movedTasks: (tasks: MovedTask[]) => `moved to this round with their runs: ${tasks.map(t => `"${t.title}" (from round ${t.number}${t.name ? `, ${t.name}` : ''})`).join(', ')}`,
+    roundFull: (number: number, accepted: number) => `Round ${number} was full (${accepted} accepted). Round ${number + 1} now holds the open tasks.`,
     ignoredSteps: 'ignored: only subagents report steps',
     noRow: (agentId: string) => `ignored: no panel row for agent ${agentId}`,
     closeCount: (done: number, total: number) =>
@@ -342,6 +344,7 @@ const STRINGS = {
     ignoredFlow: 'ignorato: solo la sessione principale riporta il flusso',
     ignoredEntry: 'entry ignorata: il suo id deve essere come BKLG-012',
     movedTasks: (tasks: MovedTask[]) => `spostati in questo giro con le loro esecuzioni: ${tasks.map(t => `"${t.title}" (dal giro ${t.number}${t.name ? `, ${t.name}` : ''})`).join(', ')}`,
+    roundFull: (number: number, accepted: number) => `Il giro ${number} era pieno (${accepted} accettati). Il giro ${number + 1} ora contiene i compiti aperti.`,
     ignoredSteps: 'ignorato: solo i sottoagenti riportano i passi',
     noRow: (agentId: string) => `ignorato: nessuna riga del pannello per l'agente ${agentId}`,
     closeCount: (done: number, total: number) =>
@@ -643,6 +646,7 @@ const cleanTasks = (tasks: ProgressInput['tasks']): PlannedTask[] | undefined =>
         ...(agent ? { agent } : {}),
         ...(check ? { check } : {}),
         ...(size ? { size } : {}),
+        ...(t.asks === true ? { asks: true } : {}),
       }
     })
 
@@ -2145,6 +2149,7 @@ const circuitTask = (p: PlannedTask, hints: ModelHints): CircuitTask => ({
   key: norm(p.title), title: p.title, after: p.after,
   tag: plannedName(p), color: colorOf(plannedTier(p)), model: plannedModel(p, hints), figure: plannedTier(p),
   ...(p.size ? { size: p.size } : {}),
+  ...(p.asks ? { asks: p.asks } : {}),
   ...(p.flowRound === undefined ? {} : { flowRound: p.flowRound }),
 })
 
@@ -2416,6 +2421,31 @@ const PAST_MAX = 200
 // delivery; the flow's own in state an earlier version saved, which holds no others.
 const boardTasks = (kept: PlannedTask[] | undefined, f: Flow | null): PlannedTask[] => (kept?.length ? kept : f?.tasks ?? [])
 
+// A task the call leaves out was accepted: what it asked the user has its yes.
+const accepted = ({ asks: _, ...task }: PlannedTask): PlannedTask => task
+
+// Match the atom updater's retry bound while rereading the board and runs on each conflict.
+const COURSE_WRITE_ATTEMPTS = 64
+
+const roundTask = ({ title, flowRound }: PlannedTask) => ({ key: norm(title), flowRound })
+
+async function advanceCourse($: EngineInterface, call: Pick<CourseCall, 'round' | 'at' | 'isNewFlow' | 'isFinished'>, sent: PlannedTask[]) {
+  const open = sent.map(roundTask)
+  const usage = await read($, usageReadings)
+  for (let attempt = 0; attempt < COURSE_WRITE_ATTEMPTS; attempt++) {
+    const held = await $.state.get(COURSE_STATE)
+    const plan = await read($, lastPlan)
+    const previous = await read($, flow)
+    const board = boardTasks(plan, previous).map(roundTask)
+    const rows = [...await read($, agents), ...await read($, past)]
+    const started = new Set(rows.map(a => norm(a.description)))
+    const step = courseAfter(held.value ?? NO_COURSE, { ...call, board, open, started, spent: flowSpendFrom(usage, rows) })
+    const wrote = await $.state.set(COURSE_STATE, step.course, { ifVersion: held.version })
+    if (wrote.isSet) return { step, previous, started }
+  }
+  throw new Error('The flow course changed on every write attempt.')
+}
+
 // The board plan once `sent` arrives. The orchestrator leaves out the tasks it has accepted and numbers the others from
 // 1 again, so a stored task missing from the call stays if it was `started` (the normalised titles that have a row), and
 // goes if it never was: that one was planned away. Stored tasks keep their place, new ones follow.
@@ -2442,7 +2472,7 @@ const mergedPlan = (stored: PlannedTask[], sent: PlannedTask[], started: Readonl
   return rows.flatMap(({ was, now }, i) => {
     const old = was === undefined ? undefined : stored[was]
     const latest = now === undefined ? undefined : sent[now]
-    const task = latest ?? old
+    const task = latest ?? (old && accepted(old))
     if (!task) return []
     // The call speaks for the links between the tasks it holds; those to a task it left out are the stored ones.
     const oldLinks = (old?.after ?? []).filter(n => !latest || !again.has(n - 1))
@@ -2939,7 +2969,7 @@ export const register: Register = (on, options) => {
           },
           round: {
             type: 'string',
-            description: 'Name, without a number, of the round `tasks` belong to: a new name closes the round before and opens this one; left out, the one under way.',
+            description: 'Name, with no number, of the round of `tasks`: a new one closes the round before; left out, the one under way. Once that is full the panel opens the next.',
           },
           tasks: {
             type: 'array',
@@ -2971,6 +3001,7 @@ export const register: Register = (on, options) => {
                   type: 'string',
                   description: "S, M, L or XL: how much work, not how hard (the tier), never a time. S: one place, known cause, one check. M: a few files, clear way, tests. L: several parts or rounds of proof. XL: still to be understood, split it. Start from its backlog entry's or phase's size, if any.",
                 },
+                asks: { type: 'boolean', description: 'True when its result goes to the user and what waits for it waits for their yes.' },
               },
               required: ['title', 'tier'],
             },
@@ -3137,7 +3168,6 @@ export const register: Register = (on, options) => {
     const isAnotherFlow = isNewFlow(prev, input) && input.title !== undefined
     const sent = cleanTasks(input.tasks) ?? []
     const rows = [...await read($, agents), ...await read($, past)]
-    const started = new Set(rows.map(a => norm(a.description)))
     const log = await read($, entryLog)
     await followSpend($, 0)
     const reading = log || input.entry !== undefined || await read($, entryPanel) ? await entryReading($, rows) : undefined
@@ -3151,24 +3181,25 @@ export const register: Register = (on, options) => {
       await pruneTrails($)
       await update($, recordedRuns, prev => ({ ...prev, tasks: {} }))
     }
-    const roundCall: CourseCall = { round: input.round, at: await $.clock.now(), isNewFlow: isAnotherFlow, isFinished: input.finished === true,
-      hasTasks: sent.length > 0, hasPlan: boardTasks(await read($, lastPlan), prev).length > 0,
-      spent: flowSpendFrom(await read($, usageReadings), [...await read($, agents), ...await read($, past)]) }
-    let step = courseAfter(NO_COURSE, roundCall)
+    const { step, previous, started } = await advanceCourse($, {
+      round: input.round, at: await $.clock.now(), isNewFlow: isAnotherFlow, isFinished: input.finished === true,
+    }, sent)
     let moved: MovedTask[] = []
-    // One right after the other, every read done, or a call that overlaps this one leaves them on different plans.
-    await update($, course, held => (step = courseAfter(held, roundCall)).course)
+    // Keep the writes together so overlapping calls apply the course to the flow and the board plan.
     if (step.isAfresh) {
       await update($, linePresses, () => [])
       await update($, phasePress, () => null)
     }
     await update($, flow, p => merge(p, input, step.opensRound))
-    if (step.isAfresh || sent.length) await update($, lastPlan, stored => {
+    // With the flow over, or an empty list sent, every task was accepted: nothing waits for the user any more.
+    const isAllAccepted = input.finished === true || input.tasks?.length === 0
+    if (step.isAfresh || sent.length || isAllAccepted) await update($, lastPlan, stored => {
       const { rounds } = step.course
-      const board = isAnotherFlow ? [] : boardTasks(stored, prev)
+      const board = isAnotherFlow ? [] : boardTasks(stored, previous)
       const kept = step.isAfresh ? board.map(({ flowRound: _, ...t }) => t) : board
-      moved = movedTasks(kept, sent, started, rounds)
-      return sent.length || isAnotherFlow ? mergedPlan(kept, rounds.length ? sent.map(t => ({ ...t, flowRound: rounds.length })) : sent, started) : kept
+      if (!step.fullRound) moved = movedTasks(kept, sent, started, rounds)
+      const latest = sent.length || isAnotherFlow ? mergedPlan(kept, rounds.length ? sent.map(t => ({ ...t, flowRound: rounds.length })) : sent, started) : kept
+      return isAllAccepted ? latest.map(accepted) : latest
     })
     if (input.clearFinished === true) await clearDone($)
     await syncRunning($)
@@ -3184,7 +3215,8 @@ export const register: Register = (on, options) => {
       }
     }
     const card = input.tasks ? routingCard(next) : undefined
-    return { result: [`ok: ${label(next ?? blank(), runningOf(await read($, agents)))}`, await budgetLines($), ...spent, ...(moved.length ? [tr().movedTasks(moved)] : []), ...(card ? [card] : [])].join('\n') }
+    const roundLine = step.fullRound ? tr().roundFull(step.fullRound.number, step.fullRound.accepted) : moved.length ? tr().movedTasks(moved) : undefined
+    return { result: [`ok: ${label(next ?? blank(), runningOf(await read($, agents)))}`, await budgetLines($), ...spent, ...(roundLine ? [roundLine] : []), ...(card ? [card] : [])].join('\n') }
   })
 
   // A worker's own progress: the call runs in the worker's loop, so agentId names it.

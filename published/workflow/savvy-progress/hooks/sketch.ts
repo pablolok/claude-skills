@@ -22,15 +22,21 @@ export const BOARD_COLOR = {
 export type TimeWords = {
   now: string; estimate: string; atWork: string; parked: string; cost: string; more: (count: number) => string
   ends: (time: string) => string; overdue: string
+  /** How long after the user's yes, for what waits for one. */
+  afterYes: (time: string) => string
+  /** The same for a narrow panel. */
+  afterYesShort: (time: string) => string
   /** The size in full: on the drawings it is its letters alone. */
   sized: (size: EntrySize) => string
 }
 
 export const TIME_WORDS: Readonly<Record<'en' | 'it', TimeWords>> = {
   en: { now: 'now', estimate: 'estimate', atWork: 'at work', parked: 'in background', cost: 'Cost', more: n => `and ${n} more`,
-    ends: time => `ends ~${time}`, overdue: 'longer than usual', sized: size => `Size ${size}` },
+    ends: time => `ends ~${time}`, overdue: 'longer than usual', sized: size => `Size ${size}`,
+    afterYes: time => `${time} after your yes`, afterYesShort: time => `yes + ${time}` },
   it: { now: 'adesso', estimate: 'stima', atWork: 'al lavoro', parked: 'in background', cost: 'Costo', more: n => `e altri ${n}`,
-    ends: time => `fine ~${time}`, overdue: 'più lungo del solito', sized: size => `Taglia ${size}` },
+    ends: time => `fine ~${time}`, overdue: 'più lungo del solito', sized: size => `Taglia ${size}`,
+    afterYes: time => `${time} dopo il tuo sì`, afterYesShort: time => `sì + ${time}` },
 }
 
 /** The figures with the CSS that moves them, and the time of day in the reader's own form. */
@@ -111,7 +117,8 @@ export const layStats = (stats: readonly Stat[], { x, right, y, colW }: StatBox)
   }
   const most = (right + 6 - x) * .6
   const rows = stats.map(([label, value], i) => {
-    const valueW = Math.min(steadyWidth(value, LISTED_VALUE), most)
+    // A long value takes what a short label leaves it.
+    const valueW = Math.min(steadyWidth(value, LISTED_VALUE), Math.max(most, right - x - widthOf(label, LABEL) - 7))
     const rowY = y - 3 + i * STAT_H
     return text(x, rowY, cut(label, right - x - valueW - 6, LABEL), LABEL) + text(right, rowY, cut(value, valueW, LISTED_VALUE), { ...LISTED_VALUE, end: 'end' })
   })
@@ -182,13 +189,28 @@ export const shownAt = (at: number, events: readonly number[]): number => {
 /** The same forecast clock for the whole plan and for each worker's card. */
 export const forecastAt = (runs: readonly CircuitRun[], at: number): number => shownAt(at, eventsOf(runs))
 
-export const endingOf = (slot: Slot | null | undefined, { words, clock }: { words: TimeWords; clock: SketchLook['clock'] }): string =>
-  slot?.isEstimate ? words.ends(clock(slot.to)) : ''
-
 export const lasted = (ms: number): string => {
   const minutes = Math.floor(Math.max(0, ms) / MINUTE_MS)
   if (minutes < 1) return '< 1 min'
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`
+}
+
+/** A drawing under this width says less, or says it in short. */
+export const NARROW = 300
+
+/** What waits for the user is in the color a phase has while it waits for them to verify it. */
+export const YES_COLOR = COLOR.verify
+
+/** How long after the user's yes a task ends; undefined when it waits for none. */
+export const afterYesOf = (slot: Slot | null | undefined): string | undefined => (slot?.yesAt === undefined ? undefined : lasted(slot.to - slot.yesAt))
+
+export const afterYesText = (time: string, W: number, words: TimeWords): string => (W < NARROW ? words.afterYesShort(time) : words.afterYes(time))
+
+/** When a task ends, as an estimate: a time, or how long after the user's yes when it waits for one. */
+export const endingOf = (slot: Slot | null | undefined, W: number, { words, clock }: { words: TimeWords; clock: SketchLook['clock'] }): string => {
+  if (!slot?.isEstimate) return ''
+  const afterYes = afterYesOf(slot)
+  return afterYes === undefined ? words.ends(clock(slot.to)) : afterYesText(afterYes, W, words)
 }
 
 // ---------------------------------------------------------------------------

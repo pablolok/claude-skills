@@ -11,7 +11,7 @@
       "name": "backlog",
       "source": "./published/workflow/backlog",
       "description": "Manage a project's tracked work in BACKLOG.md — add, list, process, close; AND the entry point when STARTING work that needs a design doc (spec, plan, report) — open a BKLG entry first, unasked, so its doc folder is tracked and archived. Ships the doc gates, a GitHub Issues mirror and a local dashboard. Trigger on \"/backlog\", \"add to backlog\", \"metti nel backlog\", \"what's in the backlog\", \"backlog dashboard\", \"close BKLG-NNN\", or before creating a features/bugs/diagnostic/analysis folder.",
-      "version": "1.17.1",
+      "version": "1.17.2",
       "category": "workflow",
       "strict": true,
       "skills": [
@@ -133,7 +133,7 @@
       "name": "mermaid-diagrams",
       "source": "./published/workflow/mermaid-diagrams",
       "description": "Mermaid diagrams in the markdown docs of ANY project, so that they really RENDER in the VS Code preview and on GitHub. Use it before adding or changing a diagram in docs/ — layers, architecture, UML, sequence. Carries the rule for when to pre-render to SVG, the validator and the renderer behind one stable project command, the mechanism by which the preview leaves empty boxes with no error, and the dead ends already ruled out.",
-      "version": "1.1.4",
+      "version": "1.1.5",
       "category": "workflow",
       "strict": false,
       "skills": [
@@ -177,7 +177,7 @@
       "name": "savvy-flow",
       "source": "./published/workflow/savvy-flow",
       "description": "Orchestrated delivery flow. The session model plans, owns design, delegates every task to tiered worker subagents pinned to their own models (savvy-fable / heavy / careful / medium / light; savvy-codex-* for OpenAI models through the Codex CLI, when signed in) and adversarially reviews their output. Use when the user asks for savvy flow by name or runs /savvy-flow — never on your own initiative.",
-      "version": "2.11.1",
+      "version": "2.12.0",
       "category": "workflow",
       "strict": false,
       "skills": [
@@ -188,7 +188,7 @@
       "name": "savvy-progress",
       "source": "./published/workflow/savvy-progress",
       "description": "Progress bar above the prompt for /savvy-flow, plus an agents panel (/agents-info): running, finished and planned subagents with model, task progress, context, cost and time, the figures dressed for the holidays and seasons.",
-      "version": "1.43.0",
+      "version": "1.44.0",
       "category": "workflow",
       "strict": true
     },

@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.1.5] - 2026-12-30
+- The launcher works when several runs start at once, download and dependencies alike, and mends a half-made download
+
+
 ## [1.1.4] - 2026-12-15
 - Il punto e virgola nel testo di una nota o di un messaggio rompe il diagramma: misurato, con la correzione
 

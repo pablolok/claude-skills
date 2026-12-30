@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.12.0] - 2026-12-30
+- asks: true marks a task whose result needs the user's yes; the panel opens the next round when one is full
+
+
 ## [2.11.1] - 2026-12-30
 - the estimates line is each tier's record: a low share done in one round asks for a tier up
 

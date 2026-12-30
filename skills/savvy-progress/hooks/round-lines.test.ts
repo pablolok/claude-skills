@@ -516,13 +516,11 @@ test('the figures of the card and the sentence of the chain are for the whole pl
   expect([all!.find(t => t.startsWith('If ')), none!.find(t => t.startsWith('If '))]).toEqual([chain, chain])
 })
 
-test('in a flow with rounds the delivered tasks of an open one are never folded in one row, in a flow with none they still are', () => {
+test('the delivered tasks of an open round have a row each, and so have those of a flow with no rounds', () => {
   const many = Array.from({ length: 20 }, (_, i) => `Part ${i}`)
   const runs = many.map((title, i) => ran(`w${i}`, title, i, i + 5))
   expect(textsOf(ganttFrom({ rounds: [opened(0)], tasks: many.map(t => inRound(1, t)), runs }).source)).toEqual(expect.arrayContaining(many))
-  const folded = textsOf(ganttFrom({ tasks: many.map(t => task(t)), runs }).source)
-  expect(folded).toContain(GANTT_LOOK.words.folded(20))
-  expect(folded).not.toContain('Part 3')
+  expect(textsOf(ganttFrom({ tasks: many.map(t => task(t)), runs }).source)).toEqual(expect.arrayContaining(many))
 })
 
 test('too long, the Gantt cuts the rows of each open round and says how many, never a line nor its button', () => {

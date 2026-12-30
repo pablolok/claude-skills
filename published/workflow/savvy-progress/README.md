@@ -92,14 +92,21 @@ the mod needs.
   `9+` above nine. An empty search counts as a pass. The orchestrator on the circuit, or the Gantt button of the list,
   opens the plan over time: what is delivered, what is under way, an estimate of the rest, and the chain of tasks that decides when the
   plan ends. A press on a Gantt row opens its worker's card, and Back returns to where the press was. The Gantt row and
-  card lane show the same end for a task. On the worker's current lane the card also shows how much time is left.
+  card lane say the same of when a task ends. On the worker's current lane the card also shows how much time is left.
   Hover over a timeline stretch to see its kind, timing, file counts, or command outcomes, including red tests.
-  Estimates use past durations, the last ones of this flow counting more, and, once two steps are closed, the worker's
-  pace. Only as many tasks go on at once as the flow has been running, with its usual pause between two in the same
-  place, so the chain also holds a task that waits for a place alone. The header gives the likely end as a range, from
-  0.9 to 2 times the time left, and the exact time once all is delivered. With no past durations the Gantt shows the
-  order alone. A task that waits for no other says “ready to start” when it has a place now, “in line” when the places
-  are taken. The size of a task, where the plan gives one, stands beside its number in the Gantt and beside its tier in
+  Estimates use the mean of the past durations of a tier, the last ones of this flow counting more, and, once two steps
+  are closed, the worker's pace. Only as many tasks go on at once as the flow has been running, with its usual pause
+  between two in the same place, so the chain also holds a task that waits for a place alone. The header gives the likely
+  end as a range, from 0.7 to 1.8 times the time left, and the exact time once all is delivered. With no past durations the Gantt shows the
+  order alone. A task sent with `asks: true` has a result that goes to the user, and what waits for it waits for their
+  yes. Its row says “then your yes”, and “waits for your yes” once it is delivered. The rows after it, in violet, say how
+  long after the yes they end (“yes + 2 h” in a narrow panel), not at what time. The worker's card says the same, and so
+  does the header when the last task is one of them. The axis has times up to the last end that waits for no yes, or to
+  the present; past it only its lines. Work that needs no yes takes the free places first. The yes counts as given once a
+  task that waits for it has started, or once the plan is sent without the task that asks (an empty `tasks` means that
+  every one left was accepted). Every task has its row, however many there are; when a plan with no rounds is too long to draw, the
+  delivered ones are left out first. A task that waits for no other says “ready to start” when it has a place now, “in
+  line” when the places are taken. The size of a task, where the plan gives one, stands beside its number in the Gantt and beside its tier in
   the card; a narrow panel leaves it out before a time, and the alternative text has it in full. It moves the usual time
   of the tier with half its weight, from 0.5 to 2 times, once 15 finished tasks had a size and 5 of them that one. A
   running task past its usual duration without enough steps to measure its pace is marked “longer than
@@ -292,9 +299,11 @@ the mod needs.
   orchestrator to correct the command. The panel never runs the command itself.
   A long flow works in rounds: `round` names the one its `tasks` belong to, without a number. A new name closes the round
   before and opens this one; the name under way, in any case and spacing, is the same round, and the name of a closed one
-  opens another. Without `round`, tasks join the one under way. The tasks a flow had before its first `round` are round 1,
-  with no name. A call that opens a round with its tasks and gives no `total` gets `done` plus those tasks. A task sent
-  again in a later round moves there, and the answer says so when it already has runs. A flow that names no round has none.
+  opens another. The tasks a flow had before its first opening are round 1, with no name. A call that opens a round with
+  its tasks and gives no `total` gets `done` plus those tasks. A task sent again in a later round moves there with its runs,
+  and the answer lists those moves. A call that keeps the flow open and names no new round
+  opens the next one when the current round has at least 10 accepted tasks and the call sends at least 3 open tasks.
+  The new round keeps the current name, if any, and takes the open tasks. The progress answer says when this happens.
   After `finished: true`, a run that starts on no task of the plan is **outside the flow**: its cost, tokens and time are
   not in the panel's figures, unless nothing else ran. The orchestrator's own cost stops there too. A finished task taken up again is still the flow's. The time shown
   is the time with at least one worker at work, so a night between two days is not in it.

@@ -126,7 +126,8 @@ Committed but NOT yet verified. Remove a line the moment its check passes.
 - A check that can only pass **after a step the person owns** (a scanner that reads only the default branch, a
   deploy from it, a merge they decide) keeps its line and the entry open even when asked to close first: say so in
   the reply, report what can be measured now as a prediction, and close once the check passes.
-- Read on session resume and before closing any entry.
+- Read on session resume and before closing any entry. **Look for the proof yourself**: what already ran since (logs, records,
+  real use), else a small trial. Only a judgement waits for the person; say what was seen in use and what tests alone cover.
 
 ⚠️ Inside `BACKLOG.md` every mention of an entry other than its own heading is a citation — `[[BKLG-NNN]]`, or the
 bare id in a project that declares `"citation": "bare"`.

@@ -14,6 +14,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from launcher_fetch_checks import LauncherFetchChecks  # noqa: E402  pylint: disable=wrong-import-position
 from published_skill_checks import rules_text, unnamed_references  # noqa: E402  pylint: disable=wrong-import-position
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
@@ -150,6 +151,14 @@ class TestBootstrap(unittest.TestCase):
         pinned = re.search(r'^const VERSION = "([^"]+)";', text, re.M)
         self.assertIsNotNone(pinned)
         self.assertEqual(pinned.group(1), version, "bump VERSION in bootstrap/backlog-gate.mjs with the release")
+
+
+@unittest.skipUnless(shutil.which("node") and shutil.which("git"), "node and git are needed")
+class TestBootstrapFetch(LauncherFetchChecks, unittest.TestCase):
+    LAUNCHER = SOURCE / "bootstrap" / "backlog-gate.mjs"
+    PUBLISHED_PATH = "published/workflow/backlog"
+    ARGS = ("next-id",)
+    SCRIPT = "scripts/next-id.mjs"
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")

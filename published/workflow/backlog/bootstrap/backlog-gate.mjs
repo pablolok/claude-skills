@@ -18,16 +18,18 @@
  * The gate runs with CLAUDE_PROJECT_DIR set to this project, whatever the cwd.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The skill and the version this project uses: change it here to upgrade. */
 const SKILL = "backlog";
-const VERSION = "1.17.1";
+const VERSION = "1.17.2";
 const REPO_URL = "https://github.com/pablolok/claude-skills.git";
 const PUBLISHED_PATH = "published/workflow/backlog";
+/** What starts its messages. */
+const NAME = "backlog-gate";
 
 const projectRoot = () => {
   try {
@@ -47,6 +49,79 @@ const versionOf = (dir) => {
   }
 };
 
+// ---------------------------------------------------------------------------
+// The shared cache. This part is the same in every launcher of these skills.
+
+const TRIES = 10;
+const WAIT_MS = 200;
+const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, WAIT_MS);
+
+/** Best effort: what cannot be removed takes room in the cache and stops nothing. */
+const discard = (folder) => {
+  try {
+    rmSync(folder, { recursive: true, force: true });
+  } catch {
+    // Another program holds a file of it.
+  }
+};
+
+/** Take what an interrupted run left half made out of `place`, into `aside`. */
+function clearPlace(place, aside, isUsable) {
+  try {
+    mkdirSync(path.dirname(aside), { recursive: true });
+    renameSync(place, aside);
+    // Another run may have put a good one there just before: moved and not removed, it can go back.
+    if (isUsable(aside)) renameSync(aside, place);
+  } catch {
+    // Refused for a moment, or another run did it first: the next try sees which.
+  }
+}
+
+/** Rename `fresh` into `place`, or leave there the usable one another run was faster to put. False when neither can be. */
+function moveInto(place, fresh, own, isUsable) {
+  for (let tried = 0; tried < TRIES; tried += 1) {
+    if (isUsable(place)) return true;
+    try {
+      renameSync(fresh, place);
+      return true;
+    } catch {
+      // Something is there already, or Windows refuses while another program, an antivirus for one, reads the files.
+      if (existsSync(place) && !isUsable(place)) clearPlace(place, path.join(own, String(tried), path.basename(place)), isUsable);
+    }
+    pause();
+  }
+  return isUsable(place);
+}
+
+/** Have at `place`, in the cache, what `make(fresh)` prepares. Several runs can start at once on what none has yet: each
+ * prepares it in a folder of its own, then renames it into place. `make` answers what went wrong, "" when nothing did,
+ * and so does this. */
+function keepInCache(cache, place, isUsable, make) {
+  if (isUsable(place)) return "";
+  let own;
+  let problem;
+  try {
+    mkdirSync(cache, { recursive: true });
+    own = mkdtempSync(path.join(cache, `${SKILL}@${VERSION}-`));
+    const fresh = path.join(own, path.basename(place));
+    problem = make(fresh);
+    if (!problem && !moveInto(place, fresh, own, isUsable)) problem = `could not fill ${place}: another program may hold it. If it is there, remove it and run again.`;
+  } catch (error) {
+    problem = `cannot write in ${cache} (${error.code ?? error.message})`;
+  }
+  if (own) discard(own);
+  // What went wrong here may have gone well in another run.
+  return isUsable(place) ? "" : problem;
+}
+
+const stopOn = (problem) => {
+  if (!problem) return;
+  console.error(`${NAME}: ${problem}`);
+  process.exit(2);
+};
+
+// ---------------------------------------------------------------------------
+
 /** The skill's folder, fetching the pinned tag once when no local copy matches. */
 function skillDir(root) {
   if (process.env.BACKLOG_SKILL_DIR) return process.env.BACKLOG_SKILL_DIR;
@@ -55,14 +130,11 @@ function skillDir(root) {
   const tag = `${SKILL}@${VERSION}`;
   const cache = process.env.CLAUDE_SKILLS_CACHE || path.join(homedir(), ".cache", "claude-skills");
   const clone = path.join(cache, tag);
-  if (!existsSync(path.join(clone, PUBLISHED_PATH, "scripts"))) {
-    mkdirSync(cache, { recursive: true });
-    const r = spawnSync("git", ["-c", "advice.detachedHead=false", "clone", "-q", "--depth", "1", "--branch", tag, REPO_URL, clone], { stdio: "inherit" });
-    if (r.status !== 0) {
-      console.error(`backlog-gate: could not fetch ${tag} from ${REPO_URL} (offline? set BACKLOG_SKILL_DIR).`);
-      process.exit(2);
-    }
-  }
+  const isUsable = (folder) => existsSync(path.join(folder, PUBLISHED_PATH, "scripts"));
+  stopOn(keepInCache(cache, clone, isUsable, (fresh) => {
+    const r = spawnSync("git", ["-c", "advice.detachedHead=false", "clone", "-q", "--depth", "1", "--branch", tag, REPO_URL, fresh], { stdio: "inherit" });
+    return r.status === 0 ? "" : `could not fetch ${tag} from ${REPO_URL} (offline? set BACKLOG_SKILL_DIR).`;
+  }));
   return path.join(clone, PUBLISHED_PATH);
 }
 

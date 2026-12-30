@@ -17,6 +17,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from launcher_fetch_checks import LauncherFetchChecks, packed_module, write  # noqa: E402  pylint: disable=wrong-import-position
 from published_skill_checks import PublishedSkillChecks  # noqa: E402  pylint: disable=wrong-import-position
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
@@ -31,6 +32,8 @@ STUB_SCRIPT = (
     'args: process.argv.slice(2), cwd: process.cwd() }));\nprocess.exit(7);\n'
 )
 INSTALL_LINE = "installing the skill's dependencies"
+#: What the skill's scripts import.
+MODULES = ("mermaid", "jsdom")
 
 
 def _pinned_version() -> str:
@@ -50,6 +53,12 @@ def _write(path: pathlib.Path, text: str) -> None:
 def _stub_skill(folder: pathlib.Path) -> None:
     for script in ("check-mermaid.mjs", "render-svg.mjs"):
         _write(folder / script, STUB_SCRIPT)
+
+
+def _stub_dependencies(folder: pathlib.Path, packed: pathlib.Path) -> None:
+    """The skill's package.json, with stand-ins that install offline and quickly."""
+    dependencies = {name: packed_module(packed, name) for name in MODULES}
+    _write(folder / "package.json", json.dumps({"name": "stub-skill", "private": True, "dependencies": dependencies}))
 
 
 def _fake_module(project: pathlib.Path, name: str) -> None:
@@ -123,8 +132,7 @@ class TestLauncher(unittest.TestCase):
     def _cached_clone(self) -> pathlib.Path:
         folder = self.cache / f"mermaid-diagrams@{_pinned_version()}" / PUBLISHED_PATH
         _stub_skill(folder)
-        # No dependencies: an install here is offline and quick, and leaves mermaid unresolved.
-        _write(folder / "package.json", json.dumps({"name": "stub-skill", "private": True}))
+        _stub_dependencies(folder, self.tmp / "packed")
         return folder
 
     @unittest.skipUnless(shutil.which("bun") or shutil.which("npm"), "bun or npm is needed")
@@ -136,7 +144,7 @@ class TestLauncher(unittest.TestCase):
 
     def test_a_project_that_has_the_deps_never_installs(self) -> None:
         self._cached_clone()
-        for name in ("mermaid", "jsdom"):
+        for name in MODULES:
             _fake_module(self.project, name)
         result = self._launch("check", "a.md")
         self._ran(result)
@@ -150,6 +158,57 @@ class TestLauncher(unittest.TestCase):
         self.assertNotIn(INSTALL_LINE, result.stdout)
 
 
+class MermaidFetchChecks(LauncherFetchChecks):
+    LAUNCHER = SOURCE / "bootstrap" / "mermaid.mjs"
+    PUBLISHED_PATH = str(PUBLISHED_PATH)
+    ARGS = ("check", "a.md")
+    SCRIPT = "check-mermaid.mjs"
+
+
+@unittest.skipUnless(shutil.which("node") and shutil.which("git"), "node and git are needed")
+class TestLauncherFetch(MermaidFetchChecks, unittest.TestCase):
+    """The download, in a project that has the modules."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for name in MODULES:
+            _fake_module(self.project, name)
+
+
+@unittest.skipUnless(shutil.which("node") and shutil.which("git") and (shutil.which("bun") or shutil.which("npm")),
+                     "node, git, and bun or npm are needed")
+class TestLauncherInstall(MermaidFetchChecks, unittest.TestCase):
+    """The same in a project without them, where each run also installs what the skill's scripts import."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        _stub_dependencies(self.skill, self.tmp / "packed")
+        imports = "".join(f'import "{name}";\n' for name in MODULES)
+        write(self.skill / self.SCRIPT, imports + (self.skill / self.SCRIPT).read_text(encoding="utf-8"))
+        self.cached = self.cache / self.tag / self.PUBLISHED_PATH
+
+    def _cache_without_modules(self) -> None:
+        shutil.copytree(self.skill, self.cached)
+
+    def test_runs_that_start_at_once_on_a_download_without_the_modules_all_work(self) -> None:
+        self._cache_without_modules()
+        self.assert_all_ran(self.run_at_once())
+
+    def test_modules_left_half_installed_are_replaced(self) -> None:
+        self._cache_without_modules()
+        write(self.cached / "node_modules" / "mermaid" / "package.json", '{"name": "mermaid", "main": "index.js"}')
+        self.assert_all_ran(self.run_at_once())
+
+    def test_a_failed_install_stops_the_run_and_leaves_nothing(self) -> None:
+        self._cache_without_modules()
+        shutil.rmtree(self.tmp / "packed")
+        code, _, errors = self.run_at_once(1)[0]
+        self.assertEqual(code, 2, errors)
+        self.assertIn("install failed", errors)
+        self.assertEqual([entry.name for entry in self.cache.iterdir()], [self.tag])
+        self.assertFalse((self.cached / "node_modules").exists())
+
+
 def _deps_root() -> typing.Optional[pathlib.Path]:
     """A folder whose node_modules has mermaid and jsdom: MERMAID_DEPS_DIR, else a copy already on this machine."""
     cache = pathlib.Path(os.environ.get("CLAUDE_SKILLS_CACHE") or pathlib.Path.home() / ".cache" / "claude-skills")
@@ -157,7 +216,7 @@ def _deps_root() -> typing.Optional[pathlib.Path]:
                   *sorted(cache.glob(f"mermaid-diagrams@*/{PUBLISHED_PATH}"), reverse=True)]
     for candidate in candidates:
         if candidate and all((pathlib.Path(candidate) / "node_modules" / name / "package.json").is_file()
-                             for name in ("mermaid", "jsdom")):
+                             for name in MODULES):
             return pathlib.Path(candidate)
     return None
 

@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { boardOf } from './circuit'
 import type { CircuitRun, CircuitTask, CircuitWords } from './circuit'
 import { linksOf } from './crew'
-import { endRange, forecast } from './forecast'
+import { endRange, forecast, roundLeft } from './forecast'
 import type { SizeDurations } from './forecast'
 
 const MIN = 60_000
@@ -12,7 +12,8 @@ const FACE = { tag: 'careful', color: '#BA7517', model: 'Opus 5.5 · high', figu
 const task = (title: string, after: number[] = [], figure = 'careful'): CircuitTask => ({ ...FACE, figure, key: title.toLowerCase(), title, after })
 const run = (title: string, over: Partial<CircuitRun> = {}): CircuitRun => ({
   ...FACE, key: title.toLowerCase(), title, worker: title, isLive: true, state: 'running', startedAt: AT - 4 * MIN, round: 1, note: '', count: '', progress: null, ...over })
-const TIMES = { careful: [30 * MIN, 10 * MIN, 11 * MIN], light: [2 * MIN, 4 * MIN] }
+// Eleven and three minutes on average.
+const TIMES = { careful: [30 * MIN, 1 * MIN, 2 * MIN], light: [2 * MIN, 4 * MIN] }
 
 /** A run of the flow that is over, on no task of the plans here: it only says how the flow runs. */
 const past = (title: string, from: number, to: number) => run(title, { state: 'done', isLive: false, startedAt: AT + from * MIN, endedAt: AT + to * MIN })
@@ -22,14 +23,13 @@ const minutes = (tasks: CircuitTask[], runs: CircuitRun[], durations: Record<str
   return { slots: slots.map(s => s && [(s.from - AT) / MIN, (s.to - AT) / MIN, s.isEstimate]), chain, end: end === null ? null : (end - AT) / MIN }
 }
 
-test('a task not started takes the median of its tier: the middle one, or between the middle two', () => {
+test('a task not started takes the mean of its tier, which a long task weighs on', () => {
   expect(minutes([task('A')], []).slots).toEqual([[5, 16, true]])
   expect(minutes([task('B', [], 'light')], []).slots).toEqual([[5, 8, true]])
 })
 
-test('a tier with no past takes the median of every tier', () => {
-  // 2, 4, 10, 11, 30
-  expect(minutes([task('A', [], 'heavy')], []).slots).toEqual([[5, 15, true]])
+test('a tier with no past takes the mean of every tier', () => {
+  expect(minutes([task('A', [], 'heavy')], []).slots).toEqual([[5, 12.8, true]])
   expect(minutes([task('A', [], 'light')], [], { careful: [8 * MIN], light: [] }).slots).toEqual([[5, 13, true]])
 })
 
@@ -51,7 +51,7 @@ test('a task whose tasks are all delivered starts from now, not from when they e
   expect(slots[1]).toEqual([5, 16, true])
 })
 
-test('what is left of a running task is the median less the time spent, with fewer than two steps closed', () => {
+test('what is left of a running task is the usual time less the time spent, with fewer than two steps closed', () => {
   for (const count of ['', '1/8', '0/0', 'a note']) expect(minutes([task('A')], [run('A', { count })]).slots).toEqual([[-4, 7, true]])
 })
 
@@ -60,14 +60,14 @@ test('with two steps closed the pace of the steps tells what is left', () => {
   expect(minutes([task('A')], [run('A', { count: '2/5' })]).slots).toEqual([[-4, 6, true]])
 })
 
-test('with every step closed a tenth of the median is still to come', () => {
+test('with every step closed a tenth of the usual time is still to come', () => {
   expect(minutes([task('A')], [run('A', { count: '5/5' })]).slots).toEqual([[-4, 1.1, true]])
 })
 
-test('the end of a late worker is where the past ones that took longer ended, and stays there as time goes by', () => {
+test('the end of a late worker is the mean of the past ones that took longer, and stays there as time goes by', () => {
   const [plan, runs] = [[task('A')], [run('A', { startedAt: AT - 20 * MIN })]]
-  const times = { careful: [10 * MIN, 11 * MIN, 12 * MIN, 30 * MIN, 50 * MIN] }
-  // Of 30 and 50 minutes, 40 from its start.
+  const times = { careful: [10 * MIN, 11 * MIN, 30 * MIN, 30 * MIN, 60 * MIN] }
+  // Of 30, 30 and 60 minutes, 40 from its start.
   expect([0, 4, 8].map(later => (forecast(plan, runs, times, AT + later * MIN).end! - AT) / MIN)).toEqual([20, 20, 20])
 })
 
@@ -76,8 +76,9 @@ test('a worker later than all the past ones but one has half of its time again t
 })
 
 test('a task of this flow, whatever it counts for, is one past task to a late worker', () => {
-  const { slots } = minutes([task('A')], [run('A', { startedAt: AT - 20 * MIN })], { careful: [10, 10, 10, 10].map(m => m * MIN) }, { careful: [60 * MIN] })
-  expect(slots).toEqual([[-20, 10, true]])
+  const { slots } = minutes([task('A')], [run('A', { startedAt: AT - 30 * MIN })], { careful: Array.from({ length: 10 }, () => 10 * MIN) }, { careful: [60 * MIN] })
+  // The usual is 280 / 13, about 21.5. One past task alone took longer: half of the 30 again. Counted three times it would be 30 more.
+  expect(slots).toEqual([[-30, 15, true]])
 })
 
 test('a single past task still says when a worker that is not late ends', () => {
@@ -92,11 +93,11 @@ test('a late worker alone is marked, and the plan keeps its end', () => {
 })
 
 test('the last tasks of this flow outweigh those of other work', () => {
-  const others = { careful: [10, 10, 10, 10, 10].map(m => m * MIN) }
-  expect(minutes([task('A')], [], others, { careful: [40 * MIN, 40 * MIN] }).slots).toEqual([[5, 45, true]])
-  // Without the weight of the last eight the nine before them would be the most.
-  const long = [...Array.from({ length: 9 }, () => 10 * MIN), ...Array.from({ length: 8 }, () => 40 * MIN)]
-  expect(minutes([task('A')], [], {}, { careful: long }).slots).toEqual([[5, 45, true]])
+  const others = { careful: [10, 10, 10, 10, 10, 10].map(m => m * MIN) }
+  expect(minutes([task('A')], [], others, { careful: [40 * MIN, 40 * MIN] }).slots).toEqual([[5, 30, true]])
+  // Without the weight of the last eight it would be 17.5.
+  const long = [...Array.from({ length: 24 }, () => 10 * MIN), ...Array.from({ length: 8 }, () => 40 * MIN)]
+  expect(minutes([task('A')], [], {}, { careful: long }).slots).toEqual([[5, 30, true]])
 })
 
 test('the usual duration is still on time and a usable pace can forecast beyond it', () => {
@@ -208,10 +209,10 @@ for (const [name, runs, starts] of [
 })
 
 for (const [name, left, range] of [
-  ['to five minutes when it is near', 62, [55, 125]],
-  ['to the half hour from three hours on', 200, [170, 410]],
-  ['to five minutes just under three hours', 179, [160, 360]],
-] as const) test(`the likely end goes from 0.9 to 2 times what is left, rounded ${name}`, () => {
+  ['to five minutes when it is near', 62, [45, 110]],
+  ['to the half hour from three hours on', 200, [140, 350]],
+  ['to five minutes just under three hours', 179, [125, 320]],
+] as const) test(`the likely end goes from 0.7 to 1.8 times what is left, rounded ${name}`, () => {
   const { from, to } = endRange(AT + left * MIN, AT)
   expect([(from - AT) / MIN, (to - AT) / MIN]).toEqual([...range])
 })
@@ -265,4 +266,64 @@ test('a task is in line when a place, not a task, keeps it from starting', () =>
   const { slots } = forecast([task('A'), task('B'), task('C', [1])], [run('A')], TIMES, AT)
   expect(slots.map(s => s?.isInLine)).toEqual([undefined, true, true])
   expect(forecast([task('A'), task('B')], [], TIMES, AT).slots.map(s => s?.isInLine)).toEqual([undefined, true])
+})
+
+// ---------------------------------------------------------------------------
+// The user's yes.
+
+/** A task whose result needs one. */
+const asks = (title: string, after: number[] = []): CircuitTask => ({ ...task(title, after), asks: true })
+/** Start, end and yes of each task, in minutes from now. */
+const yesTimes = (tasks: CircuitTask[], runs: CircuitRun[]) =>
+  forecast(tasks, runs, TIMES, AT).slots.map(s => s && [s.from, s.to, s.yesAt].map(time => (time === undefined ? undefined : (time - AT) / MIN)))
+const DELIVERED = { state: 'done', startedAt: AT - 9 * MIN, endedAt: AT - 5 * MIN } as const
+
+test('what waits for a task that asks counts from the end of that task, also through others', () => {
+  expect(yesTimes([asks('A'), task('B', [1]), task('C', [2])], [run('A')])).toEqual([[-4, 7, undefined], [12, 23, 7], [28, 39, 7]])
+})
+
+test('once the task that asks is delivered the yes can come now', () => {
+  expect(yesTimes([asks('A'), task('B', [1])], [run('A', DELIVERED)])).toEqual([[-9, -5, undefined], [5, 16, 0]])
+})
+
+test('of two that ask in a row the last one counts', () => {
+  expect(yesTimes([asks('A'), asks('B', [1]), task('C', [2])], [run('A')])).toEqual([[-4, 7, undefined], [12, 23, 7], [28, 39, 23]])
+})
+
+test('of two that ask apart the one that ends last counts', () => {
+  // A ends at 7. B began a minute ago: the past ones that took longer, 30 and 2, have 16 on average, so it ends at 15.
+  expect(yesTimes([asks('A'), asks('B'), task('C', [1, 2])], [run('A'), run('B', { startedAt: AT - MIN })])[2]).toEqual([20, 31, 15])
+})
+
+test('a task that needs no yes takes the free place before one that does, whatever the plan\'s order', () => {
+  const plan = (first: CircuitTask) => [first, task('B', [1]), task('C', [1]), task('D'), task('E')]
+  const startsOf = (tasks: CircuitTask[]) => yesTimes(tasks, [run('A')]).slice(1).map(s => s?.[0])
+  expect(startsOf(plan(asks('A')))).toEqual([44, 60, 12, 28])
+  // With no mark the plan's order stands.
+  expect(startsOf(plan(task('A')))).toEqual([12, 28, 44, 60])
+})
+
+test('one that needs no yes goes first also when it can only start later', () => {
+  // A is delivered, so B could start now; D waits for C, in the only place there is.
+  expect(yesTimes([asks('A'), task('B', [1]), task('C'), task('D', [3])], [run('A', DELIVERED), run('C')])).toEqual([[-9, -5, undefined], [28, 39, 0], [-4, 7, undefined], [12, 23, undefined]])
+})
+
+for (const state of ['running', 'waiting', 'done', 'failed'] as const) test(`the yes was said once a task that waits for it has a run, ${state} too`, () => {
+  const { asking, slots } = forecast([asks('A'), task('B', [1]), task('C', [1])], [run('A', DELIVERED), run('B', { state, startedAt: AT - 2 * MIN, ...(state === 'done' || state === 'failed' ? { endedAt: AT - MIN } : {}) })], TIMES, AT)
+  expect(asking).toEqual([])
+  expect(slots.map(s => s?.yesAt)).toEqual([undefined, undefined, undefined])
+})
+
+test('a run of a task that waits for it through another does not answer it, and that one is not held by it any more', () => {
+  const { asking, slots } = forecast([asks('A'), task('B', [1]), task('C', [2]), task('D', [3])], [run('A', DELIVERED), run('C')], TIMES, AT)
+  expect(asking).toEqual([1])
+  expect(slots.map(s => s?.yesAt)).toEqual([undefined, AT, undefined, undefined])
+})
+
+test('with no times it is still known who asks', () => {
+  expect(forecast([asks('A'), task('B', [1]), task('C')], [], {}, AT)).toMatchObject({ asking: [1], slots: [null, null, null], end: null })
+})
+
+for (const [name, left, round] of [['to five minutes', 52, 50], ['never to nothing', 1, 5], ['to the half hour from three hours on', 417, 420]] as const) test(`the time after a yes is rounded as a range is: ${name}`, () => {
+  expect(roundLeft(left * MIN) / MIN).toBe(round)
 })

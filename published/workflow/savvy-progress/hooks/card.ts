@@ -9,7 +9,7 @@ import { forecast } from './forecast'
 import type { Durations, SizeDurations, Slot } from './forecast'
 import { nameOf, PHASE_NAME, smallStops } from './phases'
 import type { EntryPath } from './phases'
-import { COLOR, coversMarkup, cut, dashedBar, endingOf, entranceOf, eventsOf, forecastAt, isWithinLimit, joinPixels, lasted, MINUTE_MS, num, pill, pillWidth, rect, shownAt, text, tick, TIME_WORDS, widthOf, wrapped } from './sketch'
+import { afterYesOf, COLOR, coversMarkup, cut, dashedBar, endingOf, entranceOf, eventsOf, forecastAt, isWithinLimit, joinPixels, lasted, MINUTE_MS, num, pill, pillWidth, rect, shownAt, text, tick, TIME_WORDS, widthOf, wrapped, YES_COLOR } from './sketch'
 import type { Actors, Cover, Entrance, Layers, SketchLook, TextLook, TimeWords } from './sketch'
 import { FONT, plainText, xml } from './text'
 import { KIND_COLOR, timelineHover } from './timeline-popup'
@@ -600,7 +600,9 @@ const drawTimeline = ({ W, look, facts }: Sheet, above: number, trailOf: CardInp
     const w = Math.max(2, X(to) - X(from))
     return dashedBar(Math.min(X(from), x0 + room - w), y + BAR_Y, w, BAR_H, color)
   }
-  const ending = endingOf(estimate, look)
+  const ending = endingOf(estimate, W, look)
+  // What waits for the user's yes is violet, as in the Gantt.
+  const colorOf = (slot: Slot, other: string): string => (afterYesOf(slot) === undefined ? other : YES_COLOR)
   const currentEnd = estimate && isOpen(run) ? `${ending} · ${words.remaining(lasted(estimate.to - now))}` : ending
   // That it is late is said where the whole title stays beside it.
   const lateEnd = `${words.overdue} · ${currentEnd}`
@@ -615,21 +617,21 @@ const drawTimeline = ({ W, look, facts }: Sheet, above: number, trailOf: CardInp
     const label = current === run ? endBeside(lane.title) : ''
     const endW = label ? widthOf(label, LABEL) + 10 : 0
     body += (current.state === 'done' ? tick(x0 + 5, y + 11) : `<circle${isOpen(current) ? ' class="wc-now"' : ''} cx="${x0 + 5}" cy="${y + 11}" r="4" fill="${xml(toneOf(current))}"/>`)
-      + text(x0 + 16, y + 15, cut(lane.title, room - 16 - endW, LINE), LINE) + text(W - PAD, y + 15, label, { ...LABEL, end: 'end' }) + track(.25 + i * .2)
+      + text(x0 + 16, y + 15, cut(lane.title, room - 16 - endW, LINE), LINE) + text(W - PAD, y + 15, label, { ...LABEL, ...(estimate ? { fill: colorOf(estimate, LABEL.fill) } : {}), end: 'end' }) + track(.25 + i * .2)
       + runs.map(({ run, stretches }) => runBars(run, stretches, now, X, barY)).join('')
-      + (estimate && current === run ? foreseenBar(estimate.from, estimate.to, toneOf(run)) : '')
+      + (estimate && current === run ? foreseenBar(estimate.from, estimate.to, colorOf(estimate, toneOf(run))) : '')
       + laneLetters(lane.runs, X, x0 + room, y + BAR_Y + 2)
     y += LANE_H
   })
   nexts.forEach((next, i) => {
-    const label = endingOf(next.slot, look)
+    const label = endingOf(next.slot, W, look)
     const endW = label ? widthOf(label, LABEL) + 10 : 0
     const whyW = Math.min(widthOf(next.why, LABEL), (room - endW) * .5)
     const why = cut(next.why, whyW, LABEL)
     body += `<circle cx="${x0 + 5}" cy="${y + 11}" r="4.500" fill="none" stroke="${COLOR.quiet}" stroke-dasharray="2.500 2"/>`
       + text(x0 + 16, y + 15, cut(words.next(next.title), room - 16 - endW - (why ? whyW + 10 : 0), LINE), { ...LINE, fill: COLOR.soft })
-      + text(W - PAD - endW, y + 15, why, { ...LABEL, end: 'end' }) + text(W - PAD, y + 15, label, { ...LABEL, end: 'end' })
-    if (next.slot) body += track(1.1 + i * .1) + foreseenBar(next.slot.from, next.slot.to, COLOR.quiet)
+      + text(W - PAD - endW, y + 15, why, { ...LABEL, end: 'end' }) + text(W - PAD, y + 15, label, { ...LABEL, ...(next.slot ? { fill: colorOf(next.slot, LABEL.fill) } : {}), end: 'end' })
+    if (next.slot) body += track(1.1 + i * .1) + foreseenBar(next.slot.from, next.slot.to, colorOf(next.slot, COLOR.quiet))
     y += next.slot ? LANE_H : 20
   })
 
@@ -637,7 +639,9 @@ const drawTimeline = ({ W, look, facts }: Sheet, above: number, trailOf: CardInp
   if (isNowShown) body += `<path class="wc-present" d="${bars.map(top => `M${num(X(now))} ${num(top - 3)}v${BAR_H + 6}`).join('')}" stroke="#fff" stroke-width="1.500"/>`
   const small = { size: 10, fill: COLOR.quiet }
   const hasEnd = !isNowShown || foreseen > now
-  const last = hasEnd ? clock(end) : ''
+  // An end that waits for the yes has no time of the clock.
+  const isEndKnown = !slots.some(s => s && s.to === end && afterYesOf(s) !== undefined)
+  const last = hasEnd && isEndKnown ? clock(end) : ''
   const lastX = W - PAD - widthOf(last, small)
   let firstEnd = lastX - 6
   if (isNowShown) {

@@ -49,6 +49,8 @@ same.
 
 - `round` goes in the call that opens the round, with its `tasks`: two to four words that say what the round is for, with
   no number (the panel adds it). A later call in the same round may leave it out or repeat it.
+- With ten tasks accepted in a round and three or more open, the panel opens the next one by itself, under the same name,
+  and its answer says so. Go on as you were: a new name still opens a round of its own.
 - Keep the flow's `title` for every round: a new one starts a new flow and loses the rounds.
 - `total` and `done` stay the whole flow's: opening a round, `total` is the tasks accepted so far plus the new ones.
 - A task's title is never used twice in a flow, since runs and checks are matched by it: "Check the forms again" needs

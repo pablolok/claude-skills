@@ -24,6 +24,8 @@ export type CircuitTask = Face & {
   title: string
   after: number[]
   size?: Size
+  /** As in `PlannedTask`. */
+  asks?: true
   /** The number of the flow's round it is in, as in `PlannedTask`. */
   flowRound?: number
 }

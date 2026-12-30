@@ -13,8 +13,9 @@ export type Durations = Readonly<Record<string, readonly number[]>>
 export type SizeDurations = Readonly<Partial<Record<Size, readonly number[]>>>
 
 /** An estimated slot still has work left. `isLate`: its worker is past the usual time, with no steps that tell its pace.
- * `isInLine`: all it waits for is done before a place is free for it. */
-export type Slot = { from: number; to: number; isEstimate: boolean; isLate?: boolean; isInLine?: boolean }
+ * `isInLine`: all it waits for is done before a place is free for it. `yesAt`: it also waits for the user's yes, which
+ * nobody can foresee: its times are as if that came as soon as it can, which is then. */
+export type Slot = { from: number; to: number; isEstimate: boolean; isLate?: boolean; isInLine?: boolean; yesAt?: number }
 
 export type Forecast = {
   /** One per task; null when nothing tells how long it takes. */
@@ -24,6 +25,8 @@ export type Forecast = {
   chain: number[]
   /** The end of the last task, null while some task has no time. */
   end: number | null
+  /** The 1-based tasks whose result needs a yes the user has not said: it was said once a task that waits for one has a run. */
+  asking: number[]
 }
 
 // ---------------------------------------------------------------------------
@@ -43,10 +46,17 @@ const LEAST_LEFT = 0.1
 type PastTask = { ms: number; weight: number }
 type Past = { tasks: readonly PastTask[]; usual: number }
 
-const medianOf = (tasks: readonly PastTask[]): number | null => {
-  const sorted = tasks.flatMap(({ ms, weight }) => Array.from({ length: weight }, () => ms)).sort((a, b) => a - b)
+const medianOf = (times: readonly number[]): number | null => {
+  const sorted = [...times].sort((a, b) => a - b)
   const [low, high] = [sorted[Math.floor((sorted.length - 1) / 2)], sorted[Math.floor(sorted.length / 2)]]
   return low === undefined || high === undefined ? null : (low + high) / 2
+}
+
+/** The times of a plan are added up, and a few long tasks weigh on a sum: 1162 past tasks added up to 97% of what they took
+ * by the mean of their tiers, to 80% by the median, with the same error on one task. */
+const meanOf = (tasks: readonly PastTask[]): number | null => {
+  const weight = tasks.reduce((sum, t) => sum + t.weight, 0)
+  return weight ? tasks.reduce((sum, t) => sum + t.ms * t.weight, 0) / weight : null
 }
 
 const isTime = (ms: number): boolean => Number.isFinite(ms) && ms > 0
@@ -59,7 +69,7 @@ const pastBy = (others: Durations, own: Durations): ((tier: string) => Past | nu
       ...ours.map((ms, i) => ({ ms, weight: i >= ours.length - OWN_RECENT ? OWN_WEIGHT : 1 }))]
   }
   const pastOf = (tasks: PastTask[]): Past | null => {
-    const usual = medianOf(tasks)
+    const usual = meanOf(tasks)
     return usual === null ? null : { tasks, usual }
   }
   const ofAll = pastOf([...new Set([...Object.keys(others), ...Object.keys(own)])].flatMap(tasksOf))
@@ -84,11 +94,10 @@ const MOST_BY_SIZE = 2
 
 /** How much longer, or shorter, than the usual a task of a size takes. */
 const factorBy = (sized: SizeDurations): ((size: Size | undefined) => number) => {
-  const tasksIn = (times: readonly number[]): PastTask[] => times.filter(isTime).map(ms => ({ ms, weight: 1 }))
-  const all = tasksIn(Object.values(sized).flat())
+  const all = Object.values(sized).flat().filter(isTime)
   const middle = all.length < TASKS_SIZED ? null : medianOf(all)
   return size => {
-    const own = size ? tasksIn(sized[size] ?? []) : []
+    const own = size ? (sized[size] ?? []).filter(isTime) : []
     const median = own.length < TASKS_OF_SIZE ? null : medianOf(own)
     return middle === null || median === null ? 1 : Math.min(MOST_BY_SIZE, Math.max(LEAST_BY_SIZE, (median / middle) ** SIZE_WEIGHT))
   }
@@ -100,9 +109,9 @@ const stretched = ({ tasks, usual }: Past, factor: number): Past => ({ tasks: ta
 /** What is left of a task after `spent`, as the past ones that took longer had it. */
 const leftAfter = (spent: number, { tasks, usual }: Past): number => {
   const longer = tasks.filter(t => t.ms > spent)
-  const median = longer.length < LONGER_FOR_LATE ? null : medianOf(longer)
+  const whole = longer.length < LONGER_FOR_LATE ? null : meanOf(longer)
   // One not late yet has its usual time, even when the past is a single task.
-  return median === null ? Math.max(usual - spent, spent * LATE_SHARE) : median - spent
+  return whole === null ? Math.max(usual - spent, spent * LATE_SHARE) : whole - spent
 }
 
 const runningSlot = (run: CircuitRun, past: Past, at: number): Slot => {
@@ -148,11 +157,14 @@ const pauseBy = (rows: readonly CircuitRun[], places: number): ((usual: number) 
 
 /** Where one task at a time runs; `holder` is the last one in it, none when that is no task of the plan. */
 type Place = { freeAt: number; holder?: number }
+/** From when a task can start, but for a place, and the last yes of the user it has to have by then. */
+type Ready = { at: number; yesAt?: number }
 
 export const forecast = (tasks: CircuitTask[], runs: CircuitRun[], durations: Durations, at: number, ownDurations: Durations = {}, sizeDurations: SizeDurations = {}): Forecast => {
   const rows = inOrder(runs)
   const current = tasks.map(t => currentOf(rows.filter(r => r.key === t.key)))
   const links = linksOf(tasks).map(own => [...own].sort((a, b) => a - b))
+  const asking = tasks.flatMap((t, i) => (t.asks && !links.some((own, k) => current[k] && own.includes(i + 1)) ? [i + 1] : []))
   const pastOfTier = pastBy(durations, ownDurations)
   const factorOf = factorBy(sizeDurations)
   const pastOf = (tier: string, size: Size | undefined): Past | null => {
@@ -182,44 +194,49 @@ export const forecast = (tasks: CircuitTask[], runs: CircuitRun[], durations: Du
     return run && (isOpen(run) || run.state === 'done') ? [] : [i + 1]
   }))
   const heldBy = new Map<number, number>()
-  // When all that a task waits for has ended, once that is known.
-  const readyAt = new Map<number, number>()
-  const isReady = (n: number): number | undefined => {
-    const found = readyAt.get(n)
+  // When all that a task waits for has ended, and when the last yes among it can come, once that is known.
+  const readyWhen = new Map<number, Ready>()
+  const readyOf = (n: number): Ready | undefined => {
+    const found = readyWhen.get(n)
     if (found !== undefined) return found
-    let ready = at
+    const ready: Ready = { at }
     for (const link of links[n - 1] ?? []) {
       const before = slots[link - 1]
       if (!before) return undefined
-      ready = Math.max(ready, before.to)
+      ready.at = Math.max(ready.at, before.to)
+      const yesAt = asking.includes(link) ? before.to : before.yesAt
+      if (yesAt !== undefined) ready.yesAt = Math.max(ready.yesAt ?? at, yesAt)
     }
-    readyAt.set(n, ready)
+    readyWhen.set(n, ready)
     return ready
   }
 
   while (waiting.size) {
     const place = crew.reduce((first, p) => (p.freeAt < first.freeAt ? p : first))
-    let next: { n: number; opensAt: number; isInLine: boolean } | undefined
+    let next: { n: number; opensAt: number; isInLine: boolean; yesAt?: number } | undefined
     for (const n of waiting) {
-      const ready = isReady(n)
+      const ready = readyOf(n)
       if (ready === undefined) continue
-      const opensAt = Math.max(ready, place.freeAt)
-      if (!next || opensAt < next.opensAt) next = { n, opensAt, isInLine: place.freeAt > ready }
+      const opensAt = Math.max(ready.at, place.freeAt)
+      // What needs no yes never waits behind what does: nobody knows when one comes.
+      const needsYes = ready.yesAt !== undefined
+      const isFirst = !next || (needsYes === (next.yesAt !== undefined) ? opensAt < next.opensAt : !needsYes)
+      if (isFirst) next = { n, opensAt, isInLine: place.freeAt > ready.at, yesAt: ready.yesAt }
     }
     const past = next && pastOf(current[next.n - 1]?.figure ?? tasks[next.n - 1]?.figure ?? '', tasks[next.n - 1]?.size)
     if (!next || !past) break
-    const { n, opensAt, isInLine } = next
+    const { n, opensAt, isInLine, yesAt } = next
     const from = opensAt + pauseOf(past.usual)
     const holder = (links[n - 1] ?? []).find(k => slots[k - 1]?.isEstimate && slots[k - 1]?.to === opensAt) ?? (place.freeAt === opensAt ? place.holder : undefined)
     if (holder !== undefined) heldBy.set(n, holder)
-    slots[n - 1] = { from, to: from + past.usual, isEstimate: true, ...(isInLine ? { isInLine } : {}) }
+    slots[n - 1] = { from, to: from + past.usual, isEstimate: true, ...(isInLine ? { isInLine } : {}), ...(yesAt === undefined ? {} : { yesAt }) }
     place.freeAt = from + past.usual
     place.holder = n
     waiting.delete(n)
   }
 
   const times = slots.filter(s => s !== null)
-  if (!times.length || times.length < slots.length) return { slots, chain: [], end: null }
+  if (!times.length || times.length < slots.length) return { slots, chain: [], end: null, asking }
   const end = times.reduce((last, s) => Math.max(last, s.to), -Infinity)
   // Back from the task that ends last, each time to the one that held it.
   const chain: number[] = []
@@ -228,25 +245,30 @@ export const forecast = (tasks: CircuitTask[], runs: CircuitRun[], durations: Du
     chain.unshift(last)
     last = heldBy.get(last)
   }
-  return { slots, chain, end }
+  return { slots, chain, end, asking }
 }
 
 // ---------------------------------------------------------------------------
 // The end as a range.
 
-// Of 331 past plans half ended between these shares of the time the forecast gave.
-const SOONEST = 0.9
-const LATEST = 2
+// Of 91 past plans that were carried through, half ended between these shares of the time the forecast gave.
+const SOONEST = 0.7
+const LATEST = 1.8
 // Finer than this would promise more than the numbers hold.
 const NEAR = 3 * 60 * MINUTE_MS
 const NEAR_STEP = 5 * MINUTE_MS
 const FAR_STEP = 30 * MINUTE_MS
 
+const stepOf = (left: number): number => (left < NEAR ? NEAR_STEP : FAR_STEP)
+const roundedTo = (step: number, time: number): number => Math.round(time / step) * step
+
+/** How long something takes from a moment nobody knows, as round as the times of a range. */
+export const roundLeft = (left: number): number => Math.max(stepOf(left), roundedTo(stepOf(left), left))
+
 /** When the end foreseen at `at` is likely to come, in round times: never before now, never a single one. */
 export const endRange = (end: number, at: number): { from: number; to: number } => {
   const left = Math.max(0, end - at)
-  const step = left < NEAR ? NEAR_STEP : FAR_STEP
-  const rounded = (time: number): number => Math.round(time / step) * step
-  const from = Math.max(rounded(at + left * SOONEST), Math.ceil(at / step) * step)
-  return { from, to: Math.max(rounded(at + left * LATEST), from + step) }
+  const step = stepOf(left)
+  const from = Math.max(roundedTo(step, at + left * SOONEST), Math.ceil(at / step) * step)
+  return { from, to: Math.max(roundedTo(step, at + left * LATEST), from + step) }
 }

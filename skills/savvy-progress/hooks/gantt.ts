@@ -4,7 +4,7 @@
 import type { BacklogOverview, EntryBoard, PhasePress, Size } from '../types'
 import type { CircuitRun, CircuitTask, CircuitWords, RunState } from './circuit'
 import { currentOf, inOrder, isOpen, lettersOf, linksOf } from './crew'
-import { endRange, forecast } from './forecast'
+import { endRange, forecast, roundLeft } from './forecast'
 import type { Durations, Forecast, SizeDurations, Slot } from './forecast'
 import type { Money } from './money'
 import { MONEY_WORDS, moneySection } from './money-section'
@@ -13,9 +13,9 @@ import { ENTRY_WORDS, entryCard, FRAME, frameHeading, nameOf, nextList, overview
 import type { EntryWords } from './phases'
 import { phasePopup, phaseZones, POPUP_WORDS } from './phase-popup'
 import type { PopupWords } from './phase-popup'
-import { LINE_H, lineMarkup, lineZone } from './round-lines'
+import { LINE_H, lineMarkup, lineZone, shortTime } from './round-lines'
 import type { FlowLine } from './round-lines'
-import { COLOR, coversMarkup, cut, dashedBar, endingOf, entranceOf, forecastAt, HEADING, isWithinLimit, joinPixels, LABEL, lasted, layStats, MINUTE_MS, num, pill, pillWidth, rect, STAT_H, steadyWidth, text, tick, TIME_WORDS, widthOf, wrapped } from './sketch'
+import { afterYesOf, afterYesText, COLOR, coversMarkup, cut, dashedBar, endingOf, entranceOf, forecastAt, HEADING, isWithinLimit, joinPixels, LABEL, lasted, layStats, MINUTE_MS, NARROW, num, pill, pillWidth, rect, STAT_H, steadyWidth, text, TIME_WORDS, widthOf, wrapped, YES_COLOR } from './sketch'
 import type { Actors, Cover, Layers, SketchLook, Stat, TimeWords } from './sketch'
 import { SIZES } from './size'
 import { FONT, xml } from './text'
@@ -38,6 +38,10 @@ export type GanttWords = TimeWords & EntryWords & PopupWords & MoneyWords & {
   late: (first: string, chain: string) => string
   orderOnly: string
   empty: string
+  afterYesKey: string
+  /** Of a task whose result needs a yes: before it is delivered, and after. */
+  thenYes: string
+  waitsYes: string
 }
 
 /** The Gantt's own words; the rest are the circuit's. */
@@ -47,12 +51,14 @@ export const GANTT_WORDS: Readonly<Record<'en' | 'it', GanttWords>> = {
     redo: 'to do again', inLine: 'in line', finishedKey: 'done', busyKey: 'under way', notStartedKey: 'not started', decidesKey: 'decides when we finish',
     late: (first, chain) => `If ${first} is late, so is the end${chain ? `: ${chain}` : ''}`,
     orderOnly: 'No times yet, only the order: they come once a task is finished', empty: 'Nothing to show yet',
+    afterYesKey: 'after your yes', thenYes: 'then your yes', waitsYes: 'waits for your yes',
   },
   it: {
     ...TIME_WORDS.it, ...ENTRY_WORDS.it, ...POPUP_WORDS.it, ...MONEY_WORDS.it, overTime: 'Piano nel tempo', deliveredCount: 'Consegnati', planEnds: 'Fine del piano', ended: 'Finito alle',
     redo: 'da rifare', inLine: 'in coda', finishedKey: 'fatto', busyKey: 'in corso', notStartedKey: 'da iniziare', decidesKey: 'decide quando finiamo',
     late: (first, chain) => `Se il ${first} tarda, tarda anche la fine${chain ? `: ${chain}` : ''}`,
     orderOnly: 'Ancora nessun tempo, solo l\'ordine: arrivano quando un compito finisce', empty: 'Ancora niente da mostrare',
+    afterYesKey: 'dopo il tuo sì', thenYes: 'poi serve il tuo sì', waitsYes: 'aspetta il tuo sì',
   },
 }
 
@@ -98,6 +104,8 @@ type Row = {
   letter: string
   waitsFor: number[]
   isKey: boolean
+  /** Its result needs a yes the user has not said. */
+  isAsking: boolean
   real: Stretch[]
   next?: Slot
   /** For what ran outside the flow, which has no bars: when it did. */
@@ -105,13 +113,11 @@ type Row = {
 }
 /** The rows drawn under a line, none while it is folded. In a flow with no rounds its rows are under no line. */
 type Group = { line?: FlowLine; rows: Row[] }
-/** `own` is every row of the flow, `charted` the ones the times are for: those drawn, and the delivered ones `folded` in one.
+/** `own` is every row of the flow, `charted` the ones the times are for: those of the open groups.
  * `links` are those between tasks that are drawn, `atWork` how many of the flow's workers have work open. */
-type Plan = { groups: Group[]; own: Row[]; charted: Row[]; folded: Row[]; links: number[][]; seen: Forecast; isTimed: boolean; now: number; atWork: number }
+type Plan = { groups: Group[]; own: Row[]; charted: Row[]; links: number[][]; seen: Forecast; isTimed: boolean; now: number; atWork: number }
 type Detail = { hasFigures: boolean; hasWires: boolean; most: number }
 
-// More rows than this and the delivered ones become one, in a flow with no rounds.
-const ROWS_OPEN = 16
 const WHOLE: Detail = { hasFigures: true, hasWires: true, most: Infinity }
 // What goes first when the source is too long; the last one is short whatever the plan.
 const LESS: Detail[] = [
@@ -132,7 +138,6 @@ const OPEN: Field = { edge: EDGE, shift: 0, barsEnd: 14, textsEnd: 2, ground: CO
 const FRAMED: Field = { edge: 14, shift: 4, barsEnd: 20, textsEnd: 16, ...FRAME }
 // The times need these pixels where the panel is narrow.
 const FRAMED_NARROW: Field = { ...FRAMED, shift: 0, textsEnd: 12 }
-const NARROW = 300
 // Under the last line of all.
 const CLOSING_ROOM = 18
 const BAR_Y = 6
@@ -161,7 +166,7 @@ const planOf = ({ tasks, runs, durations, ownDurations, sizeDurations, lines = [
     const slot = seen.slots[i]
     return {
       id: `task:${i + 1}`, n: i + 1, size: task.size, title: task.title, figure: run?.figure ?? task.figure, color: run?.color ?? task.color, state: run?.state ?? 'planned', run,
-      letter: letters.get(run?.worker ?? '') ?? '', waitsFor: (links[i] ?? []).filter(n => !isDelivered(n)), isKey: seen.chain.includes(i + 1), real: stretches(own),
+      letter: letters.get(run?.worker ?? '') ?? '', waitsFor: (links[i] ?? []).filter(n => !isDelivered(n)), isKey: seen.chain.includes(i + 1), isAsking: seen.asking.includes(i + 1), real: stretches(own),
       ...(slot?.isEstimate ? { next: { ...slot, from: run && isOpen(run) ? now : slot.from } } : {}),
     }
   })
@@ -172,7 +177,7 @@ const planOf = ({ tasks, runs, durations, ownDurations, sizeDurations, lines = [
     for (const r of rows) if (!inPlan.has(r.key)) others.set(r.key, [...(others.get(r.key) ?? []), r])
     return [...others.values()].flatMap((own): Row[] => {
       const run = currentOf(own)
-      return run ? [{ id: `${place}:${run.key}`, title: run.title, figure: run.figure, color: run.color, state: run.state, run, letter: letters.get(run.worker) ?? '', waitsFor: [], isKey: false, real: stretches(own) }] : []
+      return run ? [{ id: `${place}:${run.key}`, title: run.title, figure: run.figure, color: run.color, state: run.state, run, letter: letters.get(run.worker) ?? '', waitsFor: [], isKey: false, isAsking: false, real: stretches(own) }] : []
     })
   }
   const rowOf = new Map(tasks.map((task, i) => [task, planned[i]]))
@@ -181,10 +186,9 @@ const planOf = ({ tasks, runs, durations, ownDurations, sizeDurations, lines = [
     ? rounds.map(line => ({ line, rows: [...line.tasks.flatMap(t => rowOf.get(t) ?? []), ...othersIn(line.runs, `outside:${line.key}`)] }))
     : [{ rows: [...planned, ...othersIn(ordered, 'outside')] }]
   const own = all.flatMap(g => g.rows)
-  const folded = !rounds.length && own.length > ROWS_OPEN ? own.filter(r => r.state === 'done') : []
   const isDrawn = ({ line }: Group): boolean => !line || line.isOpen
   const charted = all.filter(isDrawn).flatMap(g => g.rows)
-  const groups = all.map((g): Group => ({ ...g, rows: isDrawn(g) ? g.rows.filter(r => !folded.includes(r)) : [] }))
+  const groups = all.map((g): Group => ({ ...g, rows: isDrawn(g) ? g.rows : [] }))
   if (outsideLine) {
     // Its time goes by its own clock: the flow's is over.
     const until = forecastAt(outsideLine.runs, at)
@@ -192,7 +196,7 @@ const planOf = ({ tasks, runs, durations, ownDurations, sizeDurations, lines = [
       .map(r => ({ ...r, real: [], ...(r.run ? { took: stretch(r.run, until) } : {}) })) })
   }
   const numbers = new Set(charted.map(r => r.n))
-  return { groups, own, charted, folded, seen, now, atWork: new Set(ordered.filter(isOpen).map(r => r.worker)).size, isTimed: seen.slots.every(s => s !== null),
+  return { groups, own, charted, seen, now, atWork: new Set(ordered.filter(isOpen).map(r => r.worker)).size, isTimed: seen.slots.every(s => s !== null),
     links: links.map((own, i) => (numbers.has(i + 1) ? own.filter(n => numbers.has(n)) : [])) }
 }
 
@@ -207,24 +211,29 @@ type Places = {
   chartEnd: number
   end: number
 }
+/** The rows of a group there is room for, in the plan's order. Under no line the delivered ones are the first to go. */
+const shownOf = ({ line, rows }: Group, most: number): Row[] => {
+  if (line || rows.length <= most) return rows.slice(0, most)
+  const kept = new Set([...rows].sort((a, b) => Number(a.state === 'done') - Number(b.state === 'done')).slice(0, most))
+  return rows.filter(r => kept.has(r))
+}
+
 /** Where the lines and the rows go, one under another, their ground from `top` on. The open groups share the `most` rows there can be. */
-const placesOf = ({ groups, folded }: Plan, top: number, most: number): Places => {
+const placesOf = ({ groups }: Plan, top: number, most: number): Places => {
   const share = Math.floor(most / Math.max(1, groups.filter(g => g.rows.length).length))
   const places: Places = { rows: [], lines: [], cuts: [], chartEnd: top, end: top }
   let y = top
-  groups.forEach(({ line, rows }, i) => {
+  groups.forEach((group, i) => {
+    const { line, rows } = group
     if (line) {
       if (groups[i - 1]?.rows.length) y += LINE_GAP
       places.lines.push({ line, y })
       y += LINE_H + LINE_GAP
     }
-    // The delivered ones folded in one are the first row, and its ground is tinted.
-    const before = !line && folded.length ? 1 : 0
-    y += before * ROW_H
-    const shown = rows.slice(0, share)
-    shown.forEach((row, k) => places.rows.push({ row, y: y + 4 + k * ROW_H, isTinted: (k + before) % 2 === 0 }))
+    const shown = shownOf(group, share)
+    shown.forEach((row, k) => places.rows.push({ row, y: y + 4 + k * ROW_H, isTinted: k % 2 === 0 }))
     y += shown.length * ROW_H
-    if (!line?.isOutside && before + shown.length) places.chartEnd = y
+    if (!line?.isOutside && shown.length) places.chartEnd = y
     if (shown.length === rows.length) return
     places.cuts.push({ count: rows.length - shown.length, y: y + 14 })
     y += 20
@@ -249,13 +258,14 @@ type Bars = { solid: { x: number; w: number; state: RunState }[]; dashed?: { x: 
 type Mark = { x: number; at: number }
 type Chart = {
   barsOf: (row: Row) => Bars
-  span: (rows: Row[]) => { x: number; w: number }
   /** Where the present is, when something is still to come. */
   nowX?: number
   /** The first one is the start of it all. */
   marks: Mark[]
   /** The end of it all, unless it is the present. */
   end?: Mark
+  /** Until when a time can be foreseen: after it all waits for the user's yes, and nobody knows when that comes. */
+  knownTo: number
   /** Where the wires out of a task turn, when each needs a lane of its own. */
   turnOf?: (n: number) => number
 }
@@ -264,14 +274,9 @@ const extent = (bars: Bars): { x: number; r: number } | undefined => {
   const all = [...bars.solid, ...(bars.dashed ? [bars.dashed] : [])]
   return all.length ? { x: Math.min(...all.map(b => b.x)), r: Math.max(...all.map(b => b.x + b.w)) } : undefined
 }
-const spanOf = (barsOf: (row: Row) => Bars) => (rows: Row[]): { x: number; w: number } => {
-  const all = rows.flatMap(r => extent(barsOf(r)) ?? [])
-  const x = all.reduce((least, b) => Math.min(least, b.x), Infinity)
-  return { x, w: all.reduce((most, b) => Math.max(most, b.r), -Infinity) - x }
-}
 
 const timedChart = ({ charted: all, now }: Plan, left: number, right: number, markGap: number): Chart => {
-  if (!all.length) return { barsOf: () => ({ solid: [] }), span: spanOf(() => ({ solid: [] })), marks: [] }
+  if (!all.length) return { barsOf: () => ({ solid: [] }), marks: [], knownTo: Infinity }
   const isLive = all.some(r => r.next || r.state === 'running' || r.state === 'waiting')
   const times = [...(isLive ? [now] : []), ...all.flatMap(r => [...r.real, ...(r.next ? [r.next] : [])].flatMap(s => [s.from, s.to]))]
   const [start, last] = times.reduce(([a, b], t) => [Math.min(a, t), Math.max(b, t)], [Infinity, -Infinity])
@@ -288,7 +293,8 @@ const timedChart = ({ charted: all, now }: Plan, left: number, right: number, ma
   const marks = step ? Array.from({ length: Math.floor(span / (step * MINUTE_MS)) + 1 }, (_, i) => start + i * step * MINUTE_MS) : [start]
   const mark = (at: number): Mark => ({ x: X(at), at })
   const hasEnd = !isLive || last > now
-  return { barsOf, span: spanOf(barsOf), ...(isLive ? { nowX: X(now) } : {}), marks: marks.map(mark), ...(hasEnd ? { end: mark(last) } : {}) }
+  const knownTo = all.reduce((latest, { next }) => (next && next.yesAt === undefined ? Math.max(latest, next.to) : latest), isLive ? now : last)
+  return { barsOf, knownTo, ...(isLive ? { nowX: X(now) } : {}), marks: marks.map(mark), ...(hasEnd ? { end: mark(last) } : {}) }
 }
 
 const orderChart = ({ links }: Plan, left: number, right: number): Chart => {
@@ -306,11 +312,17 @@ const orderChart = ({ links }: Plan, left: number, right: number): Chart => {
     const bar = { x: left + (depths[row.n - 1] ?? 0) * unit, w: Math.max(2, unit - gap) }
     return row.state === 'planned' ? { solid: [], dashed: bar } : { solid: [{ ...bar, state: row.state }] }
   }
-  return { barsOf, span: spanOf(barsOf), marks: [], turnOf }
+  return { barsOf, marks: [], knownTo: Infinity, turnOf }
 }
 
-/** The end of a plan under way, each day named where it is not the one before; a narrow panel has room for the times alone. */
-const endText = (end: number, now: number, W: number, { clock, day }: GanttLook): string => {
+/** The end of a plan under way, each day named where it is not the one before; a narrow panel has room for the times alone.
+ * When the task that ends last waits for a yes, it is how long after that. */
+const endText = ({ slots, chain }: Forecast, end: number, now: number, W: number, { clock, day, words }: GanttLook): string => {
+  const yesAt = slots[(chain.at(-1) ?? 0) - 1]?.yesAt
+  if (yesAt !== undefined) {
+    const left = roundLeft(end - yesAt)
+    return `~${afterYesText(W < NARROW ? shortTime(left) : lasted(left), W, words)}`
+  }
   const { from, to } = endRange(end, now)
   const at = (time: number, before: number): string => (W < NARROW || day(time) === day(before) ? clock(time) : `${day(time)} ${clock(time)}`)
   return `${at(from, now)}–${at(to, from)}`
@@ -323,6 +335,8 @@ const chainText = (chain: number[]): string => {
 }
 
 const noteOf = (row: Row, words: GanttLook['words']): { note: string; fill: string } => {
+  if (row.isAsking) return { note: row.state === 'done' ? words.waitsYes : words.thenYes, fill: YES_COLOR }
+  if (afterYesOf(row.next) !== undefined) return { note: row.state === 'failed' ? words.redo : '', fill: YES_COLOR }
   if (row.state === 'done') return { note: words.delivered, fill: COLOR.done }
   if (row.state === 'failed') return { note: row.n ? words.redo : words.failed, fill: COLOR.failed }
   if (row.state === 'planned') return { note: row.waitsFor.length ? words.waitsFor(row.waitsFor.join(', ')) : row.next?.isInLine ? words.inLine : words.ready, fill: COLOR.quiet }
@@ -333,20 +347,21 @@ const joined = (...parts: string[]): string => parts.filter(Boolean).join(SEPARA
 // Every clock label gets room for wide digits so it cannot resize the chart as the time changes.
 const clockLabelWidth = (label: string): number => steadyWidth(label, NOTE)
 
-const subtitleOf = (row: Row, look: GanttLook) => {
+const subtitleOf = (row: Row, W: number, look: GanttLook) => {
   const { note, fill } = noteOf(row, look.words)
   const identity = joined(row.n === undefined ? '' : String(row.n), row.letter)
   // One with the number, since a worker's letter can be an S, an M or an L as well.
   const sized = row.size ? joined(`${row.n} ${row.size}`, row.letter) : identity
-  const ending = endingOf(row.next, look)
-  return { identity, sized, ending, full: joined(sized, note, ending), fill }
+  const ending = endingOf(row.next, W, look)
+  // `kept` stays where there is no room for it all: the time, but for what the user has to answer.
+  return { identity, sized, kept: row.isAsking ? note : ending, full: joined(sized, note, ending), fill }
 }
 
-const fitSubtitle = ({ identity, sized, ending, full }: ReturnType<typeof subtitleOf>, room: number): string => {
-  if (!ending || widthOf(full, NOTE) <= room) return cut(full, room, NOTE)
+const fitSubtitle = ({ identity, sized, kept, full }: ReturnType<typeof subtitleOf>, room: number): string => {
+  if (!kept || widthOf(full, NOTE) <= room) return cut(full, room, NOTE)
   // A state cut to a stub says nothing, and the figure and the wires show it already; then the size gives way to the time.
-  const identityRoom = room - widthOf(SEPARATOR + ending, NOTE)
-  return joined(widthOf(sized, NOTE) <= identityRoom ? sized : cut(identity, identityRoom, NOTE), ending)
+  const identityRoom = room - widthOf(SEPARATOR + kept, NOTE)
+  return joined(widthOf(sized, NOTE) <= identityRoom ? sized : cut(identity, identityRoom, NOTE), cut(kept, room, NOTE))
 }
 
 const PULSE_CSS = '.gt-now{animation:gt-now 2s ease-in-out infinite}@keyframes gt-now{50%{opacity:.7}}'
@@ -367,10 +382,10 @@ const LABEL_GAP = 4
 
 /** Outside the flow there are no bars but when each run began and how long it took: where the bars would be, or further on
  * when the names need the room. */
-const timesColumn = (rows: readonly Row[], look: GanttLook, { titleX, left, right }: { titleX: number; left: number; right: number }): { x: number; timesOf: (took: Stretch) => string } => {
+const timesColumn = (rows: readonly Row[], look: GanttLook, { W, titleX, left, right }: { W: number; titleX: number; left: number; right: number }): { x: number; timesOf: (took: Stretch) => string } => {
   const timesOf = ({ from, to }: Stretch): string => joined(look.clock(from), lasted(to - from))
   const outside = rows.flatMap(row => (row.took ? [{ row, took: row.took }] : []))
-  const nameW = outside.reduce((most, { row }) => Math.max(most, widthOf(row.title, TITLE), widthOf(subtitleOf(row, look).full, NOTE)), 0)
+  const nameW = outside.reduce((most, { row }) => Math.max(most, widthOf(row.title, TITLE), widthOf(subtitleOf(row, W, look).full, NOTE)), 0)
   const timesW = outside.reduce((most, { took }) => Math.max(most, clockLabelWidth(timesOf(took))), 0)
   return { x: Math.min(right - timesW, Math.max(left, titleX + nameW + 10)), timesOf }
 }
@@ -409,7 +424,7 @@ const leadCard = (lead: string, stats: readonly Stat[], W: number, { lead: name 
 
 const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail: Detail): GanttDrawing => {
   const { words } = look
-  const { groups, own, folded, seen, isTimed } = plan
+  const { groups, own, seen, isTimed } = plan
   // All that moves, for the layer above.
   const defs = new Map<string, string>()
   const covers: Cover[] = []
@@ -434,7 +449,7 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
   const cost = entry ? entry.cost : input.cost
   const stats: Stat[] = [
     hasPhases ? [words.phases, words.of(path.done, path.stops.length)] : [words.deliveredCount, words.of(delivered, counted.length)],
-    ...(seen.end === null ? [] : [[isAllDone ? words.ended : hasPhases ? words.phaseEnds : words.planEnds, isAllDone ? look.clock(seen.end) : endText(seen.end, plan.now, W, look)] satisfies Stat]),
+    ...(seen.end === null ? [] : [[isAllDone ? words.ended : hasPhases ? words.phaseEnds : words.planEnds, isAllDone ? look.clock(seen.end) : endText(seen, seen.end, plan.now, W, look)] satisfies Stat]),
     ...(cost ? [[entry ? words.entryCost : words.cost, cost] satisfies Stat] : []),
   ]
   const isBusy = input.runs.some(isOpen)
@@ -465,7 +480,16 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
       const numbers = drawnRows.flatMap(r => (r.size === size && r.n !== undefined ? [r.n] : []))
       return numbers.length ? [`${words.sized(size)}: ${numbers.join(', ')}`] : []
     })
-    return [entry ? `${entry.id} ${entry.title}: ${figures}` : `${words.overTime}: ${figures}`, phase, missing, chainText(seen.chain), ...sizes].filter(Boolean).join(' · ')
+    const asking = [words.thenYes, words.waitsYes].flatMap(note => {
+      const numbers = drawnRows.flatMap(r => (r.isAsking && noteOf(r, words).note === note ? [r.n] : []))
+      return numbers.length ? [`${note}: ${numbers.join(', ')}`] : []
+    })
+    const after = drawnRows.flatMap(r => {
+      const time = afterYesOf(r.next)
+      return time === undefined ? [] : [`${r.n} (${time})`]
+    })
+    const later = after.length ? [`${words.afterYesKey}: ${after.join(', ')}`] : []
+    return [entry ? `${entry.id} ${entry.title}: ${figures}` : `${words.overTime}: ${figures}`, phase, missing, chainText(seen.chain), ...sizes, ...asking, ...later].filter(Boolean).join(' · ')
   }
   // `planEnd` is the lowest line of the plan, `planRoom` the space under it when nothing comes next.
   const finish = (upper: string, planEnd: number, planRoom: number, zones: Zone[]): GanttDrawing => {
@@ -499,11 +523,11 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
   }
 
   const shown = placesOf(plan, 0, detail.most).rows.map(p => p.row)
-  const barred = shown.filter(r => !r.took).map(r => ({ title: r.title, ...subtitleOf(r, look) }))
+  const barred = shown.filter(r => !r.took).map(r => ({ title: r.title, ...subtitleOf(r, W, look) }))
   const clockW = clockLabelWidth(look.clock(plan.now))
   const nowW = pillWidth(words.now)
   const textW = barred.reduce((most, { title, full }) => Math.max(most, widthOf(title, TITLE), clockLabelWidth(full)), 0)
-  const endW = barred.reduce((most, { identity, ending }) => ending ? Math.max(most, clockLabelWidth(joined(identity, ending))) : most, 0)
+  const endW = barred.reduce((most, { identity, kept }) => kept ? Math.max(most, clockLabelWidth(joined(identity, kept))) : most, 0)
   // Give the row ending room ahead of the optional detail, with room left on the axis for its start and present.
   const titleX = TITLE_X + field.shift
   const labelEdge = Math.min(W - field.textsEnd - nowW - clockW / 2 - LABEL_GAP, titleX + endW + 9)
@@ -529,26 +553,27 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
   }
   const [start, ...between] = chart.marks
   const first = start && slotOf(start)
-  // In a frame, whose sides take room, the end's time gives way to the present: the row that ends last says it too.
-  const isCovered = (end: LabelSlot): boolean => frame !== undefined && nowX !== undefined && first !== undefined && end.x - first.r < nowW + 2 * LABEL_GAP
-  const last = chart.end && first && !isClash(first, slotOf(chart.end)) && !isCovered(slotOf(chart.end)) ? slotOf(chart.end) : undefined
+  // In a frame, whose sides take room, the end's time gives way to the present: the row that ends last says it too. So it does
+  // beside the long notes of a yes.
+  const isTight = frame !== undefined || shown.some(r => r.isAsking || afterYesOf(r.next) !== undefined)
+  const isCovered = (end: LabelSlot): boolean => isTight && nowX !== undefined && first !== undefined && end.x - first.r < nowW + 2 * LABEL_GAP
+  const isKnown = ({ at }: Mark): boolean => at <= chart.knownTo
+  const last = chart.end && isKnown(chart.end) && first && !isClash(first, slotOf(chart.end)) && !isCovered(slotOf(chart.end)) ? slotOf(chart.end) : undefined
   const pillX = nowX === undefined ? undefined
     : Math.max(first ? first.r + LABEL_GAP : field.edge, Math.min((last ? last.x - LABEL_GAP : W - field.edge) - nowW, nowX - nowW / 2))
   const taken: LabelSlot[] = [first, last, pillX === undefined ? undefined : { x: pillX, r: pillX + nowW }].filter(s => s !== undefined)
   const isFree = (mark: Mark): boolean => slotOf(mark).r <= W - field.textsEnd && !taken.some(s => isClash(s, slotOf(mark)))
-  for (const mark of [...(start ? [start] : []), ...between.filter(isFree), ...(last && chart.end ? [chart.end] : [])]) {
+  // A mark with no time takes only the room of its line, but not beside the end's.
+  const hasPlace = (mark: Mark): boolean => (isKnown(mark) ? isFree(mark) : !chart.end || !isClash(slotOf(mark), slotOf(chart.end)))
+  for (const mark of [...(start ? [start] : []), ...between.filter(hasPlace), ...(chart.end && (last || !isKnown(chart.end)) ? [chart.end] : [])]) {
     const { x } = slotOf(mark)
-    body += `<path d="M${num(mark.x)} ${top - 6}V${places.chartEnd}" stroke="#fff" opacity=".07"/>` + text(x + clockW / 2, y, look.clock(mark.at), { ...NOTE, fill: COLOR.quiet, end: 'middle' })
+    body += `<path d="M${num(mark.x)} ${top - 6}V${places.chartEnd}" stroke="#fff" opacity=".07"/>`
+    if (isKnown(mark)) body += text(x + clockW / 2, y, look.clock(mark.at), { ...NOTE, fill: COLOR.quiet, end: 'middle' })
   }
 
   // The rows' ground first, then the wires, then the bars: a wire never hides what a bar says.
   const zones: Zone[] = []
-  if (folded.length) {
-    const span = chart.span(folded)
-    body += rect(field.edge, top - 4, W - 2 * field.edge, ROW_H, '#fff', ' rx="4" opacity=".028"') + tick(25 + field.shift, top + 14) + text(titleX, top + 18, cut(words.folded(folded.length), left - titleX - 8, TITLE), { ...TITLE, fill: COLOR.done })
-    if (Number.isFinite(span.x)) body += rect(span.x, top + BAR_Y, span.w, BAR_H, COLOR.delivered, ` rx="3" opacity=".6"`)
-  }
-  const told = timesColumn(shown, look, { titleX, left, right })
+  const told = timesColumn(shown, look, { W, titleX, left, right })
   places.rows.forEach(({ row: r, y: y0, isTinted }, i) => {
     const barsX = r.took ? told.x : left
     if (isTinted) body += rect(field.edge, y0 - 4, W - 2 * field.edge, ROW_H, '#fff', ' rx="4" opacity=".028"')
@@ -563,12 +588,12 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
     if (isPlanned) body += `<circle cx="${25 + field.shift}" cy="${y0 + 14}" r="8" fill="none" stroke="${COLOR.dashed}" stroke-dasharray="3 3"/>`
     else if (detail.hasFigures) addFigure(r.figure, r.state === 'running', 12 + field.shift, y0 + 2, .72)
     else body += `<circle cx="${25 + field.shift}" cy="${y0 + 14}" r="6" fill="${xml(tone)}"/>`
-    const subtitle = subtitleOf(r, look)
+    const subtitle = subtitleOf(r, W, look)
     const room = (r.took ? told.x : left) - titleX - 8
     body += text(titleX, y0 + 13, cut(r.title, room, TITLE), { ...TITLE, fill: isPlanned ? COLOR.planned : COLOR.strong })
       + text(titleX, y0 + 25, fitSubtitle(subtitle, room), { ...NOTE, fill: subtitle.fill })
       + text(told.x, y0 + 18, r.took ? told.timesOf(r.took) : '', { ...NOTE, fill: COLOR.soft })
-    if (bars.dashed) body += dashedBar(bars.dashed.x, y0 + BAR_Y, bars.dashed.w, BAR_H, tone)
+    if (bars.dashed) body += dashedBar(bars.dashed.x, y0 + BAR_Y, bars.dashed.w, BAR_H, afterYesOf(r.next) === undefined ? tone : YES_COLOR)
     for (const b of bars.solid) {
       body += rect(b.x, y0 + BAR_Y, b.w, BAR_H, b.state === 'done' ? COLOR.delivered : b.state === 'failed' ? COLOR.failed : r.color, ' rx="3"')
       if (b.state !== 'running' && b.state !== 'waiting') continue
@@ -597,10 +622,11 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
 
   // What the colors mean, then what the plan hangs on.
   const isDashed = shown.some(r => chart.barsOf(r).dashed)
-  const keys: [string, string][] = !shown.some(r => !r.took) && !folded.length ? [] : [
+  const keys: [string, string][] = !shown.some(r => !r.took) ? [] : [
     [rect(0, -8, 18, 9, COLOR.delivered, ' rx="2"'), words.finishedKey],
     [rect(0, -8, 18, 9, '#378ADD', ' rx="2"'), words.busyKey],
     ...(isDashed ? [[dashedBar(.5, -8, 17, 9, '#378ADD'), isTimed ? words.estimate : words.notStartedKey] satisfies [string, string]] : []),
+    ...(shown.some(r => afterYesOf(r.next) !== undefined) ? [[dashedBar(.5, -8, 17, 9, YES_COLOR), words.afterYesKey] satisfies [string, string]] : []),
     ...(seen.chain.length ? [[rect(0, -4, 18, 2.5, COLOR.gold), words.decidesKey] satisfies [string, string]] : []),
   ]
   let x = PAD

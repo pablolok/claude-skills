@@ -1,4 +1,4 @@
-// A flow's rounds: named groups of tasks, one after the other. Pure: what a `progress` call does to them, and what the
+// A flow's rounds: groups of tasks, one after the other. Pure: what a `progress` call does to them, and what the
 // drawings read of them. A round here is always the flow's (`FlowRound`, a task's `flowRound`); the `round` of a run and
 // of a chip is another thing, the attempt at one task, which the panel calls "attempt 2".
 import type { FlowCourse, FlowRound, FlowSpend } from '../types'
@@ -14,26 +14,49 @@ const roundName = (value: unknown): string | undefined =>
 
 const isNamed = (round: FlowRound | undefined, name: string): boolean => round?.name?.toLowerCase() === name.toLowerCase()
 
-/** A `progress` call, as far as the rounds go. `isNewFlow`: it starts with a clean board. `hasPlan`: the board had tasks before it.
+// Folding ten accepted tasks at a time keeps long plans readable.
+const MIN_ACCEPTED_TO_FOLD = 10
+// One or two open tasks can stay in the current round without crowding the drawing.
+const MIN_OPEN_TO_CONTINUE = 3
+
+/** A `progress` call, as far as the rounds go. `isNewFlow`: it starts with a clean board.
  * `spent`: where the money stands at it, kept by the calls that start the flow and end it. */
-export type CourseCall = { round: unknown; at: number; isNewFlow: boolean; isFinished: boolean; hasTasks: boolean; hasPlan: boolean; spent?: FlowSpend }
+export type CourseCall = {
+  round: unknown; at: number; isNewFlow: boolean; isFinished: boolean; spent?: FlowSpend
+  board: readonly RoundTask[]; open: readonly Keyed[]; started: ReadonlySet<string>
+}
+
+type FullRound = { number: number; accepted: number }
+type CourseStep = { course: FlowCourse; opensRound: boolean; isAfresh: boolean; fullRound?: FullRound }
+
+const fullRoundOf = (count: number, { board, open, started }: CourseCall): FullRound | undefined => {
+  if (open.length < MIN_OPEN_TO_CONTINUE) return undefined
+  const number = Math.max(1, count)
+  const openKeys = new Set(open.map(t => t.key))
+  const accepted = board.filter(t => roundOfTask(t, count) === number && started.has(t.key) && !openKeys.has(t.key)).length
+  return accepted >= MIN_ACCEPTED_TO_FOLD ? { number, accepted } : undefined
+}
 
 /** The course after `call`. `isAfresh`: the rounds before are gone, and what the kept tasks say of them with them. */
-export const courseAfter = (course: FlowCourse, call: CourseCall): { course: FlowCourse; opensRound: boolean; isAfresh: boolean } => {
+export const courseAfter = (course: FlowCourse, call: CourseCall): CourseStep => {
   const name = roundName(call.round)
   // Over, a flow is taken up again only by a call that brings work: one that closes it once more, or clears the list, is not.
-  const isResumed = course.finishedAt !== undefined && !call.isFinished && (call.hasTasks || name !== undefined)
+  const isResumed = course.finishedAt !== undefined && !call.isFinished && (call.open.length > 0 || name !== undefined)
   const isAfresh = call.isNewFlow || isResumed
   const { rounds, finishedAt } = isAfresh ? NO_COURSE : course
 
-  const opensRound = name !== undefined && finishedAt === undefined && !isNamed(rounds.at(-1), name)
-  // The tasks from before the first name are a round of their own, open since the flow began.
-  const before: FlowRound[] = !rounds.length && call.hasPlan && !call.isNewFlow ? [{ openedAt: 0 }] : rounds
+  const current = rounds.at(-1)
+  const opensNamedRound = name !== undefined && finishedAt === undefined && !isNamed(current, name)
+  const fullRound = !opensNamedRound && !isAfresh && !call.isFinished && finishedAt === undefined ? fullRoundOf(rounds.length, call) : undefined
+  const opensRound = opensNamedRound || fullRound !== undefined
+  const nextName = fullRound ? current?.name : name
+  // The tasks from before the first opening are a round of their own, open since the flow began.
+  const before: FlowRound[] = !rounds.length && call.board.length && !call.isNewFlow ? [{ openedAt: 0 }] : rounds
   const closedAt = finishedAt ?? (call.isFinished ? call.at : undefined)
   const spentBefore = call.isNewFlow ? call.spent : isResumed ? startResumed(course.spentBefore, course.spentAtEnd, call.spent) : course.spentBefore
   const spentAtEnd = closedAt === undefined ? undefined : finishedAt === undefined ? call.spent : course.spentAtEnd
-  return { opensRound, isAfresh, course: {
-    rounds: opensRound ? [...before, { name, openedAt: call.at }] : rounds,
+  return { opensRound, isAfresh, ...(fullRound ? { fullRound } : {}), course: {
+    rounds: opensRound ? [...before, { ...(nextName === undefined ? {} : { name: nextName }), openedAt: call.at }] : rounds,
     ...(closedAt === undefined ? {} : { finishedAt: closedAt }),
     ...(spentBefore ? { spentBefore } : {}),
     ...(spentAtEnd ? { spentAtEnd } : {}),
@@ -59,7 +82,7 @@ export type RoundState = 'delivered' | 'failed' | 'underWay'
 export type Round<Task, Run> = {
   /** From 1, in the order they opened. */
   number: number
-  /** None for the tasks a flow had before its first named round. */
+  /** None if the round started without a name. */
   name?: string
   /** The one open now: the last, until the flow is finished. */
   isUnderWay: boolean
@@ -74,7 +97,7 @@ export type Round<Task, Run> = {
 }
 
 export type RoundsView<Task, Run> = {
-  /** Empty in a flow that named none. */
+  /** Empty until the flow opens a round. */
   rounds: Round<Task, Run>[]
   /** What ran outside the flow, oldest first. */
   outside: Run[]
