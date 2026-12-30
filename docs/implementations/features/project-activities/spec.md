@@ -94,7 +94,17 @@ and paths of one machine.
 
 ## To settle while building
 
-- `uses` has no case yet where it changed a forecast: it is replayed on past flows, and dropped if it moves nothing.
+- `uses`, replayed on 2026-12-30 on 107 past plans of the project of this case. The first labels were too wide (they took every pose and
+  movement as work in the editor): 12 tasks moved, the mean miss from ×1.66 to ×1.86. With the project's own correction, only the sessions in the
+  editor, **one** task moved, and for the worse. The same plans foreseen one task at a time: 59 tasks moved, 18 closer, the miss from ×1.92 to
+  ×2.35 before 25 December and from ×1.79 to ×2.55 after it, when the project did work one task at a time. By the rule set here `uses` and
+  `resources` are dropped, as the owner agreed on 2026-12-30.
+- Without them the file only says which kinds of work need a yes. A line in the project's own instructions says the same with no new file:
+  savvy-flow reads it when it plans and marks those tasks `asks`. Agreed by the owner on 2026-12-30: P3, no file.
+- The session that works on that project agrees on both (2026-12-30): it knows of no project rule lost after a compaction, though the rule is young. The line has to be
+  narrow, for example "the owner approves the still poses before the motion is made": not every movement waits for a yes.
+- What it repeats by hand most is no project matter: one worker at a time, started only while the week's use is at or under an even line. It may
+  become a budget policy of its own. Not asked by the owner yet.
 - The pauses taken to keep the weekly pace are the longest gaps of that flow. If the end is still too soon after this, look there first.
 
 ## Phases
@@ -102,13 +112,14 @@ and paths of one machine.
 | phase | state | what it delivers |
 |---|---|---|
 | **P1** Times that add up, a Gantt that can be read (M) | 🔎 — published on 2026-12-30, tests green; to see in a real long flow | the mean, rounds that open by themselves, the tasks that need a yes |
-| **P2** The project's file (M) | 📋 | activities with `asks` and `uses`, resources |
+| **P2** The project's file (M) | ⛔ — dropped on 2026-12-30: resources give no gain, and the rest is a line in the project's instructions (P3) | — |
+| **P3** The project's own line (S) | 🔎 — published on 2026-12-30, to see in a real flow | savvy-flow marks `asks` on the kinds of work the project's instructions keep for the owner's yes |
 | **P3** Times by activity | ⛔ **dropped** on 2026-12-30 — measured: no gain | – |
 
 ## Acceptance
 
 - P1: on past flows the foreseen times add up to 90–110% of the true ones, with no more error on one task. In a flow of 160 tasks
   with no named round, each task left can be read and pressed. What comes after a task that needs a yes shows no clock time.
-- P2: a task of an activity that asks has the mark with nothing said in the plan; two tasks that need a single resource never overlap.
+- P3: in a project whose instructions name a kind of work the owner approves, a plan marks its tasks `asks` with nothing said in the request.
 - A project with no file, and a session recorded before, work as they do now.
 - Tokens: one word a task, and the project's names once.

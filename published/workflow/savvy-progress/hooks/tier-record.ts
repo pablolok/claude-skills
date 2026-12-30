@@ -1,5 +1,5 @@
 // How a tier has done: what its past tasks say of the next one, over sessions and projects, and the line that tells it to
-// the orchestrator. Pure: the samples come from the store (`record.ts`), the rates from the plan's windows.
+// the orchestrator. Pure: the samples come from the store (`record.ts`), the rates from `plan-rate.ts`.
 import type { PlanWindowKey, Runs, RunSample, WindowRates } from '../types'
 import { isFinished } from './record'
 import { MINUTE_MS } from './sketch'
@@ -41,7 +41,7 @@ export const tierRecord = (tier: string, samples: readonly RunSample[]): TierRec
     ...(usd === undefined ? {} : { usd }), stopped: last.reduce((sum, sample) => sum + (sample.stopped ?? 0), 0) }
 }
 
-/** How much of a window a task of a tier takes, in percent to a tenth: Claude's tiers only, as no rate of Codex's is measured. */
+/** How much of a window a task of a tier takes, in percent to a tenth: Claude's tiers only. */
 export const windowShare = (tier: string, usd: number | undefined, rate: number | undefined): number | undefined =>
   usd === undefined || rate === undefined || isCodex(tier) ? undefined : Math.round(usd * rate * 10) / 10
 

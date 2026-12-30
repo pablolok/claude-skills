@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, CommandRunInput, EngineInterface, Register, SessionMessage, SessionRateLimit } from 'claude-code'
 
-import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, EntryLog, EntryPanel, Flow, FlowCourse, Lead, LedgerReading, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PhasePress, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RecordedTask, Runs, Size, Trail, UsageReadings, WindowHistory, WindowRates, RunStep } from '../types'
+import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, EntryLog, EntryPanel, Flow, FlowCourse, KeptRates, Lead, LedgerReading, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PhasePress, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanRates, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RecordedTask, Runs, Size, Trail, UsageReadings, WindowHistory, RunStep } from '../types'
 import { boardOf, circuit, isDrawable } from './circuit'
 import { CARD_WORDS, workerCard } from './card'
 import type { WorkerCard } from './card'
@@ -19,9 +19,12 @@ import { ENTRANCE_MS, joinPixels } from './sketch'
 import type { Actors, Layers } from './sketch'
 import { pathOf } from './phases'
 import { hasPressed } from './phase-popup'
-import { billed, flowSpendFrom, orchestratorCost, readingOf, spentAfter, startAfter, steppedCost } from './ledger'
+import { billed, flowSpendFrom, isOlder, orchestratorCost, readingOf, spentAfter, startAfter, steppedCost } from './ledger'
 import { moneyOf } from './money'
 import type { CodexMeter, Money } from './money'
+import { costWithPercent, FAMILY_NAME, namedShare, planShare, SHARE_WORDS, sharesInOneWindow, windowLabels } from './plan-share'
+import { followedClaude, followedCodex, keptRatesFrom, ratesOf, withFound } from './plan-rate'
+import type { CodexReading, FoundRate } from './plan-rate'
 import { costOf, turnCostOf } from './prices'
 import { estimatesLine, tierRecord, windowShare } from './tier-record'
 import { heldHover } from './timeline-popup'
@@ -49,6 +52,7 @@ const agents = atom({ plugin: 'savvy-progress', key: 'agents' } as const, [])
 const trails = atom({ plugin: 'savvy-progress', key: 'trails' } as const, {})
 const runs = atom({ plugin: 'savvy-progress', key: 'runs' } as const, {})
 const recordedRuns = atom({ plugin: 'savvy-progress', key: 'recorded' } as const, { tasks: {}, codexUsd: {} })
+const planRates = atom({ plugin: 'savvy-progress', key: 'planRates' } as const, {})
 const past = atom({ plugin: 'savvy-progress', key: 'past' } as const, [])
 const lastPlan = atom({ plugin: 'savvy-progress', key: 'plan' } as const, [])
 const COURSE_STATE = { plugin: 'savvy-progress', key: 'course' } as const
@@ -593,6 +597,12 @@ async function openedData($: EngineInterface, what: Opened, rows: AgentRun[]): P
 // it outlives the reload a pick causes (the option's change restarts the plugin).
 const PICK_HOLD_MS = 5 * 60_000
 
+// What a dollar takes of each plan, for the panel; no field while nothing is measured.
+const ratesShown = (kept: KeptRates, at: number): Pick<PaneView, 'rates'> => {
+  const rates = ratesOf(kept, at)
+  return Object.keys(rates).length ? { rates } : {}
+}
+
 async function showPanel($: EngineInterface, isForced = false, isCurrent: () => boolean = () => true): Promise<void> {
   const since = await read($, picking)
   if (!isForced && since && (await $.clock.now()) - since < PICK_HOLD_MS) return
@@ -600,6 +610,7 @@ async function showPanel($: EngineInterface, isForced = false, isCurrent: () => 
   const rows = { agents: await read($, agents), past: await read($, past) }
   const what = await read($, opened)
   const view: PaneView = { flow: await read($, flow), ...rows, plan: await read($, lastPlan), course: await read($, course), lead: await read($, leadModel), now: hasPlans(usage) ? await $.clock.now() : await read($, now), models: shownModels(await read($, models)), usage,
+    ...ratesShown(await read($, planRates), await $.clock.now()),
     ...(what ? { opened: { what, data: await openedData($, what, [...rows.past, ...rows.agents]) } } : {}) }
   const last = await read($, shown)
   if (JSON.stringify(last) !== JSON.stringify(view)) await update($, shown, current => isCurrent() ? view : current)
@@ -934,11 +945,11 @@ const PLAN_TEXT_INSET = 9
 const DEFAULT_POLICY: BudgetPolicy = 'pace'
 const budgetPolicy = (usage: UsageReadings, family: PlanFamily): BudgetPolicy => usage.policies?.[family] ?? DEFAULT_POLICY
 
-const recordWindow = (previous: WindowHistory | undefined, value: PlanWindow, key: PlanWindowKey, at: number, spentUsd?: number): WindowHistory => {
+const recordWindow = (previous: WindowHistory | undefined, value: PlanWindow, key: PlanWindowKey, at: number): WindowHistory => {
   const last = previous?.samples.at(-1)
   const reset = previous?.resetsAt !== value.resetsAt || Boolean(last && value.percentUsed < last.percentUsed)
   const samples = (reset ? [] : previous?.samples ?? []).filter(sample => sample.at >= at - RECENT_SPAN_MS[key] && sample.at <= at)
-  const sample = { at, percentUsed: value.percentUsed, ...(nonnegative(spentUsd) ? { spentUsd } : {}) }
+  const sample = { at, percentUsed: value.percentUsed }
   const bucket = HISTORY_BUCKET_MS[key]
   const sameBucket = samples.length && Math.floor(samples[samples.length - 1]!.at / bucket) === Math.floor(at / bucket)
   return { resetsAt: value.resetsAt, samples: [...(sameBucket ? samples.slice(0, -1) : samples), sample].slice(-historyMaxSamples(key)) }
@@ -953,7 +964,7 @@ export const recordPlanUsage = (usage: UsageReadings, family: PlanFamily, plan: 
   const history: PlanHistory = {}
   for (const key of PLAN_WINDOWS) {
     const value = plan[key]
-    if (value) history[key] = recordWindow(usage.history?.[family]?.[key], value, key, at, usage.spentUsd?.[family])
+    if (value) history[key] = recordWindow(usage.history?.[family]?.[key], value, key, at)
   }
   return { ...usage, [family]: plan, [READ_AT[family]]: at,
     history: { ...usage.history, [family]: history } }
@@ -1046,35 +1057,13 @@ export const budgetSummary = (usage: UsageReadings, at: number): BudgetSummary =
   return summary
 }
 
-// A tier's cost as a share of a window: the percent the window moved per dollar this session spent over the
-// window's recent history. Other sessions on the same plan move the window too, so the share errs high.
-const MIN_SPEND_USD = 0.5
 const CLAUDE_TIERS: readonly string[] = ['fable', 'heavy', 'careful', 'medium', 'light', 'tools']
 const ALL_TIERS: readonly string[] = [...CLAUDE_TIERS, ...Object.keys(CODEX_WEARS)]
 // The costly tiers each family's ask verdict holds back until the user decides.
 const GATED_TIERS: Readonly<Record<string, PlanFamily>> = {
   fable: 'claude', heavy: 'claude', careful: 'claude', 'codex-sol': 'codex', 'codex-astra': 'codex',
 }
-const FAMILY_NAME: Readonly<Record<PlanFamily, string>> = { claude: 'Claude', codex: 'Codex' }
 const WINDOW_NAME: Readonly<Record<PlanWindowKey, string>> = { fiveHour: '5h', week: 'week' }
-
-const percentPerUsd = (usage: UsageReadings, family: PlanFamily, key: PlanWindowKey, at: number): number | undefined => {
-  const value = usage[family]?.[key]
-  const history = usage.history?.[family]?.[key]
-  if (!value || !history || isReset(value, at) || history.resetsAt !== value.resetsAt) return undefined
-  const priced = history.samples.filter(sample => nonnegative(sample.spentUsd))
-  const first = priced[0], last = priced.at(-1)
-  if (!first || !last) return undefined
-  const spent = last.spentUsd! - first.spentUsd!, moved = last.percentUsed - first.percentUsed
-  return spent >= MIN_SPEND_USD && moved > 0 ? moved / spent : undefined
-}
-
-// None for a window until it has moved with spend.
-export const claudeRates = (usage: UsageReadings, at: number): WindowRates =>
-  Object.fromEntries(PLAN_WINDOWS.flatMap(key => {
-    const rate = percentPerUsd(usage, 'claude', key, at)
-    return rate === undefined ? [] : [[key, rate]]
-  }))
 
 const soonestReset = (usage: UsageReadings, family: PlanFamily, at: number): string => {
   const resets = PLAN_WINDOWS.map(key => usage[family]?.[key]?.resetsAt)
@@ -1139,7 +1128,7 @@ const decisionHolds = (usage: UsageReadings, family: PlanFamily, at: number): bo
 }
 
 // An Agent call of a costly tier, refused while its family asks and the user has not decided; open otherwise.
-export const budgetGate = (subagentType: string, usage: UsageReadings, past: Runs, at: number, language: Lang = 'en'): string | undefined => {
+export const budgetGate = (subagentType: string, usage: UsageReadings, past: Runs, at: number, language: Lang = 'en', kept: KeptRates = {}): string | undefined => {
   if (!isSavvy(subagentType)) return undefined
   const tier = tierOf(subagentType)
   const family = GATED_TIERS[tier]
@@ -1153,9 +1142,9 @@ export const budgetGate = (subagentType: string, usage: UsageReadings, past: Run
       resetsAt: w.resetsAt ?? '', exhaustsAt: w.exhaustsAt }
   })
   const usd = tierRecord(tier, past[tier] ?? [])?.usd
-  const rates = claudeRates(usage, at)
+  const rates = ratesOf(kept, at)[family]
   const share = PLAN_WINDOWS.flatMap(window => {
-    const percent = windowShare(tier, usd, rates[window])
+    const percent = windowShare(tier, usd, rates?.[window])
     return percent === undefined ? [] : [{ window, percent }]
   })
   return STRINGS[language].gate({ family: FAMILY_NAME[family], key: family, tier, facts, share })
@@ -1282,6 +1271,35 @@ async function syncRelayRuns($: EngineInterface): Promise<void> {
   await syncRunning($)
 }
 
+const STORE_TRIES = 4
+
+async function showRates($: EngineInterface, kept: KeptRates): Promise<void> {
+  // Read in one form, whatever the order the values were found in: only a value that changed is written, and redraws.
+  const rates = keptRatesFrom(kept)
+  if (JSON.stringify(await read($, planRates)) !== JSON.stringify(rates)) await update($, planRates, () => rates)
+}
+
+// The store read again, with the values just measured kept for every session where one is lower than what its window had.
+async function syncStoredRates($: EngineInterface, found: readonly FoundRate[]): Promise<void> {
+  try {
+    const at = await $.clock.now()
+    for (let attempt = 0; attempt < STORE_TRIES; attempt++) {
+      const held = await $.store.get('planRates', { isVersioned: true })
+      const stored = keptRatesFrom(held.value)
+      const next = withFound(stored, found, at)
+      if (next !== stored && !(await $.store.set('planRates', next, { ifVersion: held.version })).isSet) continue
+      await showRates($, next)
+      return
+    }
+  } catch { /* No store, or one that fails: a reading is worth more than what is kept of it. */ }
+}
+
+// One at a time, so that a slow read of the store never puts its older values over those of a later one.
+// Module scope is fine: a reload reads the store afresh.
+let ratesSynced: Promise<void> = Promise.resolve()
+const syncRates = ($: EngineInterface, found: readonly FoundRate[] = []): Promise<void> =>
+  (ratesSynced = ratesSynced.then(() => syncStoredRates($, found)))
+
 async function refreshClaudeUsage($: EngineInterface, force = false): Promise<void> {
   const at = await $.clock.now()
   const previous = await read($, usageReadings)
@@ -1292,16 +1310,26 @@ async function refreshClaudeUsage($: EngineInterface, force = false): Promise<vo
     return claimed ? { ...prev, claudeCacheReadAt: at } : prev
   })
   if (!claimed) return
+  // Set on every run of the updater, which may run again on a conflict.
+  let found: FoundRate[] = []
   try {
     const askedAt = await nextReadingAt($)
     const { rateLimits, cost } = await $.session.usage()
     const claude = claudePlanUsage(rateLimits)
     const reading = readingOf(cost, askedAt)
     if (claude || reading) await update($, usageReadings, prev => {
+      found = []
       const spent = spentAfter(prev, reading, 0)
-      return claude ? recordPlanUsage(spent, 'claude', claude, at) : spent
+      if (!claude) return spent
+      // A later total was counted while this one was read: beside this percent it would give too low a value.
+      if (isOlder({ at: askedAt }, prev.ledger)) return recordPlanUsage(spent, 'claude', claude, at)
+      const followed = followedClaude(prev.stretches?.claude, claude, spent.spentUsd?.claude ?? 0)
+      found = followed.found
+      return { ...recordPlanUsage(spent, 'claude', claude, at), stretches: { ...prev.stretches, claude: followed.stretches } }
     })
   } catch { /* Keep the last valid observation and its age. */ }
+  // Whatever this session found, the others may have kept something since the last minute.
+  await syncRates($, found)
 }
 
 // Ledger readings are told apart by when they were asked for, and two asked in one millisecond still have an order.
@@ -1344,6 +1372,17 @@ async function followRelays($: EngineInterface, statuses: UsageReadings['statuse
   if (follow(current) !== current) await update($, trails, follow)
 }
 
+// The writer holds this lock beside its status file from before the first write until after the last, for which it reads the plan
+// again. The state does not tell the last one: `done` can be written before that reading.
+const STATUS_LOCK = '.json.lock'
+
+// The relays' statuses that tell both the plan and a cost. `atWork`: those whose writer had not finished when they were read.
+const codexReadings = (statuses: UsageReadings['statuses'], relays: ReadonlySet<string>, atWork: ReadonlySet<string>): CodexReading[] =>
+  Object.entries(statuses).flatMap(([name, { model, rateLimits, totalTokenUsage }]) => {
+    const usd = codexCostOf(model ?? '', totalTokenUsage)
+    return relays.has(name) && rateLimits && usd !== undefined ? [{ name, plan: rateLimits, usd, isLast: !atWork.has(name) }] : []
+  })
+
 async function refreshCodexUsage($: EngineInterface, force = false): Promise<void> {
   const at = await $.clock.now()
   const previous = await read($, usageReadings)
@@ -1351,16 +1390,23 @@ async function refreshCodexUsage($: EngineInterface, force = false): Promise<voi
   await update($, usageReadings, prev => ({ ...prev, cacheReadAt: at }))
   const statuses: UsageReadings['statuses'] = {}, statusMtimes: Record<string, number> = {}
   let latest: { rateLimits: PlanUsage; updatedAt: number; source: { name: string; mtimeMs: number } } | undefined
+  // Unknown while the directory cannot be read: the stretches then stay as they are.
+  let relays: ReadonlySet<string> | undefined
+  let atWork: ReadonlySet<string> = new Set()
   try {
     const home = (await $.env.get('HOME')) || (await $.env.get('USERPROFILE'))
     if (home) {
       const directory = `${home.replace(/[\\/]+$/, '')}/.codex/savvy-status`
-      const files = (await $.fs.list(directory)).filter(f => f.kind === 'file' && !f.isLink &&
+      const listed = await $.fs.list(directory)
+      // Looked for before the files are read: with no lock here, what is read below is the last status.
+      atWork = new Set(listed.filter(f => f.name.endsWith(STATUS_LOCK)).map(f => f.name.slice(0, -STATUS_LOCK.length)))
+      const files = listed.filter(f => f.kind === 'file' && !f.isLink &&
         f.name.endsWith('.json') && STATUS_NAME.test(f.name.slice(0, -5)) && f.size <= STATUS_MAX_BYTES)
         .sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name))
-      const wanted = new Set([...(await read($, past)), ...(await read($, agents))].flatMap(a => [a.codexStatus, ...(a.codexBefore ?? [])]).filter(Boolean))
+      const wanted = new Set([...(await read($, past)), ...(await read($, agents))].flatMap(a => [a.codexStatus, ...(a.codexBefore ?? [])]).filter((name): name is string => Boolean(name)))
       // The end of a relay's earlier session too, once the relay has declared the next one.
       for (const trail of Object.values(await read($, trails))) for (const name of Object.keys(trail.relayed ?? {})) wanted.add(name)
+      relays = new Set(wanted)
       wanted.add('snapshot')
       for (const file of files) {
         const name = file.name.slice(0, -5)
@@ -1385,12 +1431,17 @@ async function refreshCodexUsage($: EngineInterface, force = false): Promise<voi
       }
     }
   } catch { /* Keep the panel's last plan reading across filesystem gaps. */ }
+  // Set on every run of the updater, which may run again on a conflict.
+  let found: FoundRate[] = []
   await update($, usageReadings, prev => {
-    const refreshed = { ...prev, statuses, statusMtimes }
+    const followed = relays?.size ? followedCodex(prev.stretches?.codex, relays, codexReadings(statuses, relays, atWork)) : undefined
+    found = followed?.found ?? []
+    const refreshed = { ...prev, statuses, statusMtimes, ...(followed ? { stretches: { ...prev.stretches, codex: followed.stretches } } : {}) }
     return latest && (prev.codexUpdatedAt === undefined || latest.updatedAt > prev.codexUpdatedAt)
       ? { ...recordPlanUsage(refreshed, 'codex', latest.rateLimits, latest.updatedAt),
           codexReadAt: latest.updatedAt, codexUpdatedAt: latest.updatedAt, codexSource: latest.source } : refreshed
   })
+  if (found.length) await syncRates($, found)
   try { await followRelays($, statuses) } catch { /* The relay's status remains usable if recording fails. */ }
   await syncRelayRuns($)
 }
@@ -1934,18 +1985,39 @@ export const planTile = (x: number, y: number, width: number, name: string, plan
     : tileValue(x, y + 33, width, '—'))
 }
 
-const headerSvg = (W: number, title: string, t: ReturnType<typeof totals>, at: number, usage: UsageReadings): string => {
+const METRIC_GAP = 6
+const metricWidth = (W: number): number => (W - METRIC_GAP * 2) / 3
+
+/** The header's costs, a line for each family. `measure` is how their room is told, `said` what the alternative text says of them. */
+type HeaderCosts = { label: string; first: string; second: string; measure?: TextMeasure; said: string }
+
+// Each family's cost with the share of its own plan, where every line has the room for it; the costs alone where one has not.
+const headerCosts = (W: number, t: ReturnType<typeof totals>, rates: PlanRates = {}): HeaderCosts => {
+  const alone: HeaderCosts = { label: `${tr().cost} ≈`, first: `Claude ${knownCost(t.claude.cost)}`, second: relayCosts(t), said: familyCosts(t) }
+  const [claude, codex] = sharesInOneWindow([{ usd: t.claude.cost, rates: rates.claude }, { usd: t.showsCodex ? t.codex.cost : undefined, rates: rates.codex }])
+  const window = (claude ?? codex)?.window
+  if (!window) return alone
+  const words = SHARE_WORDS[lang]
+  const saidOf = (cost: string, share: typeof claude): string => share ? `${cost} (${namedShare(share, words)})` : cost
+  const [label] = windowLabels(alone.label, window, words)
+  const shared = { label, first: costWithPercent(alone.first, claude), second: costWithPercent(alone.second, codex), measure: planTextWidth,
+    said: [saidOf(alone.first, claude), saidOf(alone.second, codex)].filter(Boolean).join(' · ') }
+  const widest = Math.max(textWidth(shared.label, TILE_LABEL_SIZE), planTextWidth([{ text: shared.first, weight: 'bold' }]), planTextWidth([{ text: shared.second, weight: 'regular' }]))
+  return widest <= metricWidth(W) - PLAN_TEXT_INSET * 2 ? shared : alone
+}
+
+const headerSvg = (W: number, title: string, t: ReturnType<typeof totals>, costs: HeaderCosts, at: number, usage: UsageReadings): string => {
   const s = tr()
   const dress = dressOf()
   const fitted = fitText(title, 14, dress ? W - 64 : W)
   // The theme's weather falls right of the title, short of the ornament.
   const weather = title ? (dress?.weather?.(Math.ceil(textWidth(fitted, 14)) + 12, W - 30, at) ?? '') : ''
-  const gap = 6
-  const tw = (W - gap * 2) / 3
+  const gap = METRIC_GAP
+  const tw = metricWidth(W)
   const top = title ? 28 : 0
-  const metricTile = (i: number, k: string, v: string, second = '') => {
+  const metricTile = (i: number, k: string, v: string, second = '', measure?: TextMeasure) => {
     const x = i * (tw + gap)
-    return tile(x, top, tw, 56, k, tileValue(x, top + 33, tw, v) + (second ? tileValue(x, top + 48, tw, second, false) : ''))
+    return tile(x, top, tw, 56, k, tileValue(x, top + 33, tw, v, true, '', undefined, measure) + (second ? tileValue(x, top + 48, tw, second, false, '', undefined, measure) : ''))
   }
   // Only a family with a reading gets a tile: a lone family (no Codex) spans the row. Tiles go two to a row;
   // a third family starts a row of its own, which it spans.
@@ -1963,7 +2035,7 @@ const headerSvg = (W: number, title: string, t: ReturnType<typeof totals>, at: n
     headerHeight(title, W, usage),
     `${weather}${title ? `<text class="t" x="0" y="15" font-family="${FONT}" font-size="14" font-weight="600">${xml(fitted)}</text>` : ''}
 ${title ? (dress?.ornament(W) ?? '') : ''}
-${metricTile(0, s.cost + ' ≈', `Claude ${knownCost(t.claude.cost)}`, relayCosts(t))}${metricTile(1, s.tokens, `Claude ${knownTokens(t.claude.tokens)}`, relayTokens(t))}${metricTile(2, s.time, fmtTime(t.time))}${plans}`,
+${metricTile(0, costs.label, costs.first, costs.second, costs.measure)}${metricTile(1, s.tokens, `Claude ${knownTokens(t.claude.tokens)}`, relayTokens(t))}${metricTile(2, s.time, fmtTime(t.time))}${plans}`,
   )
 }
 
@@ -2252,7 +2324,7 @@ const openedOf = (what: Opened, data: OpenedData, view: PaneView, W: number, at:
     if (what.kind === 'gantt') {
       const cost = wholeCost(flowTotals(view, rows, at))
       const money = flowMoney(view)
-      return gantt({ ...shared, lines: linesIn(view, tasks, shared.runs, at, pressed.lines).lines, lead: leadName(view.lead), ...(cost === undefined ? {} : { cost }), ...(money ? { money } : {}),
+      return gantt({ ...shared, lines: linesIn(view, tasks, shared.runs, at, pressed.lines).lines, lead: leadName(view.lead), ...(cost === undefined ? {} : { cost }), ...(money ? { money } : {}), ...(view.rates ? { rates: view.rates } : {}),
         ...(pressed.phase ? { phasePress: pressed.phase } : {}),
         ...(data.entry ? { entry: data.entry } : {}), ...(data.overview ? { overview: data.overview } : {}) }, W, { ...look, words: { ...circuitWords(), ...GANTT_WORDS[lang] } }, moveAt)
     }
@@ -2260,9 +2332,11 @@ const openedOf = (what: Opened, data: OpenedData, view: PaneView, W: number, at:
     const row = rows.filter(a => (a.agentId ?? a.id) === what.worker).reduce<AgentRun | undefined>((last, a) => (last && last.startedAt > a.startedAt ? last : a), undefined)
     const { tokens, cost } = row ? rowAccount(row, usage) : {}
     const numbers = { ...(tokens === undefined ? {} : { tokens: fmtTokens(tokens) }), ...(cost === undefined ? {} : { cost: fmtCost(cost) }), ...(row && hasContext(row) ? { context: `${ctxOf(row)}%` } : {}) }
+    const family = row && tierOf(row.type) in CODEX_WEARS ? 'codex' : 'claude'
+    const share = planShare(cost, view.rates?.[family])
     const path = data.entry?.isFound ? pathOf(data.entry) : undefined
     const outside = new Set(roundsOf(view.course ?? NO_COURSE, tasks, shared.runs, at).outside)
-    const card = workerCard({ ...shared, outside, worker: what.worker, phasesOf: run => (outside.has(run) ? undefined : path), trailOf: run => (run.worker === what.worker ? data.trail : undefined), numbers, ...(what.origin ? { openedFrom: what.origin } : {}) },
+    const card = workerCard({ ...shared, outside, worker: what.worker, phasesOf: run => (outside.has(run) ? undefined : path), trailOf: run => (run.worker === what.worker ? data.trail : undefined), numbers, ...(share ? { share: { ...share, family } } : {}), ...(what.origin ? { openedFrom: what.origin } : {}) },
       W, { ...look, words: { ...circuitWords(), ...CARD_WORDS[lang] } }, moveAt)
     return card && { ...card, zones: [] }
   } catch {
@@ -2649,14 +2723,14 @@ async function runBudgetCommand($: EngineInterface, e: CommandRunInput): Promise
 // record on a line of its own once a tier has a finished task.
 const formatBudgetText = (budget: BudgetSummary): string => `budget: ${JSON.stringify(budget)}`
 
-async function recordLine($: EngineInterface, usage: UsageReadings, at: number): Promise<string | undefined> {
+async function recordLine($: EngineInterface, at: number): Promise<string | undefined> {
   // The answer is worth more than its record: it goes without where that cannot be told.
-  try { return estimatesLine(ALL_TIERS, await read($, runs), claudeRates(usage, at)) } catch { return undefined }
+  try { return estimatesLine(ALL_TIERS, await read($, runs), ratesOf(await read($, planRates), at).claude ?? {}) } catch { return undefined }
 }
 
 async function budgetLines($: EngineInterface): Promise<string> {
   const usage = await read($, usageReadings), at = await $.clock.now()
-  const estimates = await recordLine($, usage, at)
+  const estimates = await recordLine($, at)
   return [formatBudgetText(budgetSummary(usage, at)), ...(estimates ? [estimates] : [])].join('\n')
 }
 
@@ -2861,8 +2935,6 @@ async function recordDecision($: EngineInterface, e: Record<string, unknown>): P
 // Only the order of the writes, one after the other: what is recorded is in the state, which a reload keeps.
 type Recorder = { writing: Promise<void> }
 
-const STORE_TRIES = 4
-
 // Its run is over: it failed or was stopped, or no answer waits for the roster and no background work of its own holds it.
 const isSettled = (a: AgentRun): a is AgentRun & { endedAt: number } =>
   a.endedAt !== undefined && (a.status === 'failed' || (a.status === 'done' && !a.pendingCompletion && !a.isWaiting))
@@ -2927,6 +2999,7 @@ export const register: Register = (on, options) => {
       const stored = runsFrom((await $.store.get('runs', { isVersioned: true })).value)
       await update($, runs, () => stored)
     } catch { /* A host without a store still runs the panel. */ }
+    await syncRates($)
     langOption = options.language === 'auto' || isLang(options.language) ? options.language : 'auto'
     lang = await detectLang($, langOption)
     await update($, picked, () => (typeof options.theme === 'string' ? options.theme : 'auto'))
@@ -3451,7 +3524,7 @@ export const register: Register = (on, options) => {
       await noteRefusal($, { tier: topTierKey(subagent, e.model)! })
       return { deny: topRefusal }
     }
-    const budgetRefusal = budgetGate(subagent, await read($, usageReadings), await read($, runs), await $.clock.now(), lang)
+    const budgetRefusal = budgetGate(subagent, await read($, usageReadings), await read($, runs), await $.clock.now(), lang, await read($, planRates))
     if (budgetRefusal) {
       await noteRefusal($, { family: GATED_TIERS[tierOf(subagent)]! })
       return { deny: budgetRefusal }
@@ -3773,7 +3846,7 @@ export const register: Register = (on, options) => {
     // started and not refreshed since, or held by the picker): the live values then.
     const copy = await read($, shown)
     const isBehind = copy !== null && (await read($, runningIds)).some(id => !copy.agents.some(a => a.id === id && a.status === 'running'))
-    const view: PaneView = copy && !isBehind ? copy : { flow: await read($, flow), agents: await read($, agents), past: await read($, past), plan: await read($, lastPlan), course: await read($, course), lead: await read($, leadModel), now: await $.clock.now(), models: await read($, models), usage: await read($, usageReadings) }
+    const view: PaneView = copy && !isBehind ? copy : { flow: await read($, flow), agents: await read($, agents), past: await read($, past), plan: await read($, lastPlan), course: await read($, course), lead: await read($, leadModel), now: await $.clock.now(), models: await read($, models), usage: await read($, usageReadings), ...ratesShown(await read($, planRates), await $.clock.now()) }
     const hints = view.models ?? EMPTY_MODELS
     const usage = view.usage ?? EMPTY_USAGE
     const history = view.past ?? []
@@ -3847,7 +3920,8 @@ export const register: Register = (on, options) => {
       const pressedAt = await $.clock.now()
       await update($, linePresses, held => withPress(held, { line, isOpen, at: pressedAt }))
     }
-    const summary = `≈ ${familyCosts(t)}, ${familyTokens(t)} ${s.tokensWord}, ${fmtTime(t.time)}`
+    const summaryOf = (costs: string): string => `≈ ${costs}, ${familyTokens(t)} ${s.tokensWord}, ${fmtTime(t.time)}`
+    const summary = summaryOf(familyCosts(t))
 
     if (e.surface === 'desktop' && 'Svg' in ui) {
       const { Svg } = ui
@@ -3866,7 +3940,8 @@ export const register: Register = (on, options) => {
           </Box>
         )
       }
-      const header = <Svg source={headerSvg(W, title, t, at, usage)} alt={title ? `${title}: ${summary}` : summary} width={W} height={headerHeight(title, W, usage)} />
+      const costs = headerCosts(W, t, view.rates)
+      const header = <Svg source={headerSvg(W, title, t, costs, at, usage)} alt={title ? `${title}: ${summaryOf(costs.said)}` : summaryOf(costs.said)} width={W} height={headerHeight(title, W, usage)} />
       const openGantt = async () => openInPane($, { kind: 'gantt', at: await $.clock.now() }, watcher)
       const ganttButton = <Button key="gantt" label={GANTT_LABEL} plain onPress={openGantt} />
       const openWorker = async (worker: string, from: null | 'gantt', origin?: { x: number; y: number }) =>

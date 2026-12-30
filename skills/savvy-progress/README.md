@@ -87,7 +87,8 @@ the mod needs.
   lines, and what is opened in one view is open in the others.
 - **Card and Gantt**: on the desktop app, a press on a worker, running or finished, opens its card: what it is doing,
   its steps, tokens, cost and context, the tasks it needs and the ones that need it, its times, the files and commands
-  it worked on, its messages. The command rows show a green tick for a pass, an orange ring with the count for a run
+  it worked on, its messages. Where the tile has the room, the cost has beside it how much of the 5 hours of the worker's
+  own plan it took (`$5.20 · 2%`, under `Cost · 5h`), or of the week once it is over the whole of them (`Cost · week`). The command rows show a green tick for a pass, an orange ring with the count for a run
   with red tests, and a red cross for a command error. The screen gives the full red-test count, and the ring says
   `9+` above nine. An empty search counts as a pass. The orchestrator on the circuit, or the Gantt button of the list,
   opens the plan over time: what is delivered, what is under way, an estimate of the rest, and the chain of tasks that decides when the
@@ -122,8 +123,12 @@ the mod needs.
   when it was outside the plan. The parts add up to the flow's cost as the header and the Gantt's card give it, the
   orchestrator included; each row of a Codex session has what the session gained in it. Under them are the costliest
   tasks, at most four, each with its first round, further rounds and stopped runs. With no ledger to read, the
-  orchestrator's cost is not known: the total is then the workers', and a line says so. On a backlog entry the card gives the entry's own cost, over all
-  its flows, and this section the flow's.
+  orchestrator's cost is not known: the total is then the workers', and a line says so. Once it is known how much of a plan
+  a dollar takes, a line under the title says what each family took of its own plan (`5h 15% · week 1.3%`), and each of the
+  costliest tasks has its share of the 5 hours beside its cost (`$9.00 · 3%`). A task paid from both plans has the greater of
+  its two shares, and none while one of them is not known. In a panel too narrow for them the tasks keep the dollars alone.
+  On a backlog entry the card gives the entry's own cost, over all its flows, with no share of a plan, and this section the
+  flow's.
 - **Live tool call**: a running worker's row shows the tool call it has been in for 30 seconds or more, with its
   description (or a file's own name, a pattern, a command's program) and its time, in place of its step note
   (`2/6 · Bash: Run the full test suite · 3:05`); the note comes back when the call returns. A worker parked on its
@@ -206,11 +211,16 @@ the mod needs.
   job: a worker the host wakes when its background command is over goes on with the same run. The costs recorded by
   earlier versions are not used, as they came from an old price list; their times and rounds are. A relay's sample under Claude's
   model, which those versions left where they lost its Codex job, is not in the record.
-- **Tier estimates**: a running Claude spend follows the session's cost in Claude Code's ledger, the main session's
-  steps and the advisor's calls included, and is stored with each plan reading. Over a window's recent history, the percent it moved per
-  dollar spent turns the median cost of a tier's tasks (savvy Claude tiers) into a share of the
-  5-hour and weekly windows. Other sessions on the same plan move the windows too, so the share errs high; under
-  half a dollar of spend or no movement there is none.
+- **Tier estimates**: how much of the 5-hour and weekly windows a dollar takes turns the median cost of a tier's tasks into a
+  share of each window, for savvy Claude tiers. The session measures it for both families, Claude and Codex, from where a
+  window's percent has just risen to each later rise: the points moved for each dollar the session spent in between, from
+  5 points for the 5 hours and 2 for the week, and from half a dollar spent. Claude's dollars follow the session's cost in Claude Code's ledger, the main
+  session's steps and the advisor's calls included. Codex gives its tokens when a turn ends, so each relay's status file is
+  measured alone, from its first reading of the plan to the last status its writer leaves, known by the writer's lock being gone. Other sessions on the same plan move the windows too and can only make the
+  value too high, so the plugin's store keeps the lowest value of each window for all the
+  sessions on the machine: the last 20 windows, none that reset more than 14 days ago. The lowest of them is used, and from four
+  windows on the second lowest, so that one wrong measure does not hold for two weeks. There is no share until a window has a value.
+  An open session reads the store again once a minute, and so takes up what the others have measured.
 - **Status snapshots**: savvy-flow ships the zero-dependency Node writer `scripts/codex-status.mjs`. Each relay picks
   a unique status name, declares it through `step` without changing its step count, and pipes `codex exec --json`
   through the writer. The writer atomically replaces a snapshot of at most 16 KiB about once a second, including a
@@ -226,7 +236,14 @@ the mod needs.
   changes. It never reads Codex rollouts: the engine's `$.fs.read` rejects files larger than 4 MiB.
 - **Family totals**: cost reads `Claude $x · Codex $y`, and tokens split the same way; the Codex part
   appears only when Codex is in use (a Codex worker in the list or a Codex plan reading), so
-  a session without it shows Claude alone. Claude's cost includes the orchestrator's own since the flow began, where Claude
+  a session without it shows Claude alone. On the desktop app the header has beside each family's cost how much of the 5
+  hours of its own plan it took (`Claude $38.2 · 15%`, `Codex $2.40 · 31%`, under `Cost ≈ · 5h`), from the rate the tier
+  estimates use. Claude and Codex are two plans, so their shares are never added up. When a line has no room for its share,
+  every line keeps the dollars alone. Wherever a share is shown it is an estimate, as the dollars are. Once one of the
+  header's is over the whole 5 hours, all of them are of the week (`Claude $300.4 · 10%`, under `Cost ≈ · week`), and a cost
+  whose rate for that window is not known stays alone. Each of the costliest tasks says the week by itself
+  (`$148 · 5% week`). A share is a whole percent from 2% up, and to a tenth under that.
+  Claude's cost includes the orchestrator's own since the flow began, where Claude
   Code's ledger tells it; tokens and time are the workers' alone. Claude totals include all
   engine-reported subagent requests, including Codex's Claude relays and the advisor's calls a worker makes. Claude cache reads contribute to cost and
   context but not to the token total. A writer adds each completed turn's `usage` to prior instrumented snapshots of
@@ -494,6 +511,8 @@ payload and timing are unconfirmed, and that transition order is a tested race s
 | `hooks/money.ts` | The parts a flow's cost is made of, and what each task took; its tests are in `money.test.ts`. |
 | `hooks/money-section.ts` | Those parts and the costliest tasks as drawn under the Gantt, and their words; its tests are in `money-section.test.ts`. |
 | `hooks/tier-record.ts` | How a tier has done, from its samples in the store, and the `estimates:` line; its tests are in `tier-record.test.ts`. |
+| `hooks/plan-rate.ts` | How much of a plan's window a dollar takes: how it is measured, and the values kept between sessions; its tests are in `plan-rate.test.ts`. |
+| `hooks/plan-share.ts` | What some dollars took of a plan, and how the drawings say it; its tests are in `plan-share.test.ts`. |
 | `hooks/prices.ts` | The price list of the Claude models, for where there is no ledger; its tests are in `prices.test.ts`. |
 | `hooks/rounds.ts` | The flow's rounds: what a call does to them, what each one holds, and what ran outside the flow; its tests are in `rounds.test.ts`. |
 | `hooks/round-lines.ts` | The lines the circuit, the list and the Gantt share, one for each round and one for what ran outside the flow: which are open, what they say, their drawing; its tests are in `round-lines.test.ts`. |
@@ -503,7 +522,7 @@ payload and timing are unconfirmed, and that transition order is a tested race s
 | `hooks/size.ts` | The sizes: how a planned task, an entry's field and a phase's name give one. |
 | `hooks/crew.ts`, `forecast.ts` | Who worked on what, and when the rest should end. |
 | `hooks/egg.ts` | The shell a new worker arrives in on the circuit: an egg, or a tree ball at Christmas; its tests are in `egg.test.ts`. |
-| `hooks/text.ts` | Text in the drawings: the font, its rough measure, cutting to a width, escaping. |
+| `hooks/text.ts` | Text in the drawings: the font, its rough measure, cutting to a width, escaping, and how costs and shares are written. |
 | `hooks/fit.ts` | The fit gate's rule: does a brief read as a ready run through a connected tool. |
 | `hooks/sprite.ts` | The pixel crab every figure is drawn on. |
 | `hooks/themes.ts` | The calendar, the theme list and the seasons' and first holidays' costumes. |

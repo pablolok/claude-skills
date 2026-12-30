@@ -8,21 +8,37 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 - **Panel**: [[BKLG-013]] P1 (savvy-progress 1.44.0) — in a real flow of more than ten accepted tasks, see a round open by itself, the one before
   fold and open again, and what waits for a yes in violet with no clock time
+- **Flow**: [[BKLG-013]] P3 (savvy-flow 2.13.0) — in a project whose instructions name work the owner approves, see a plan mark it `asks` by itself
+- **Panel**: [[BKLG-014]] (savvy-progress 1.45.0) — see the share beside the dollars in the header, under the Gantt and on a worker's card, near the true
+  value while other sessions are at work
 
 ## Open
 
+## BKLG-014 — savvy-progress: the cost as a share of the plan
+
+- **Status**: in-progress — the picture is approved (2026-12-30); P1, the true value, and P2, the panel, are published on 2026-12-30 (savvy-progress 1.45.0), to see in the real panel
+- **Priority**: medium
+- **Size**: M — two parts: the true value, then the panel
+- **Added**: 2026-12-30
+- **Manual**: yes (judge the picture)
+- **Architecture**: —
+- **Doc**: [spec.md](features/plan-share/spec.md)
+- **Summary**: beside the dollars, the panel says how much of the 5 hours and of the week a flow used, for Claude and for Codex. The percent
+  for each dollar it works with today is too high when other sessions are at work, also in the `estimates` line, and is corrected first.
+- **Spent**: 57 min · $14.3
+
 ## BKLG-013 — savvy-progress and savvy-flow: a timeline a project can trust
 
-- **Status**: in-progress — P1 is published on 2026-12-30 (savvy-progress 1.44.0, savvy-flow 2.12.0), to see in a real long flow; P2, the project's file, is next
+- **Status**: in-progress — P1 is published on 2026-12-30 (savvy-progress 1.44.0, savvy-flow 2.12.0), to see in a real long flow; P2, the project's file, is dropped by the owner after the measures; P3, a line in the project's own instructions, is published (savvy-flow 2.13.0), to see in a real flow
 - **Priority**: medium
-- **Size**: L — two parts: the times and the Gantt first, then the project's file
+- **Size**: L — the times and the Gantt first, then the project's own line
 - **Added**: 2026-12-30
 - **Manual**: yes (look at the Gantt in the real panel during a long flow)
 - **Architecture**: —
 - **Doc**: [spec.md](features/project-activities/spec.md)
 - **Summary**: in a long flow the Gantt squeezes the work left into a corner and foresees its end hours too soon. The mean of the past
   tasks replaces the median (80% to 97% of the true time, in every project), long flows fold in rounds by themselves, and what comes after a task that
-  needs the person's yes has no clock time. A project's file may say which kinds of work need that yes and what there is only one of.
+  needs the person's yes has no clock time. The project's own instructions name the kinds of work that need that yes.
 
 ## BKLG-009 — savvy-flow: the same work for fewer tokens
 

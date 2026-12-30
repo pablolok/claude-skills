@@ -1,20 +1,21 @@
 import { expect, test } from 'claude-code/testing'
 
+import type { PlanRates } from '../types'
 import { CIRCUIT_WORDS, labelsOf, textsOf, troubles, WIDTHS } from './drawings.fixture'
 import type { Money, TaskMoney } from './money'
 import { MONEY_WORDS, moneySection } from './money-section'
 
 const WORDS = { en: { ...CIRCUIT_WORDS.en, ...MONEY_WORDS.en }, it: { ...CIRCUIT_WORDS.it, ...MONEY_WORDS.it } }
 const NOTHING = { orchestrator: 0, firstRound: 0, furtherRounds: 0, stopped: 0, outside: 0 }
-const moneyWith = (parts: Partial<Money['parts']>, tasks: TaskMoney[] = [], isOrchestratorKnown = true): Money => ({ parts: { ...NOTHING, ...parts }, tasks, isOrchestratorKnown })
-const taskWith = (title: string, over: Partial<TaskMoney> = {}): TaskMoney => ({ title, firstRound: 0, furtherRounds: 0, stopped: 0, ...over })
+const moneyWith = (parts: Partial<Money['parts']>, tasks: TaskMoney[] = [], isOrchestratorKnown = true): Money => ({ parts: { ...NOTHING, ...parts }, families: { claude: 0, codex: 0 }, tasks, isOrchestratorKnown })
+const taskWith = (title: string, over: Partial<TaskMoney> = {}): TaskMoney => ({ title, families: { claude: 0, codex: 0 }, firstRound: 0, furtherRounds: 0, stopped: 0, ...over })
 const FLOW = moneyWith({ orchestrator: 18.2, firstRound: 14.6, furtherRounds: 6.1, stopped: 1.3, outside: .4 }, [
   taskWith('Double lines in the load', { firstRound: 4.1, furtherRounds: 4.9 }), taskWith('Export the movements', { firstRound: 5.2, stopped: 1.3 }), taskWith('Orders', { firstRound: 3.1, furtherRounds: 1.2 }),
   taskWith('Month totals', { firstRound: 2.2 }), taskWith('Labels', { firstRound: 1.1 }),
 ])
 
-const drawn = (money: Money, W = 430, words = WORDS.en, total = '$40.6') => {
-  const section = moneySection(money, total, W, 0, words)
+const drawn = (money: Money, W = 430, words = WORDS.en, total = '$40.6', rates?: PlanRates) => {
+  const section = moneySection(money, total, W, 0, words, rates)
   if (!section) throw new Error('nothing drawn')
   return section
 }
@@ -134,4 +135,94 @@ test('the alternative text gives the total and the parts, and a title cannot ope
   const { markup } = drawn(moneyWith({ firstRound: 1 }, [taskWith('"><script>&', { firstRound: 1 })]))
   expect(markup).not.toContain('<script>')
   expect(markup).toContain('&lt;script&gt;')
+})
+
+// ---------------------------------------------------------------------------
+// What the dollars took of the plans.
+
+const RATES: PlanRates = { claude: { fiveHour: .4, week: .04 }, codex: { fiveHour: 13, week: 2 } }
+/** Claude's $38.2 and Codex's $2.40; the last task is a relay's, paid from both. */
+const PAID: Money = { ...FLOW, families: { claude: 38.2, codex: 2.4 }, tasks: [
+  taskWith('Double lines in the load', { firstRound: 4.1, furtherRounds: 4.9, families: { claude: 9, codex: 0 } }), taskWith('Export the movements', { firstRound: 5.2, families: { claude: 5.2, codex: 0 } }),
+  taskWith('Orders', { firstRound: 3.1, furtherRounds: 1.2, families: { claude: 4.3, codex: 0 } }), taskWith('Month totals', { firstRound: 2.5, families: { claude: .1, codex: 2.4 } })] }
+const shared = (money = PAID, rates: PlanRates = RATES, W = 430, words = WORDS.en) => drawn(money, W, words, '$40.6', rates)
+
+for (const [lang, families, list] of [
+  ['en', ['Claude', '5h 15% · week 1.5%', 'Codex', '5h 31% · week 5%'], ['The costliest tasks', '% of the 5 hours']],
+  ['it', ['Claude', '5 ore 15% · settimana 1.5%', 'Codex', '5 ore 31% · settimana 5%'], ['I compiti più costosi', '% delle 5 ore']],
+] as const) test(`${lang}: each family's shares are under the title, and each task's beside its cost`, () => {
+  const texts = textsOf(shared(PAID, RATES, 430, WORDS[lang]).markup)
+  expect(texts.slice(2, 6)).toEqual([...families])
+  // The relay took 31% of Codex's 5 hours and next to nothing of Claude's.
+  expect(texts.slice(texts.indexOf(list[0]))).toEqual([...list, 'Double lines in the load', '$9.00 · 4%', 'Export the movements', '$5.20 · 2%', 'Orders', '$4.30 · 1.7%', 'Month totals', '$2.50 · 31%'])
+})
+
+test('with no rate the section is the one of the dollars alone, with no room left empty', () => {
+  const alone = drawn(PAID)
+  expect(shared(PAID, {})).toEqual(alone)
+  expect(textsOf(alone.markup).filter(t => /5h|5 hours|week|Claude|Codex/.test(t))).toEqual([])
+  expect(shared().bottom - alone.bottom).toBe(40)
+})
+
+test('the parts keep their dollars and their share of the total', () => {
+  const partsIn = (markup: string) => textsOf(markup).slice(textsOf(markup).indexOf('Orchestrator'), textsOf(markup).indexOf('The costliest tasks'))
+  expect(partsIn(shared().markup)).toEqual(partsIn(drawn(PAID).markup))
+})
+
+test('a family with no rate, or no cost, has no line', () => {
+  const linesOf = (money: Money, rates: PlanRates) => textsOf(shared(money, rates).markup).slice(2, 4)
+  expect(linesOf(PAID, { codex: RATES.codex! })).toEqual(['Codex', '5h 31% · week 5%'])
+  expect(textsOf(shared(PAID, { codex: RATES.codex! }).markup)).not.toContain('Claude')
+  expect(textsOf(shared({ ...PAID, families: { claude: 38.2, codex: 0 } }).markup)).not.toContain('Codex')
+})
+
+test('a window with no rate is left out of its line', () => {
+  expect(textsOf(shared(PAID, { claude: { fiveHour: .4 }, codex: { week: 2 } }).markup).slice(2, 6)).toEqual(['Claude', '5h 15%', 'Codex', 'week 5%'])
+})
+
+test('over the whole 5 hours a family has the week alone, and a task the week in its figure', () => {
+  const dear: Money = { ...PAID, families: { claude: 300, codex: 9.4 }, tasks: [taskWith('Orders', { firstRound: 9.5, families: { claude: .1, codex: 9.4 } })] }
+  const texts = textsOf(shared(dear).markup)
+  expect(texts.slice(2, 6)).toEqual(['Claude', 'week 12%', 'Codex', 'week 19%'])
+  expect(texts.slice(-2)).toEqual(['Orders', '$9.50 · 19% week'])
+  // No figure of the list is of the 5 hours.
+  expect(texts).not.toContain('% of the 5 hours')
+  expect(textsOf(shared(dear, RATES, 430, WORDS.it).markup).at(-1)).toBe('$9.50 · 19% sett.')
+})
+
+test('a task whose share is not known shows its dollars alone, beside others that have one', () => {
+  const texts = textsOf(shared(PAID, { claude: RATES.claude! }).markup)
+  expect(texts).toContain('$9.00 · 4%')
+  expect(texts.at(-1)).toBe('$2.50')
+})
+
+for (const lang of ['en', 'it'] as const) for (const W of WIDTHS) test(`${lang} at ${W} px: with the shares nothing is over anything or out, and titles and bars keep a width`, () => {
+  const long = { ...PAID, tasks: PAID.tasks.map(task => ({ ...task, title: LONG })) }
+  const weekly = { ...long, families: { claude: 3000, codex: 94 }, tasks: [taskWith(LONG, { firstRound: 9.5, families: { claude: .1, codex: 9.4 } })] }
+  for (const money of [long, weekly]) {
+    const { markup } = shared(money, RATES, W, WORDS[lang])
+    expect(troubles(markup, W)).toEqual([])
+    const bars = barsOf(markup, 10).flat()
+    const titles = labelsOf(markup).filter(l => l.text.startsWith('MIG'))
+    expect(titles).toHaveLength(money.tasks.length)
+    for (const title of titles) {
+      expect(title.r - title.x).toBeGreaterThan(45)
+      expect(title.r).toBeLessThan(Math.min(...bars.map(b => b.x)))
+    }
+    expect(Math.max(...bars.map(b => b.r)) - Math.min(...bars.map(b => b.x))).toBeGreaterThan(25)
+    expect(labelsOf(markup).some(l => /^\$\d.* · \d/.test(l.text))).toBe(true)
+  }
+})
+
+test('where titles and bars would keep no width, the tasks stay with the dollars alone', () => {
+  const dear = { ...PAID, tasks: [taskWith('Orders', { firstRound: 24_000, families: { claude: 24_000, codex: 0 } })] }
+  const { markup, alt } = shared(dear, RATES, 240, WORDS.it)
+  expect(textsOf(markup).slice(-3)).toEqual(['I compiti più costosi', 'Orders', '$24000.0'])
+  expect(alt).not.toContain('Orders')
+  expect(textsOf(shared(dear, RATES, 430, WORDS.it).markup).at(-1)).toBe('$24000.0 · 960% sett.')
+})
+
+test('the alternative text says the shares that are drawn, each with its family', () => {
+  const alone = drawn(PAID).alt
+  expect(shared().alt).toBe(`${alone} · Claude 5h 15%, week 1.5% · Codex 5h 31%, week 5% · The costliest tasks: Double lines in the load $9.00 (Claude 5h 4%), Export the movements $5.20 (Claude 5h 2%), Orders $4.30 (Claude 5h 1.7%), Month totals $2.50 (Codex 5h 31%)`)
 })

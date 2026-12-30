@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.45.0] - 2026-12-30
+- The panel says how much of the plan the dollars took, for Claude and for Codex; the share in the estimates line no longer counts what other sessions spent
+
+
 ## [1.44.0] - 2026-12-30
 - The Gantt says how long after your yes, a full round opens the next one by itself, and times use the mean of past tasks
 

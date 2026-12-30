@@ -95,6 +95,38 @@ test('steps, numbers and links are said, and what is missing is left out', () =>
   for (const title of ['Time', 'Timeline', 'Messages']) expect(bare).toContain(title)
 })
 
+const NUMBERS = { tokens: '182k', cost: '$5.20', context: '31%' }
+const FIVE_HOURS = { family: 'claude', window: 'fiveHour', percent: 2.1 } as const
+const cardWith = (share: CardInput['share'], W = 430, look = LOOK, cost = NUMBERS.cost) => workerCard(input({ numbers: { ...NUMBERS, cost }, ...(share ? { share } : {}) }), W, look, AT)!
+
+for (const [lang, label] of [['en', 'Cost · 5h'], ['it', 'Costo · 5 ore']] as const) test(`${lang}: the cost has its share of the 5 hours, which its label names, at 430 and at 240`, () => {
+  for (const W of [430, 240]) {
+    const { source } = cardWith(FIVE_HOURS, W, LOOKS[lang])
+    expect(textsOf(source)).toEqual(expect.arrayContaining([label, '$5.20 · 2%']))
+    expect(troubles(source, W)).toEqual([])
+  }
+})
+
+const WEEK = { family: 'codex', window: 'week', percent: 21 } as const
+for (const [lang, W, label] of [['en', 430, 'Cost · week'], ['en', 240, 'Cost · week'], ['it', 900, 'Costo · settimana'], ['it', 430, 'Costo · sett.'], ['it', 240, 'Costo · sett.']] as const)
+  test(`${lang}: a share of the week is a bare figure under a label that names the week, in the word that fits at ${W}`, () => {
+    const { source } = cardWith(WEEK, W, LOOKS[lang], '$9.40')
+    expect(textsOf(source)).toEqual(expect.arrayContaining([label, '$9.40 · 21%']))
+    expect(troubles(source, W)).toEqual([])
+  })
+
+for (const [name, share, W, lang, cost] of [
+  ['the label', FIVE_HOURS, 340, 'it', '$5.20'],
+  ['the figure', { family: 'claude', window: 'week', percent: 21 }, 430, 'it', '$114800.0'],
+] as const) test(`with no room for ${name} the card is the one with the dollars alone`, () => {
+  const [shared, alone] = [cardWith(share, W, LOOKS[lang], cost), cardWith(undefined, W, LOOKS[lang], cost)]
+  expect([shared.source, shared.alt]).toEqual([alone.source, alone.alt])
+})
+
+test('the alternative text of the card says the cost and the plan its share is of, where they are drawn', () => {
+  expect(cardWith({ ...FIVE_HOURS, family: 'codex' }).alt).toBe(`${cardWith(undefined).alt} · Cost $5.20 (Codex 5h 2%)`)
+})
+
 const stepAt = (minutesAgo: number) => AT - minutesAgo * MIN
 const STEP_ROWS = [
   { index: 0, name: 'Read the orders', startedAt: stepAt(8), endedAt: stepAt(5) },

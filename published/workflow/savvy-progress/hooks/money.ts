@@ -1,5 +1,6 @@
 // Where a flow's money went: the parts its cost is made of, and what each task took. Pure: the flow's rows come in with
 // their costs, the drawing (`money-section.ts`) reads what goes out.
+import type { PlanFamily } from '../types'
 import { inOrder } from './run-order'
 import type { OrderedRun } from './run-order'
 
@@ -26,10 +27,15 @@ export type MoneyRow = Pick<OrderedRun, 'startedAt' | 'isLive'> & {
   codex?: readonly CodexMeter[]
 }
 
-export type TaskMoney = { title: string } & Record<TaskPart, number>
+/** The same cost by the plan it was taken from. */
+export type FamilyMoney = Record<PlanFamily, number>
+
+export type TaskMoney = { title: string; families: FamilyMoney } & Record<TaskPart, number>
 
 export type Money = {
   parts: Record<MoneyPart, number>
+  /** All the parts together. */
+  families: FamilyMoney
   /** The tasks with a cost, the costliest first. */
   tasks: TaskMoney[]
   isOrchestratorKnown: boolean
@@ -54,8 +60,8 @@ const gainsOf = (meters: readonly CodexMeter[]): number[] => {
   return held.map((usd, i) => usd - (held[i - 1] ?? 0))
 }
 
-/** Each row, oldest first, with its whole cost: Claude's, and what its Codex sessions gained in it. */
-const costed = (rows: readonly MoneyRow[]): { row: MoneyRow; usd: number }[] => {
+/** Each row, oldest first, with its cost: Claude's, and what its Codex sessions gained in it. */
+const costed = (rows: readonly MoneyRow[]): { row: MoneyRow; cost: FamilyMoney }[] => {
   const ordered = inOrder(rows)
   const sessions = new Map<string, { row: MoneyRow; meter: CodexMeter }[]>()
   for (const row of ordered) for (const meter of row.codex ?? []) sessions.set(meter.session, [...(sessions.get(meter.session) ?? []), { row, meter }])
@@ -64,7 +70,12 @@ const costed = (rows: readonly MoneyRow[]): { row: MoneyRow; usd: number }[] => 
     const gains = gainsOf(readings.map(r => r.meter))
     readings.forEach(({ row }, i) => gained.set(row, (gained.get(row) ?? 0) + (gains[i] ?? 0)))
   }
-  return ordered.map(row => ({ row, usd: row.claudeUsd + (gained.get(row) ?? 0) }))
+  return ordered.map(row => ({ row, cost: { claude: row.claudeUsd, codex: gained.get(row) ?? 0 } }))
+}
+
+const addTo = (all: FamilyMoney, { claude, codex }: FamilyMoney): void => {
+  all.claude += claude
+  all.codex += codex
 }
 
 /** What a task took in all. */
@@ -73,18 +84,23 @@ export const costOfTask = ({ firstRound, furtherRounds, stopped }: TaskMoney): n
 /** The parts add up to what the rows and the orchestrator cost together. */
 export const moneyOf = ({ rows, plan, orchestratorUsd }: MoneyInput): Money => {
   const parts: Money['parts'] = { orchestrator: orchestratorUsd ?? 0, firstRound: 0, furtherRounds: 0, stopped: 0, outside: 0 }
-  const taskOf = ({ title }: { title: string }): TaskMoney => ({ title, firstRound: 0, furtherRounds: 0, stopped: 0 })
+  const families: FamilyMoney = { claude: orchestratorUsd ?? 0, codex: 0 }
+  const taskOf = ({ title }: { title: string }): TaskMoney => ({ title, families: { claude: 0, codex: 0 }, firstRound: 0, furtherRounds: 0, stopped: 0 })
   const tasks = new Map([...rows.filter(row => row.isTask), ...plan].map(named => [named.key, taskOf(named)]))
   const tried = new Set<string>()
-  for (const { row, usd } of costed(rows)) {
+  for (const { row, cost } of costed(rows)) {
     const task = tasks.get(row.key)
+    const usd = cost.claude + cost.codex
     // A new worker counts its attempts from one, on a task that another has already handed in too.
     const taskPart: TaskPart = row.isStopped ? 'stopped' : row.round > 1 || tried.has(row.key) ? 'furtherRounds' : 'firstRound'
     if (!row.isStopped) tried.add(row.key)
     // What was stopped is told as such wherever it ran: it is money that bought nothing.
     parts[task || row.isStopped ? taskPart : 'outside'] += usd
-    if (task) task[taskPart] += usd
+    addTo(families, cost)
+    if (!task) continue
+    task[taskPart] += usd
+    addTo(task.families, cost)
   }
-  return { parts, isOrchestratorKnown: orchestratorUsd !== undefined,
+  return { parts, families, isOrchestratorKnown: orchestratorUsd !== undefined,
     tasks: [...tasks.values()].filter(task => costOfTask(task) > 0).sort((a, b) => costOfTask(b) - costOfTask(a)) }
 }

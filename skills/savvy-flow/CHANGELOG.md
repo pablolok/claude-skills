@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.13.0] - 2026-12-30
+- A project's own instructions can name the kinds of work the user approves: their tasks are marked asks when planning
+
+
 ## [2.12.0] - 2026-12-30
 - asks: true marks a task whose result needs the user's yes; the panel opens the next round when one is full
 

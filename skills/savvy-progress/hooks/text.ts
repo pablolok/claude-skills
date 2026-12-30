@@ -1,4 +1,4 @@
-// Text in the panel's drawings: the font, its rough measure, the escaping, and money.
+// Text in the panel's drawings: the font, its rough measure, the escaping, money and shares.
 
 export const FONT = "-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',sans-serif"
 
@@ -41,3 +41,11 @@ export const plainText = (markdown: string): string => {
 }
 
 export const fmtCost = (usd: number): string => `$${usd < 10 ? usd.toFixed(2) : usd.toFixed(1)}`
+/** Not when it is too small to be told from nothing, as what is left of a difference between two sums is. */
+export const isCostShown = (usd: number): boolean => fmtCost(usd) !== fmtCost(0)
+
+const LEAST_SHARE = 0.1
+const WHOLE_FROM = 2
+/** A percent of a plan: whole from 2% up, to a tenth under it. */
+export const fmtShare = (percent: number): string =>
+  percent < LEAST_SHARE ? `<${LEAST_SHARE}%` : `${percent < WHOLE_FROM ? Number(percent.toFixed(1)) : Math.round(percent)}%`

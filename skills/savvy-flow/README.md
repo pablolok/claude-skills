@@ -171,6 +171,12 @@ re-tiering, and asks only once, at the start: how a 5-hour cap is handled (resum
 `decide`) and, when Codex is signed in but not yet allowed, whether it may take tasks; `/savvy-budget <family> within`
 opts back into being asked. Without it those calls are skipped, and the pacing rules fall back to the host's plan usage.
 
+### Work that always needs your yes
+
+A line in the project's own instructions (`CLAUDE.md`) names it, for example "the owner approves the still poses before the motion is made".
+The orchestrator marks those tasks when it plans, accepts each on your yes, and the panel gives what waits for one no clock time. Keep the line
+narrow: every kind of work it names stops the flow until you answer.
+
 ## Tests
 
 ```bash

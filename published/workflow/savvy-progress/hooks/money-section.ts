@@ -1,12 +1,16 @@
 // The money under the Gantt: the flow's cost split in its parts, and the costliest tasks. Pure: what `money.ts` worked out
 // comes in, the drawing and its words go out.
+import type { PlanRates } from '../types'
 import type { CircuitWords } from './circuit'
 import { costOfTask } from './money'
 import type { Money, MoneyPart, TaskMoney, TaskPart } from './money'
+import { FAMILIES } from './plan-rate'
+import { costWithShare, FAMILY_NAME, greatestShare, hasFiveHours, namedShare, planShares, saidWithShare, SHARE_WORDS } from './plan-share'
+import type { FamilyShare, ShareWords } from './plan-share'
 import { COLOR, cut, HEADING, LABEL, rect, steadyWidth, text, widthOf } from './sketch'
-import { fmtCost } from './text'
+import { fmtCost, isCostShown } from './text'
 
-export type MoneyWords = {
+export type MoneyWords = ShareWords & {
   moneyWent: string
   firstRound: string
   furtherRounds: string
@@ -17,9 +21,9 @@ export type MoneyWords = {
 }
 
 export const MONEY_WORDS: Readonly<Record<'en' | 'it', MoneyWords>> = {
-  en: { moneyWent: 'Where the money went', firstRound: 'Tasks, first round', furtherRounds: 'Further rounds', stoppedEarly: 'Stopped before the end',
+  en: { ...SHARE_WORDS.en, moneyWent: 'Where the money went', firstRound: 'Tasks, first round', furtherRounds: 'Further rounds', stoppedEarly: 'Stopped before the end',
     costliest: 'The costliest tasks', leadUnknown: 'Orchestrator\'s cost is not known here' },
-  it: { moneyWent: 'Dove sono andati i soldi', firstRound: 'Compiti, primo giro', furtherRounds: 'Giri in più', stoppedEarly: 'Fermati prima della fine',
+  it: { ...SHARE_WORDS.it, moneyWent: 'Dove sono andati i soldi', firstRound: 'Compiti, primo giro', furtherRounds: 'Giri in più', stoppedEarly: 'Fermati prima della fine',
     costliest: 'I compiti più costosi', leadUnknown: 'Il costo del direttore qui non è noto' },
 }
 
@@ -34,8 +38,6 @@ const labelOf = (part: MoneyPart, words: SectionWords): string => ({
   orchestrator: words.lead, firstRound: words.firstRound, furtherRounds: words.furtherRounds, stopped: words.stoppedEarly, outside: words.outside,
 })[part]
 
-/** Too small to be told from nothing: also what is left of a difference between two sums. */
-const isShown = (usd: number): boolean => fmtCost(usd) !== fmtCost(0)
 const sumOf = (amounts: readonly number[]): number => amounts.reduce((sum, amount) => sum + amount, 0)
 
 /** The whole percents of the amounts, which add up to 100: what rounding down leaves goes where it took most. */
@@ -76,36 +78,78 @@ const TASKS_SHOWN = 4
 const SHARES_W = 40
 const COST_GAP = 6
 const TASK_COST_W = 48
+// Under the title, a line for each family, then what parts the last one from the bar.
+const FAMILY_LINE = 17
+const FAMILIES_GAP = 6
+// What the titles and the bars of the tasks keep where the shares stand beside the costs.
+const LEAST_TITLE_W = 60
+const LEAST_BAR_W = 28
+const TITLE_GAP = 10
 
 /** The markup under the last line written, the last line of its own, and what it says in words. */
 export type MoneySection = { markup: string; bottom: number; alt: string }
 
-const tasksMarkup = (tasks: readonly TaskMoney[], W: number, y: number, words: SectionWords): { markup: string; bottom: number } => {
-  const costs = tasks.map(task => fmtCost(costOfTask(task)))
-  const barX = W * .5
-  const costW = Math.max(TASK_COST_W, ...costs.map(cost => steadyWidth(cost, LINE) + COST_GAP))
+type TaskColumns = { costs: string[]; barX: number; costW: number; shares: (FamilyShare | undefined)[] }
+
+const columnsOf = (tasks: readonly TaskMoney[], W: number, words: SectionWords, shares: TaskColumns['shares']): TaskColumns => {
+  const costs = tasks.map((task, i) => costWithShare(fmtCost(costOfTask(task)), shares[i], words))
+  return { costs, barX: W * .5, costW: Math.max(TASK_COST_W, ...costs.map(cost => steadyWidth(cost, LINE) + COST_GAP)), shares }
+}
+
+/** The costs with their shares, for which the titles give way to the bars; the costs alone where neither would keep a sensible width. */
+const taskColumns = (tasks: readonly TaskMoney[], W: number, words: SectionWords, rates: PlanRates): TaskColumns => {
+  const shares = tasks.map(task => greatestShare(task.families, rates))
+  const alone = columnsOf(tasks, W, words, [])
+  if (!shares.some(share => share)) return alone
+  const shared = columnsOf(tasks, W, words, shares)
+  const barX = Math.min(shared.barX, W - PAD - shared.costW - LEAST_BAR_W)
+  return barX - PAD - TITLE_GAP < LEAST_TITLE_W ? alone : { ...shared, barX }
+}
+
+const tasksMarkup = (tasks: readonly TaskMoney[], W: number, y: number, words: SectionWords, rates: PlanRates): { markup: string; bottom: number; alt?: string } => {
+  const { costs, barX, costW, shares } = taskColumns(tasks, W, words, rates)
   const most = Math.max(...tasks.map(costOfTask))
   const rows = tasks.map((task, i) => {
     const rowY = y + (i + 1) * TASK_LINE
-    const pieces = TASK_PARTS.filter(part => isShown(task[part])).map(part => ({ usd: task[part], color: PART_COLOR[part] }))
-    return text(PAD, rowY, cut(task.title, barX - PAD - 10, LINE), { ...LINE, fill: COLOR.text })
+    const pieces = TASK_PARTS.filter(part => isCostShown(task[part])).map(part => ({ usd: task[part], color: PART_COLOR[part] }))
+    return text(PAD, rowY, cut(task.title, barX - PAD - TITLE_GAP, LINE), { ...LINE, fill: COLOR.text })
       + splitBar(pieces, { x: barX, y: rowY - 9, h: 10, room: W - PAD - costW - barX, all: most, gap: 1, radius: 2 })
       + text(W - PAD, rowY, costs[i] ?? '', { ...LINE, fill: COLOR.soft, end: 'end' })
   })
-  return { markup: text(PAD, y, cut(words.costliest, W - 2 * PAD), { fill: COLOR.quiet }) + rows.join(''), bottom: y + tasks.length * TASK_LINE }
+  const measure = hasFiveHours(shares) ? words.ofFiveHours : ''
+  const titleW = W - 2 * PAD - (measure ? widthOf(measure, LABEL) + TITLE_GAP : 0)
+  return { markup: text(PAD, y, cut(words.costliest, titleW), { fill: COLOR.quiet }) + text(W - PAD, y, measure, { ...LABEL, end: 'end' }) + rows.join(''),
+    bottom: y + tasks.length * TASK_LINE,
+    ...(shares.length ? { alt: `${words.costliest}: ${tasks.map((task, i) => `${task.title} ${saidWithShare(fmtCost(costOfTask(task)), shares[i], words)}`).join(', ')}` } : {}) }
 }
 
-/** Where the flow's `total` went, `W` wide, under `y`, the last line written; undefined while no part has a cost to show. */
-export const moneySection = (money: Money, total: string, W: number, y: number, words: SectionWords): MoneySection | undefined => {
-  const parts = PARTS.map(part => ({ usd: money.parts[part], color: PART_COLOR[part], label: labelOf(part, words) })).filter(part => isShown(part.usd))
+/** What each family took of its own plan, a line for each one that is known, under `y`. */
+const familiesMarkup = ({ families }: Money, W: number, y: number, words: SectionWords, rates: PlanRates): { markup: string; height: number; alts: string[] } => {
+  const lines = FAMILIES.flatMap(family => {
+    const shares = planShares(families[family], rates[family]).map(share => namedShare(share, words))
+    return shares.length ? [{ name: FAMILY_NAME[family], shares }] : []
+  })
+  const markup = lines.map(({ name, shares }, i) => {
+    const lineY = y + PART_LINE + i * FAMILY_LINE
+    return text(PAD, lineY, name, { ...LINE, fill: COLOR.soft }) + text(W - PAD, lineY, shares.join(' · '), { ...LINE, end: 'end' })
+  }).join('')
+  return { markup, height: lines.length ? lines.length * FAMILY_LINE + FAMILIES_GAP : 0, alts: lines.map(({ name, shares }) => `${name} ${shares.join(', ')}`) }
+}
+
+/** Where the flow's `total` went, `W` wide, under `y`, the last line written, with what it took of the plans whose `rates` are
+ * known; undefined while no part has a cost to show. */
+export const moneySection = (money: Money, total: string, W: number, y: number, words: SectionWords, rates: PlanRates = {}): MoneySection | undefined => {
+  const parts = PARTS.map(part => ({ usd: money.parts[part], color: PART_COLOR[part], label: labelOf(part, words) })).filter(part => isCostShown(part.usd))
   if (!parts.length) return undefined
   const shares = sharesOf(parts.map(part => part.usd)).map(shareText)
   const right = W - PAD
   const titleY = y + 34
   const costsRight = right - SHARES_W
-  let bottom = titleY + 40 - PART_LINE
+  const families = familiesMarkup(money, W, titleY, words, rates)
+  const barY = titleY + 10 + families.height
+  let bottom = barY + 30 - PART_LINE
   let markup = text(PAD, titleY, cut(words.moneyWent, right - PAD - widthOf(total, HEADING) - COST_GAP, HEADING), HEADING) + text(right, titleY, total, { ...HEADING, end: 'end' })
-    + splitBar(parts, { x: PAD, y: titleY + 10, h: 14, room: right - PAD, all: sumOf(parts.map(part => part.usd)), gap: 2, radius: 3 })
+    + families.markup + splitBar(parts, { x: PAD, y: barY, h: 14, room: right - PAD, all: sumOf(parts.map(part => part.usd)), gap: 2, radius: 3 })
   parts.forEach(({ usd, color, label }, i) => {
     const cost = fmtCost(usd)
     bottom += PART_LINE
@@ -116,12 +160,14 @@ export const moneySection = (money: Money, total: string, W: number, y: number, 
     bottom += PART_LINE
     markup += text(PAD, bottom, cut(words.leadUnknown, right - PAD, LABEL), LABEL)
   }
-  const costliest = money.tasks.filter(task => TASK_PARTS.some(part => isShown(task[part]))).slice(0, TASKS_SHOWN)
+  const costliest = money.tasks.filter(task => TASK_PARTS.some(part => isCostShown(task[part]))).slice(0, TASKS_SHOWN)
+  let tasksAlt: string | undefined
   if (costliest.length) {
-    const list = tasksMarkup(costliest, W, bottom + 30, words)
+    const list = tasksMarkup(costliest, W, bottom + 30, words, rates)
+    tasksAlt = list.alt
     markup += list.markup
     bottom = list.bottom
   }
   const said = parts.map(({ usd, label }, i) => `${label} ${fmtCost(usd)} (${shares[i]})`).join(', ')
-  return { markup, bottom, alt: [`${words.moneyWent} ${total}: ${said}`, ...(money.isOrchestratorKnown ? [] : [words.leadUnknown])].join(' · ') }
+  return { markup, bottom, alt: [`${words.moneyWent} ${total}: ${said}`, ...families.alts, ...(money.isOrchestratorKnown ? [] : [words.leadUnknown]), ...(tasksAlt ? [tasksAlt] : [])].join(' · ') }
 }

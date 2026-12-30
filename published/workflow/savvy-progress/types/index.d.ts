@@ -299,8 +299,7 @@ export type PlanWindowKey = keyof PlanUsage
 export type BudgetPolicy = 'within' | 'full' | 'pace'
 /** How the user wants a family's 5-hour cap handled: resume stopped workers after the reset, or hold costly work until it. */
 export type FiveHourCap = 'resume' | 'hold'
-/** spentUsd: the family's estimated session spend when the reading was taken, when known. */
-export type UsageSample = { at: number; percentUsed: number; spentUsd?: number }
+export type UsageSample = { at: number; percentUsed: number }
 export type WindowHistory = { resetsAt?: string; samples: UsageSample[] }
 export type PlanHistory = Partial<Record<PlanWindowKey, WindowHistory>>
 export type PlanProjection = {
@@ -336,6 +335,18 @@ export type GateRefusal = { at: number; userMessages: number }
 export type BudgetDecision = { until: string; at: number; by: 'user' | 'orchestrator'; words?: string }
 /** How much of each window a dollar moves, in percent, where it was observed. */
 export type WindowRates = Partial<Record<PlanWindowKey, number>>
+/** Claude and Codex are two plans: a share of one is never added to a share of the other. */
+export type PlanRates = Partial<Record<PlanFamily, WindowRates>>
+/** One plan window's rate, the lowest any session measured in it; the reset tells the windows apart. */
+export type KeptRate = { resetsAt: string; rate: number }
+export type KeptRates = Partial<Record<PlanFamily, Partial<Record<PlanWindowKey, KeptRate[]>>>>
+/** A window's percent, and what had been spent when it was read. */
+export type SpendPoint = { percentUsed: number; usd: number }
+/** A plan window as last read, and where its measure starts: absent until a reading can start it. */
+export type PlanStretch = SpendPoint & { resetsAt: string; start?: SpendPoint }
+export type WindowStretches = Partial<Record<PlanWindowKey, PlanStretch>>
+/** By the relay's status name. */
+export type CodexStretches = Record<string, WindowStretches>
 export type CodexTokens = {
   input_tokens: number
   cached_input_tokens: number
@@ -357,6 +368,8 @@ export type CodexStatus = {
 export type UsageReadings = {
   /** Bounded observations and user-owned policies persist with the usage atom. */
   history?: Partial<Record<PlanFamily, PlanHistory>>
+  /** The measures of a dollar's share under way in this session. */
+  stretches?: { claude?: WindowStretches; codex?: CodexStretches }
   policies?: Partial<Record<PlanFamily, BudgetPolicy>>
   /** The user's standing word on the 5-hour cap, kept like a policy until they change it. */
   caps?: Partial<Record<PlanFamily, FiveHourCap>>
@@ -409,6 +422,8 @@ export type PaneView = {
   now: number
   models?: ModelHints
   usage?: UsageReadings
+  /** How much of each plan a dollar takes; absent until it is measured, and in a copy an earlier version saved. */
+  rates?: PlanRates
   /** Only while something is open. */
   opened?: { what: Opened; data: OpenedData }
 }
@@ -420,6 +435,8 @@ declare module 'claude-code' {
       runs: Runs
       /** The runs of this session already in `runs`: a further attempt replaces its task's sample, also after a reload. */
       recorded: Recorded
+      /** The store's rates of all sessions, as this one last read or wrote them. */
+      planRates: KeptRates
       flow: Flow | null
       agents: AgentRun[]
       /** What resumed workers did before, oldest first; no gate, estimate or running count reads it. */

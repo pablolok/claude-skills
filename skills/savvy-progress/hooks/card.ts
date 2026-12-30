@@ -9,6 +9,8 @@ import { forecast } from './forecast'
 import type { Durations, SizeDurations, Slot } from './forecast'
 import { nameOf, PHASE_NAME, smallStops } from './phases'
 import type { EntryPath } from './phases'
+import { costWithPercent, saidWithShare, SHARE_WORDS, windowLabels } from './plan-share'
+import type { FamilyShare, ShareWords } from './plan-share'
 import { afterYesOf, COLOR, coversMarkup, cut, dashedBar, endingOf, entranceOf, eventsOf, forecastAt, isWithinLimit, joinPixels, lasted, MINUTE_MS, num, pill, pillWidth, rect, shownAt, text, tick, TIME_WORDS, widthOf, wrapped, YES_COLOR } from './sketch'
 import type { Actors, Cover, Entrance, Layers, SketchLook, TextLook, TimeWords } from './sketch'
 import { FONT, plainText, xml } from './text'
@@ -16,7 +18,7 @@ import { KIND_COLOR, timelineHover } from './timeline-popup'
 import type { Stretch, TimelineHover, TimelineLane, TimelineWords } from './timeline-popup'
 import type { ActionKind, CommandOutcome, Trail, TrailAction, TrailCommand, TrailFile } from './trail'
 
-export type CardWords = TimeWords & TimelineWords & {
+export type CardWords = TimeWords & TimelineWords & ShareWords & {
   /** What the worker is doing, after its letter. */
   doing: Record<ActionKind, string>
   stopped: string
@@ -59,7 +61,7 @@ const listed = (items: string[], and: string): string => (items.length > 1 ? `${
 /** The card's own words; the rest are the circuit's. */
 export const CARD_WORDS: Readonly<Record<'en' | 'it', CardWords>> = {
   en: {
-    ...TIME_WORDS.en, doing: { read: 'is reading a file', edit: 'is writing a file', cmd: 'is running a command' }, stopped: 'has stopped', finished: 'has delivered',
+    ...TIME_WORDS.en, ...SHARE_WORDS.en, doing: { read: 'is reading a file', edit: 'is writing a file', cmd: 'is running a command' }, stopped: 'has stopped', finished: 'has delivered',
     since: time => `for ${time}`, ago: time => `${time} ago`, remaining: time => `in ${time}`, kinds: { read: 'reads', edit: 'writes', cmd: 'commands', think: 'thinks' },
     noTrail: 'No record of what it did', codex: 'It works in Codex: what it does there is not seen here',
     phase: 'Phase', place: (place, all) => `${place} of ${all}`, steps: 'Steps', time: 'Time', tokens: 'Tokens', context: 'Context', links: 'Links', uses: 'Uses the work of', serves: 'Is needed by',
@@ -73,7 +75,7 @@ export const CARD_WORDS: Readonly<Record<'en' | 'it', CardWords>> = {
     timelineAlt: 'Timeline details', fromTime: time => `from ${time}`, lessThanMinute: 'less than a minute', calls: n => `${n} calls`, commandError: 'error', commandOk: 'ok',
   },
   it: {
-    ...TIME_WORDS.it, doing: { read: 'legge un file', edit: 'scrive un file', cmd: 'esegue un comando' }, stopped: 'si è fermato', finished: 'ha consegnato',
+    ...TIME_WORDS.it, ...SHARE_WORDS.it, doing: { read: 'legge un file', edit: 'scrive un file', cmd: 'esegue un comando' }, stopped: 'si è fermato', finished: 'ha consegnato',
     since: time => `da ${time}`, ago: time => `${time} fa`, remaining: time => `tra ${time}`, kinds: { read: 'legge', edit: 'scrive', cmd: 'comandi', think: 'ragiona' },
     noTrail: 'Non c\'è traccia di quello che ha fatto', codex: 'Lavora in Codex: da qui non si vede cosa fa',
     phase: 'Fase', place: (place, all) => `${place} di ${all}`, steps: 'Passi', time: 'Tempo', tokens: 'Token', context: 'Contesto', links: 'Collegamenti', uses: 'Usa il lavoro di', serves: 'Serve a',
@@ -106,6 +108,8 @@ export type CardInput = {
   phasesOf?: (run: CircuitRun) => EntryPath | undefined
   /** The figures of the run the card shows, as the list writes them; a missing one is left out. */
   numbers: { tokens?: string; cost?: string; context?: string }
+  /** What that cost took of its worker's plan; undefined while it is not known. */
+  share?: FamilyShare
   /** Where the pressed chip was, for the worker to come from there. */
   openedFrom?: { x: number; y: number }
 }
@@ -223,9 +227,9 @@ const factsOf = (input: CardInput, look: CardLook, at: number): Facts | null => 
 
 // ---------------------------------------------------------------------------
 // Drawing. A section takes the bottom of the one above and answers its own, or null when it has nothing to say.
-// `covers` hide the pieces that come in one by one.
+// `covers` hide the pieces that come in one by one, `said` is what the alternative text adds for it.
 
-type Section = { body: string; bottom: number; covers?: Cover[]; timeline?: TimelineLane[] } | null
+type Section = { body: string; bottom: number; covers?: Cover[]; timeline?: TimelineLane[]; said?: string } | null
 type Sheet = { W: number; look: CardLook; facts: Facts }
 
 const isCodex = (run: CircuitRun): boolean => run.figure.startsWith('codex-')
@@ -459,21 +463,35 @@ const drawSteps = (sheet: Sheet, above: number): Section => {
   return { body: body + links + marks, bottom: y - STEP_ROW_HEIGHT + 4 }
 }
 
-const drawNumbers = ({ W, look: { words }, facts: { run, now } }: Sheet, above: number, numbers: CardInput['numbers']): Section => {
+// A long figure is written smaller before it is cut.
+const FIGURE_SIZES = [13.5, 12, 10.5]
+const LEAST_FIGURE = 10.5
+const figureSizeIn = (value: string, room: number): number | undefined => FIGURE_SIZES.find(size => widthOf(value, { size, isBold: true }) <= room)
+
+type NumberTile = [label: string, value: string]
+/** The cost with its share where the tile has the room for both, the cost alone where it has not. */
+const costTile = (cost: string, share: FamilyShare | undefined, room: number, words: CardWords): { tile: NumberTile; said?: string } => {
+  const label = share && windowLabels(words.cost, share.window, words).find(l => widthOf(l, LABEL) <= room)
+  const value = costWithPercent(cost, share)
+  return label && figureSizeIn(value, room) ? { tile: [label, value], said: `${words.cost} ${saidWithShare(cost, share, words)}` } : { tile: [words.cost, cost] }
+}
+
+const drawNumbers = ({ W, look: { words }, facts: { run, now } }: Sheet, above: number, { numbers, share }: Pick<CardInput, 'numbers' | 'share'>): Section => {
   const time = lasted((isOpen(run) ? now : run.endedAt ?? run.startedAt) - run.startedAt)
-  const tiles = [[words.time, time], [words.tokens, numbers.tokens], [words.cost, numbers.cost], [words.context, numbers.context]].filter((t): t is [string, string] => !!t[1])
-  const across = Math.min(tiles.length, W < 300 ? 2 : 4)
+  const count = [time, numbers.tokens, numbers.cost, numbers.context].filter(Boolean).length
+  const across = Math.min(count, W < 300 ? 2 : 4)
   const step = (W - 2 * PAD) / across
   const room = step - 6 - 16
+  const cost = numbers.cost ? costTile(numbers.cost, share, room, words) : undefined
+  const tiles = [[words.time, time], [words.tokens, numbers.tokens], ...(cost ? [cost.tile] : []), [words.context, numbers.context]].filter((t): t is NumberTile => !!t[1])
   const y = above + 19
   const body = tiles.map(([label, value], i) => {
     const [x, top] = [PAD + (i % across) * step, y + Math.floor(i / across) * 48]
-    // A long figure is written smaller before it is cut.
-    const size = [13.5, 12, 10.5].find(s => widthOf(value, { size: s, isBold: true }) <= room) ?? 10.5
+    const size = figureSizeIn(value, room) ?? LEAST_FIGURE
     return rect(x, top, step - 6, 42, COLOR.tile, ' rx="6"') + text(x + 9, top + 16, cut(label, room, LABEL), LABEL)
       + text(x + 9, top + 33, cut(value, room, { size, isBold: true }), { size, isBold: true, fill: COLOR.strong })
   }).join('')
-  return { body, bottom: y + Math.ceil(tiles.length / across) * 48 - 6 }
+  return { body, bottom: y + Math.ceil(tiles.length / across) * 48 - 6, ...(cost?.said ? { said: cost.said } : {}) }
 }
 
 const LINKS_SHOWN = 3
@@ -816,10 +834,11 @@ const draw = (input: CardInput, facts: Facts, W: number, look: CardLook, { hasFi
   let { body, bottom } = head
   const covers = [...head.covers]
   let timeline: TimelineLane[] = []
+  const said: string[] = []
   const sections: ((above: number) => Section)[] = [
     above => drawPhase(sheet, above, input.phasesOf?.(run)),
     above => drawSteps(sheet, above),
-    above => drawNumbers(sheet, above, input.numbers),
+    above => drawNumbers(sheet, above, input),
     above => drawLinks(sheet, above),
     above => drawTimeline(sheet, above, input.trailOf, hasSpans),
     above => drawFiles(sheet, above, did.files, did.otherFiles),
@@ -833,6 +852,7 @@ const draw = (input: CardInput, facts: Facts, W: number, look: CardLook, { hasFi
     bottom = drawn.bottom
     covers.push(...(drawn.covers ?? []))
     if (drawn.timeline) timeline = drawn.timeline
+    if (drawn.said) said.push(drawn.said)
   }
   const height = Math.ceil(bottom + 16)
   const svgOf = (css: string, inner: string, h = height): string =>
@@ -845,7 +865,7 @@ const draw = (input: CardInput, facts: Facts, W: number, look: CardLook, { hasFi
     return { height: h, source: svgOf(`${look.css}<style>${MOTION_CSS}${entrance.isOn ? ENTRANCE_CSS : ''}${STILL_CSS}</style>`, coversMarkup(covers, entrance, 'wc-') + head.actorsAt(entrance, hasFigure), h) }
   }
   const state = { running: words.atWork, waiting: words.parked, done: words.delivered, failed: words.failed }[run.state]
-  return { source, actorsAt, height, timeline, alt: [letter, title, size && words.sized(size), state, run.count].filter(Boolean).join(' · ') }
+  return { source, actorsAt, height, timeline, alt: [letter, title, size && words.sized(size), state, run.count, ...said].filter(Boolean).join(' · ') }
 }
 
 export type WorkerCard = Layers & { hover?: TimelineHover }

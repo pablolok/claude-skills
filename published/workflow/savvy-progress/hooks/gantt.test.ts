@@ -345,8 +345,8 @@ test('the card and the Gantt give a sized task the same end, by the times of its
 // ---------------------------------------------------------------------------
 // The money, under the plan.
 
-const MONEY: Money = { parts: { orchestrator: 4, firstRound: 3, furtherRounds: 1.5, stopped: .6, outside: .3 }, isOrchestratorKnown: true,
-  tasks: [{ title: 'Orders', firstRound: 2, furtherRounds: 1.5, stopped: 0 }, { title: 'Prices', firstRound: 1, furtherRounds: 0, stopped: .6 }] }
+const MONEY: Money = { parts: { orchestrator: 4, firstRound: 3, furtherRounds: 1.5, stopped: .6, outside: .3 }, families: { claude: 7.4, codex: 2 }, isOrchestratorKnown: true,
+  tasks: [{ title: 'Orders', families: { claude: 3.5, codex: 0 }, firstRound: 2, furtherRounds: 1.5, stopped: 0 }, { title: 'Prices', families: { claude: .1, codex: 1.5 }, firstRound: 1, furtherRounds: 0, stopped: .6 }] }
 /** Where a text stands. */
 const lineOf = (source: string, said: string): number => labelsOf(source).find(l => l.text === said)?.y ?? NaN
 
@@ -372,8 +372,19 @@ test('its total is the figure of the card, and the entry\'s own cost stays on th
   for (const W of WIDTHS) expect(troubles(sourceOf({ money: MONEY, entry }, W), W)).toEqual([])
 })
 
+test('the rates put the shares in the money under the plan, for which it is longer, and nowhere else', () => {
+  const rates = { claude: { fiveHour: .4, week: .04 }, codex: { fiveHour: 13, week: 2 } }
+  const entry = { id: 'BKLG-012', title: 'Orders', isFound: true, cost: '$148', phases: [], next: [{ id: 'BKLG-013', title: 'Export' }] } as unknown as NonNullable<GanttInput['entry']>
+  const [plain, drawn] = [gantt(input({ money: MONEY }), 430, LOOK, AT), gantt(input({ money: MONEY, rates }), 430, LOOK, AT)]
+  expect(textsOf(drawn.source)).toEqual(expect.arrayContaining(['5h 3% · week 0.3%', '5h 26% · week 4%', '$3.50 · 1.4%', '$1.60 · 20%']))
+  expect(drawn.height - plain.height).toBe(40)
+  expect(drawn.alt).toContain('Claude 5h 3%, week 0.3% · Codex 5h 26%, week 4%')
+  expect(sourceOf({ rates })).toBe(sourceOf())
+  expect(textsOf(sourceOf({ money: MONEY, entry, rates }))).toContain('$148')
+})
+
 test('with no cost the plan is what it was, whatever is known of the money', () => {
-  const nothing: Money = { parts: { orchestrator: 0, firstRound: 0, furtherRounds: 0, stopped: 0, outside: 0 }, tasks: [], isOrchestratorKnown: true }
+  const nothing: Money = { parts: { orchestrator: 0, firstRound: 0, furtherRounds: 0, stopped: 0, outside: 0 }, families: { claude: 0, codex: 0 }, tasks: [], isOrchestratorKnown: true }
   expect(sourceOf({ money: nothing })).toBe(sourceOf())
   expect(sourceOf({ money: MONEY, cost: undefined })).toBe(sourceOf({ cost: undefined }))
 })

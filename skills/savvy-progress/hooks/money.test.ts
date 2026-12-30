@@ -11,7 +11,7 @@ const partsOf = (rows: MoneyRow[], orchestratorUsd = 0) => moneyOf({ rows, plan:
 const sumOf = ({ parts }: Money): number => Object.values(parts).reduce((sum, usd) => sum + usd, 0)
 
 test("the orchestrator's cost is a part, also with no worker yet", () => {
-  expect(moneyOf({ rows: [], plan: PLAN, orchestratorUsd: 2.5 })).toEqual({ parts: { ...NOTHING, orchestrator: 2.5 }, tasks: [], isOrchestratorKnown: true })
+  expect(moneyOf({ rows: [], plan: PLAN, orchestratorUsd: 2.5 })).toEqual({ parts: { ...NOTHING, orchestrator: 2.5 }, families: { claude: 2.5, codex: 0 }, tasks: [], isOrchestratorKnown: true })
 })
 
 test("with no ledger the orchestrator's cost is said unknown, not zero, and the workers' stay", () => {
@@ -36,7 +36,7 @@ test('a task that left the plan because it was accepted is still a task, in all 
   const rows = [row('Prices', { isTask: true, isLive: false }), row('Prices', { startedAt: 5, round: 2, claudeUsd: 3 })]
   const { parts, tasks } = moneyOf({ rows, plan: PLAN, orchestratorUsd: 0 })
   expect(parts).toEqual({ ...NOTHING, firstRound: 1, furtherRounds: 3 })
-  expect(tasks).toEqual([{ title: 'Prices', firstRound: 1, furtherRounds: 3, stopped: 0 }])
+  expect(tasks).toEqual([{ title: 'Prices', families: { claude: 4, codex: 0 }, firstRound: 1, furtherRounds: 3, stopped: 0 }])
 })
 
 test('a new worker on a task that another handed in makes a further round, and on one that was only stopped the first', () => {
@@ -48,13 +48,13 @@ test('a new worker on a task that another handed in makes a further round, and o
 
 test('a worker reused for another task leaves each task its own cost', () => {
   const { tasks } = moneyOf({ rows: [row('Orders', { isLive: false, isTask: true, claudeUsd: 2 }), row('Export', { startedAt: 5, claudeUsd: 4 })], plan: PLAN })
-  expect(tasks).toEqual([{ title: 'Export', firstRound: 4, furtherRounds: 0, stopped: 0 }, { title: 'Orders', firstRound: 2, furtherRounds: 0, stopped: 0 }])
+  expect(tasks).toEqual([{ title: 'Export', families: { claude: 4, codex: 0 }, firstRound: 4, furtherRounds: 0, stopped: 0 }, { title: 'Orders', families: { claude: 2, codex: 0 }, firstRound: 2, furtherRounds: 0, stopped: 0 }])
 })
 
 test("a task's cost holds its stopped runs, and work outside the plan is no task", () => {
   const { tasks } = moneyOf({ plan: PLAN, rows: [row('orders', { isStopped: true, claudeUsd: 5 }), row('Orders', { startedAt: 1 }), row('Orders', { startedAt: 2, round: 2, claudeUsd: 2 }),
     row('Look around', { claudeUsd: 9 }), row('Export', { claudeUsd: 0 })] })
-  expect(tasks).toEqual([{ title: 'Orders', firstRound: 1, furtherRounds: 2, stopped: 5 }])
+  expect(tasks).toEqual([{ title: 'Orders', families: { claude: 8, codex: 0 }, firstRound: 1, furtherRounds: 2, stopped: 5 }])
 })
 
 test("a Codex session over several rows gives each what it gained there, in order of time, beside its relay's cost", () => {
@@ -62,6 +62,14 @@ test("a Codex session over several rows gives each what it gained there, in orde
   // Handed in the other way round: the second row's status holds the first one's use too.
   const rows = [row('Orders', { startedAt: 20, round: 2, ...met(300, 9) }), row('Orders', { startedAt: 10, ...met(100, 4) })]
   expect(partsOf(rows)).toEqual({ ...NOTHING, firstRound: 4.5, furtherRounds: 5.5 })
+})
+
+test("the cost is told apart by plan, of the flow and of each task: a relay's own is Claude's", () => {
+  const met = (tokens: number, usd: number) => ({ codex: [{ session: 's1', tokens, usd }], claudeUsd: 0.5 })
+  const { families, tasks } = moneyOf({ plan: PLAN, orchestratorUsd: 10, rows: [row('Orders', met(100, 4)), row('Export', { startedAt: 1, isStopped: true, ...met(300, 9) }),
+    row('Look around', { startedAt: 2, claudeUsd: 3 })] })
+  expect(families).toEqual({ claude: 14, codex: 9 })
+  expect(tasks.map(task => [task.title, task.families])).toEqual([['Export', { claude: 0.5, codex: 5 }], ['Orders', { claude: 0.5, codex: 4 }]])
 })
 
 test('two Codex sessions are counted apart', () => {
@@ -101,5 +109,6 @@ test('the parts add up to the total in every flow', () => {
     const money = moneyOf({ rows, plan: PLAN, orchestratorUsd })
     expect(Math.abs(sumOf(money) - total)).toBeLessThan(1e-9)
     expect(Math.min(...Object.values(money.parts))).toBeGreaterThanOrEqual(0)
+    expect(Math.abs(money.families.claude + money.families.codex - total)).toBeLessThan(1e-9)
   }
 })

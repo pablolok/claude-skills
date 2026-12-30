@@ -1,7 +1,7 @@
 // The Gantt: the whole plan over time, a row per task, what happened solid and what is still to come dashed. Pure, as
 // the circuit: the panel hands it rows already put into words, colors and figures, and the time. When the flow works on a
 // backlog entry, the entry's own drawings go around it.
-import type { BacklogOverview, EntryBoard, PhasePress, Size } from '../types'
+import type { BacklogOverview, EntryBoard, PhasePress, PlanRates, Size } from '../types'
 import type { CircuitRun, CircuitTask, CircuitWords, RunState } from './circuit'
 import { currentOf, inOrder, isOpen, lettersOf, linksOf } from './crew'
 import { endRange, forecast, roundLeft } from './forecast'
@@ -75,6 +75,8 @@ export type GanttInput = {
   cost?: string
   /** Where that cost went; it is drawn under the plan. */
   money?: Money
+  /** How much of each plan a dollar takes, where it is known. */
+  rates?: PlanRates
   /** The backlog entry the flow works on. */
   entry?: EntryBoard
   /** The stop of the entry's phases whose popup is open. */
@@ -494,7 +496,7 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
   // `planEnd` is the lowest line of the plan, `planRoom` the space under it when nothing comes next.
   const finish = (upper: string, planEnd: number, planRoom: number, zones: Zone[]): GanttDrawing => {
     // The backlog alone, with no work of a flow over it, has nothing to say of its money.
-    const money = input.money && input.cost && (hasWork || !overview) ? moneySection(input.money, input.cost, W, planEnd, words) : undefined
+    const money = input.money && input.cost && (hasWork || !overview) ? moneySection(input.money, input.cost, W, planEnd, words, input.rates) : undefined
     const [y, room] = money ? [money.bottom, CLOSING_ROOM] : [planEnd, planRoom]
     const backlog = overview && overviewList(overview, W, y, hasWork, words)
     const below = backlog ?? (entry?.next.length ? nextList(entry.next, W, y + 14, words) : undefined)

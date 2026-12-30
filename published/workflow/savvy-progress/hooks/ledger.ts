@@ -7,7 +7,7 @@ export const readingOf = (cost: { usd: number } | undefined, at: number): Ledger
   cost && Number.isFinite(cost.usd) && cost.usd >= 0 ? { usd: cost.usd, at } : undefined
 
 // Two readings can be written in the other order than they were taken: the older one says nothing new.
-const isOlder = (reading: LedgerReading, last: LedgerReading | undefined): boolean => last !== undefined && reading.at <= last.at
+export const isOlder = (reading: Pick<LedgerReading, 'at'>, last: LedgerReading | undefined): boolean => last !== undefined && reading.at <= last.at
 
 /** What was billed between two readings. A lower total is a ledger that began again, from zero: all of it came since. */
 const riseFrom = (last: LedgerReading | undefined, { usd }: LedgerReading): number =>
