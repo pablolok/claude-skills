@@ -136,9 +136,9 @@ and the flow cannot be finished with lines still in it.
 
 | Phase | State | What it delivers |
 |---|---|---|
-| **P1** Rounds in the circuit | 🔎 — shipped in savvy-progress 1.39.0 on 2026-12-29; to see in the real panel | the `round` field, the folded lines, what is outside the flow set apart, the time at work |
-| **P2** The rule | 🔎 — shipped in savvy-flow 2.8.0 on 2026-12-29; to see in a long flow | savvy-flow gathers, opens rounds whole, checks once per round |
-| **P3** List and Gantt | 🔎 — shipped in savvy-progress 1.40.0 on 2026-12-29, to see in the real panel | the same rounds in the other two views |
+| **P1** Rounds in the circuit | ✅ — shipped in savvy-progress 1.39.0 on 2026-12-29; proven on 2026-12-30 | the `round` field, the folded lines, what is outside the flow set apart, the time at work |
+| **P2** The rule | ✅ — shipped in savvy-flow 2.8.0 on 2026-12-29; proven on 2026-12-30 | savvy-flow gathers, opens rounds whole, checks once per round |
+| **P3** List and Gantt | ✅ — shipped in savvy-progress 1.40.0 on 2026-12-29, proven on 2026-12-30 | the same rounds in the other two views |
 
 P1 and P2 ship together: neither gives the owner the order asked for without the other.
 

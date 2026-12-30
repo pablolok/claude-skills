@@ -101,7 +101,7 @@ open conversation already lists goes at its next summary.
 
 | phase | state | what it delivers |
 |---|---|---|
-| **P1** Lean twins | ⏳ — written, tried and published on 2026-12-29 | Heavy and Careful start with a third of the context, same work |
+| **P1** Lean twins | ✅ — published on 2026-12-29, in use in three projects; on 2026-12-30, 95% of the last 20 Careful tasks, lean and not, were done at the first round | Heavy and Careful start with a third of the context, same work |
 | **P2** Command output | 📋 — measured on 2026-12-29: worth 0.4%, to drop if the owner agrees | long output goes to a file, totals and failures read first; code read as now |
 | **P3** The skill's rare parts | 📋 | what few flows use moves to `references/`, no rule lost |
 | **P4** One entry per session | 📋 — measured on 2026-12-29: a summary at a flow's end is worth 2%, to drop if the owner agrees | proposed at an entry's close: the orchestrator's own context starts small |

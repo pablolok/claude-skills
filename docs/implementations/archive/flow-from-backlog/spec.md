@@ -210,10 +210,10 @@ never counted as done, and only the backlog's own closing rule closes an entry.
 
 | Phase | State | What it delivers |
 |---|---|---|
-| **P1** The link | 🔎 — proven in a command-line session on 2026-12-29, with a register and without; to see in a real flow | savvy-flow starts from an entry and leaves it up to date, with time and cost; the `🔎` mark and `Spent` in the backlog skill. First phase that gives the owner what was asked |
-| **P2** The panel | 🔎 — shipped in savvy-progress 1.37.0 on 2026-12-29, the Gantt with no entry named in 1.38.0; to see in the real panel | the line of phases, the Gantt under it, "Next, in the backlog"; with no entry named, what is under way and next |
-| **P2b** Phase detail and steps | 🔎 — shipped in savvy-progress 1.40.0 on 2026-12-29, to see in the real panel | a press on a phase says what it delivers; the worker's card shows its phase and its steps, one by one |
-| **P3** Trial | ⏳ — [[BKLG-005]] P1 done from its entry on 2026-12-29: 18 min and $10.5, beside 25 min and $10.5 for [[BKLG-007]], of the same size; `Spent` came out by itself, phase and status were written by the orchestrator. Still to do: a session open in another folder | one real phase done from its entry, with the session open in another folder, measured against a similar one before |
+| **P1** The link | ✅ — proven in a command-line session on 2026-12-29, with a register and without; proven on 2026-12-30 | savvy-flow starts from an entry and leaves it up to date, with time and cost; the `🔎` mark and `Spent` in the backlog skill. First phase that gives the owner what was asked |
+| **P2** The panel | ✅ — shipped in savvy-progress 1.37.0 on 2026-12-29, the Gantt with no entry named in 1.38.0; proven on 2026-12-30 | the line of phases, the Gantt under it, "Next, in the backlog"; with no entry named, what is under way and next |
+| **P2b** Phase detail and steps | ✅ — shipped in savvy-progress 1.40.0 on 2026-12-29, proven on 2026-12-30 | a press on a phase says what it delivers; the worker's card shows its phase and its steps, one by one |
+| **P3** Trial | ✅ — [[BKLG-005]] P1 done from its entry on 2026-12-29: 18 min and $10.5, beside 25 min and $10.5 for [[BKLG-007]], of the same size; `Spent` came out by itself, phase and status were written by the orchestrator. A session open in another folder did a phase of a trial project on 2026-12-29: phase, `Spent` and commit subject right | one real phase done from its entry, with the session open in another folder, measured against a similar one before |
 
 P1 touches the three plugins, P2 and P2b savvy-progress alone.
 

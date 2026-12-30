@@ -78,9 +78,9 @@ guess to the minute, wrong for the reason of D5); sizes only in the register (a 
 
 | phase | state | what it delivers |
 |---|---|---|
-| **P1** Times that hold (M) | 🔎 — built and published on 2026-12-29, to see in the real panel | D1 to D5 corrected, in the Gantt and in the worker's card |
-| **P2** Sizes in the flow (M) | 🔎 — built and published on 2026-12-29, to see in a real flow | a size for each task, seen in the Gantt and in the card, its minutes learned; works with no backlog |
-| **P3** Sizes in the backlog (M) | 🔎 — built and published on 2026-12-29, to see in the dashboard | a size for an entry and for its phases, on the dashboard, asked for by the gate where missing, taken as the start by a flow when there is one |
+| **P1** Times that hold (M) | ✅ — built and published on 2026-12-29, proven on 2026-12-30 | D1 to D5 corrected, in the Gantt and in the worker's card |
+| **P2** Sizes in the flow (M) | ✅ — built and published on 2026-12-29, proven on 2026-12-30 | a size for each task, seen in the Gantt and in the card, its minutes learned; works with no backlog |
+| **P3** Sizes in the backlog (M) | ✅ — built and published on 2026-12-29, proven on 2026-12-30 | a size for an entry and for its phases, on the dashboard, asked for by the gate where missing, taken as the start by a flow when there is one |
 
 ## Acceptance
 

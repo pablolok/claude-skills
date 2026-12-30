@@ -45,7 +45,7 @@ Workers of the last 14 days, read from the transcripts (Claude: 524 runs, 33,089
 
 | phase | state | what it delivers |
 |---|---|---|
-| **P1** Three marks (M) | 🔎 — shipped in savvy-progress 1.42.0 and savvy-flow 2.11.0 on 2026-12-29, on the approved drawing; to see in the real panel | the card tells passed, red tests and error apart, for Claude and for Codex |
+| **P1** Three marks (M) | ✅ — shipped in savvy-progress 1.42.0 and savvy-flow 2.11.0 on 2026-12-29, on the approved drawing; proven on 2026-12-30 | the card tells passed, red tests and error apart, for Claude and for Codex |
 | **P2** Generic rules (S) | ⛔ **dropped** on 2026-12-29 — measured: nothing to gain, a rule is read at every turn | at most five rules in the workers' definitions |
 
 ## Seen while building P1: steps closed on a worker still at work

@@ -55,9 +55,9 @@ that go on by themselves).
 
 | phase | state | what it delivers |
 |---|---|---|
-| **P1** Costs that are true (M) | 🔎 — built on 2026-12-30, on the approved drawing; to see in the real panel | the ledger read for workers and session, the list corrected, the advisor counted |
-| **P2** Where the money went (M) | 🔎 — built on 2026-12-30, on the approved drawing; to see in the real panel | the five parts and the costliest tasks under the Gantt |
-| **P3** Each tier's record (S) | 🔎 — built on 2026-12-30, to see in real flows | first-round share, median cost and time per tier and model, over sessions, on the line the orchestrator already reads |
+| **P1** Costs that are true (M) | ✅ — built on 2026-12-30, on the approved drawing; proven on 2026-12-30 | the ledger read for workers and session, the list corrected, the advisor counted |
+| **P2** Where the money went (M) | ✅ — built on 2026-12-30, on the approved drawing; proven on 2026-12-30 | the five parts and the costliest tasks under the Gantt |
+| **P3** Each tier's record (S) | ✅ — built on 2026-12-30, proven on 2026-12-30 | first-round share, median cost and time per tier and model, over sessions, on the line the orchestrator already reads |
 
 ## Acceptance
 
