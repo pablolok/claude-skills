@@ -63,42 +63,118 @@ pause. The count nudge keeps its own hook and runs only once the check lets the 
 
 ## 3. The tester
 
-An option of the panel, `tester`, also set by `/savvy-tester`: **auto** (default: the user has nothing to turn on) ·
-**off** · **always**. The
-`progress` answer tells the orchestrator the value; the rules are in one reference file it reads only when not off.
+Workers that talk to each other: the developer hands its work in, a fresh pair of eyes tries it, the defects go back to the developer, and the orchestrator
+is woken once, by work that was tried.
 
-- **The developer launches the tester**, with a test brief the orchestrator wrote from the request, so the developer
-  does not choose what is tried. The defects come back to the developer.
-- **A new tester every round, two rounds at most.** A second message to the same tester would not come back (section 1).
-- It **tries** the change (runs it, writes failing tests); it does not comment on the code. Each defect carries the
-  steps, what was expected and what came out.
-- It runs on Codex when Codex is allowed for the work, otherwise on Medium.
-- It **replaces** the orchestrator's intermediate checks on that task. The orchestrator keeps the diff review and the
-  final verdict.
+### Who starts it: the panel
 
-**auto: the orchestrator decides, task by task, while it plans.** It already knows the request and the risk, so the
-choice costs no extra step. The plan shown to the user names the tasks that get a tester, each with its reason in a few
-words; the user can add or remove one. The question it answers is: *if this were wrong and the tests were green, who
-would notice, and what would it cost?* What usually says yes, as examples and not as a rule: permissions, money, personal
-data, stored data deleted or migrated, an interface other parts use, a behaviour no automated test can show.
+The panel already holds a report whose check has not passed. In the same place, when the task has a tester, it starts one, waits for its answer, and:
 
-It may also add a tester when a report comes back weaker than expected, in place of its own check.
+| The answer | What happens |
+|---|---|
+| passes | the report is delivered, with one line added: passed, at which round, and the medium and low defects listed under it |
+| finds defects, rounds left | the report is sent back **with the defects**: mend what is real, say in the report what is not, hand in again |
+| finds defects at the third round | the report is delivered with the defects still open added to it: the orchestrator changes the method or asks |
+| none (stopped, failed, over 15 minutes, no verdict line) | the report is delivered, saying so |
 
-**The orchestrator decides, the developer launches.** If the orchestrator launched it, every round would wake it twice:
-the tester's report, then the developer's fix.
+The developer that writes a line starting with `DISPUTED:` in its report, having edited nothing, disputes the defects: no new tester, its reasons and the defects go to the orchestrator
+together. So does one that hands in again after doing nothing but read. **Anything else counts as a change**, and a new tester starts: a script, a build, a call to a connected tool. The first
+version looked for commands known to write and missed all of those, which are how pictures and poses are mended (found by the review, 2026-12-30): work mended by a script read as "changed nothing", and
+work changed after a pass kept it. In doubt it is a change, for one tester too many costs about ten cents and a false pass costs the trust in all of them.
+
+Why the panel and not the developer, as first designed. Measured on 2026-12-30: the `Agent` tool costs every worker 5,900 tokens of context, read again at every
+step (a lean Careful starts at 33,000, the full one at 65,600), and only the full types have it. Started by the panel it costs the developer nothing, works for every
+tier and for the Codex relays, cannot be forgotten, and the developer does not choose what is tried. Proven with a probe: a hook on a worker's tool call started an
+agent under that worker, waited 53 seconds and answered the call with its report, which woke nobody else. A hook has 40 seconds of its own time and up to 20 minutes of waiting inside
+the engine's calls, so the wait must be one of those.
+
+**Only work of the worker's own is a pause.** The host lists the whole session's background work, so a command of another worker once let a report through untried. A worker that
+reports while its own command runs is told as not tried yet, and is tried when it reports again; a pass beside a server left running stays one, and names it.
+
+Where the panel is missing or too old (its schema offers no `tester`), the orchestrator starts the tester itself before it accepts.
+
+### What the orchestrator gives
+
+A task of `progress` carries `tester`: the path of a **test brief**, a file the orchestrator writes from the request. A path and not the text, for the tasks are sent
+again at every call. A task without it has no tester. The plan shown to the user names the tasks that get one, each with its reason in a few words.
+
+**Which tasks: the orchestrator decides while it plans.** The question is: *if this were wrong and the check were green, who would notice, and what would it cost?*
+What usually says yes: permissions, money, personal data, stored data deleted or migrated, an interface other parts use, a behaviour no automated test shows, a result
+judged by eye. A purely mechanical task never.
+
+An option of the panel, `tester`, also set by `/savvy-tester`: **auto** (default, as above), **off** (the field is ignored), **always** (every task that changes something gets one). The
+answer to a `progress` call that sets tasks says the value when it is not `auto`.
+
+### The tester itself
+
+A type of its own, `savvy-tester`: Sonnet, medium effort, files to read and a shell, nothing else. Its rules live in its definition, so a test brief holds only the case.
+
+- It has not seen the work and is not told what changed, by whom, or what the developer thinks. It does not read reports, plans or other rounds.
+- It **tries**: runs the thing, writes a failing test in a folder of its own, opens each picture at full size and enlarges each part. It does not comment on style.
+- It changes nothing in the project and leaves the tree as it found it.
+- Each defect carries where, what it did, what it saw, what should have been, and a grade: **high**, it is wrong or cannot be so, even when all the rest is good; **medium**, right in substance,
+  something slight is off; **low**, a matter of finish. Only high fails the work; the others are listed under the line that says it passed.
+  First written by how soon one notices, and with medium failing too: an arm that no body could have came out as medium in two rounds, was argued away and shown, and the owner
+  refused it at sight; while slight things sent work back. A known fault passed as medium now sets the tester aside, so the key tests the grade too.
+- Its answer opens with `VERDICT: PASS` or `VERDICT: FAIL`. In doubt it says what makes it doubt, and does not fail the work for it.
+
+A new one every round: a tester that has seen the first version is no longer fresh, and an answer to a second message goes to the main session.
+
+### Work judged by eye
+
+The case: ten poses of a character passed every number and the orchestrator's look at a reduced sheet; the owner saw in one glance that an arm was wrung. Then three rounds by hand, told by the session that ran them (2026-12-30):
+
+| | Round 1 | Round 2 | Round 3, grades and givens told |
+|---|---|---|---|
+| known faults caught | 4 of 4 | 3 of 3 | 3 of 3 |
+| known good passed | 1 of 1 | 0 of 1 | 2 of 2 |
+| new pictures failed | 8 of 16: 7 real, 1 false | 19 of 24; of the 5 marked high, none was | 10 of 25; the 2 marked high were real, but medium |
+| time, tokens | 84 s, 96k | 95 s, 140k | 144 s, 147k |
+
+The first two had the same prompt and model and a very different harshness; in the third the pictures were partly others too, so how much the prompt did is not known. A blind comparison
+of 8 pairs, before against after (53 s, 78k), found the new better in 4, equal in 3, and one small loss, true, that no round had said. So for this kind of work the test brief also holds:
+
+- **known faults and known goods, mixed in with the new work** and not told: two faults the owner once caught and two results the owner accepted. The key stays out of the folder. A tester that passes a fault or
+  fails a good **is set aside**: its verdict is worth nothing, and "until it passes" would never end;
+- what the grades mean for this subject, and **what is given** and no fault (a character's build, the camera, an unfinished floor);
+- from the second round on, **before against after, blind**, when something that existed was mended: it says what got worse, which pass or fail does not.
+
+**The panel compares with the key.** Beside the test brief may stand a file of the same name ending in `.key`, one line a piece (`p04 fault`, `p13 good`), written by whoever
+mixes the pieces, and never named to the tester. With such a key the tester's answer lists every piece (`p04 FAIL`). A verdict that misses a fault or fails a good is set aside: the
+developer never sees it and a new tester starts, once for each hand-in and without using up a round. With a key the overall line decides nothing, for the known faults make every right tester answer `FAIL`: the
+round passes when every piece the key does not name passes, and the developer is told which pieces are known, to leave out what is said of them. Set aside twice, the report is delivered saying that no tester could be trusted, which means
+that the test brief is not clear.
+
+The orchestrator still looks last, at the same enlarged pictures, and shows the owner the result only with what is still wrong said.
+
+Seen in a third run by hand, 14 pictures and five rounds (84 to 122 s, 105k to 145k tokens each): every round was trusted by its
+known pieces, and two trusted testers still gave opposite answers on one unchanged picture. Such a piece is the orchestrator's to
+judge. A tester asked only what the pictures show (21 s, 60k tokens) found two that told another action.
 
 ## 4. In the circuit
 
-A letter travels from the developer's chip to the tester's and back: green with no defects, red with some. Only for
-messages that were sent.
+Chosen by the owner on 2026-12-30, on a drawing made with the panel's own graphics. A tester shown as a chip under "outside
+the plan" said nothing of whom it was testing, and one that had found defects read "delivered", in green.
+
+- **The tester is docked to its developer**: a tag on the lower right edge of the task's chip, with its small figure and one
+  word: `trying` (violet), `2 defects` (red; how many fail the work, or just `defects` when its answer does not let them be
+  counted), `passed` (green), `disputed` or `no verdict` (amber). One tag a task, that of the last round. It takes the gap
+  under the chip, so the board grows no taller, and it covers no wire and no word. A tester has no chip of its own, running
+  or ended.
+- **Their letters are in the messages**: `A → Tester: to try, round 1`, `Tester → A: 2 defects, round 1`, `Tester → A:
+  passed, round 2`, in the tag's colours, by time among the orchestrator's; the list stays four long. In the animated board
+  a letter travels between the figure in the chip and its tag, as the orchestrator's do.
+- **It has a look of its own**: violet, a visor and a lens, in the list, in the tag and on its card, whatever the theme.
+- **In the list** its row follows its developer's.
+- With no tester in the flow every drawing stays as it was, byte for byte.
 
 ## 5. Phases
 
 | Phase | State | What it delivers |
 |---|---|---|
 | **P1** Check | ✅ — shipped in savvy-progress 1.35.0 and savvy-flow 2.6.0; proven in a command-line session, proven on 2026-12-30 | section 2, and the defect of section 1 |
-| **P2** Tester | 📋 | section 3 |
-| **P3** Letters | 📋 | section 4 |
+| **P2** Tester | 🔎 — built and reviewed on 2026-12-30; the whole round (failed, mended, passed) seen live on both roads in command-line sessions; to see in the real panel | section 3 |
+| **P3** The tester beside its developer, and their letters | 🔎 — built and looked at in pictures on 2026-12-30; its movement and the click on the tag are to see in the real panel | section 4 |
 | **P4** Trial | 📋 | one real job done with the tester, measured against the previous one |
 
 **The trial decides.** The tester stays only if, together: the Claude cost per accepted task is not higher; it found at

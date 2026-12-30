@@ -31,6 +31,20 @@ const actorsOf = (over: Partial<CardInput> = {}, gone = 0, look = LOOK, at = AT)
 /** The card of a worker with one run on Orders. */
 const only = (over: Partial<CircuitRun>, more: Partial<CardInput> = {}) => sourceOf({ tasks: PLAN.slice(0, 1), runs: [run('a', 'Orders', over)], trailOf: () => undefined, ...more })
 
+test('the tester’s card keeps its violet visor and lens in every theme', () => {
+  const tester = run('a', 'Tester · Orders', { tag: 'tester', color: '#b79bff', figure: 'tester', testOf: 'orders' })
+  for (const dress of [null, ...Object.values(DRESSES)]) {
+    const look = { ...LOOK, css: figureCss(dress), figure: (name: string, walking: boolean) => figureSvg(name, dress, walking, 1) }
+    const card = workerCard(input({ runs: [tester] }), 430, look, AT)!
+    const drawing = card.source + card.actorsAt(0).source
+    expect(drawing).toContain('class="c-tester run"')
+    expect(drawing).toMatch(/fill="#b79bff"/)
+    expect(drawing).toMatch(/fill="#7fb4d8"/)
+    expect(drawing).toContain('shape-rendering="crispEdges"')
+    expect(drawing).not.toContain('r="10" fill="#ffffff"')
+  }
+})
+
 test('the header says who, on what, on which model, what it is doing and for how long', () => {
   const texts = textsOf(sourceOf())
   for (const said of ['3 · heavy', 'Check', 'Opus 5.6 · high', 'A is running a command', 'for 1 min']) expect(texts).toContain(said)
@@ -597,3 +611,13 @@ test('a plan with no yes keeps its times and has nothing violet', () => {
   expect(textsOf(source).some(t => /^ends ~\d\d:\d\d/.test(t))).toBe(true)
   expect(source).not.toContain(VIOLET)
 })
+
+for (const W of WIDTHS) {
+  test(`the card of a still worker says it whole, in amber, at ${W}`, () => {
+    const note = 'nessun segno da 59 min'
+    const card = workerCard(input({ runs: [FIRST, OTHER, { ...NOW, note, isStill: true }] }), W, LOOKS.it, AT)!
+    expect(labelsOf(card.source).filter(l => l.text === `A ${note}`).map(l => l.fill)).toEqual(['#f0b849'])
+    expect(troubles(card.source, W)).toEqual([])
+    expect(card.alt).toContain(note)
+  })
+}

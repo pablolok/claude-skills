@@ -30,6 +30,8 @@ LEAN_WORKERS = ("savvy-light", "savvy-medium")
 LEAN_TWINS = ("savvy-careful-lean", "savvy-heavy-lean")
 #: The relays that run Codex: lean too, and they edit no project file themselves.
 RELAY_WORKERS = CODEX_RELAYS
+#: Not a worker: the agents panel starts it on a report, so it has no step count, no edit and a verdict to give.
+TESTER = "savvy-tester"
 #: The MIT licence asks for its copyright and permission notice to stay with every copy.
 COPYRIGHT = "Copyright (c) 2026 johnnyvizz"
 PERMISSION = "The above copyright notice and this permission notice shall be included in all"
@@ -48,6 +50,11 @@ BACKLOG = pathlib.Path("references") / "backlog.md"
 #: How a long flow is ordered, out of the core: a small plan is one round and never reads it.
 ROUNDS = pathlib.Path("references") / "rounds.md"
 MAX_ROUNDS_BYTES = 4_500
+#: Which tasks get a tester and how its brief is written, out of the core: most tasks have none.
+TESTING = pathlib.Path("references") / "tester.md"
+MAX_TESTING_CHARS = 3_800
+#: The tester's rules are read again at each of its steps, and it follows what is written: few words, no repeats.
+MAX_TESTER_WORDS = 460
 #: The size SKILL.md has reached, in bytes: it is paid at every step, so a new subject goes in a reference, not in the core.
 MAX_SKILL_BYTES = 57_200
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
@@ -154,7 +161,7 @@ class TestWorkers(unittest.TestCase):
     """The workers ship in the plugin's `agents/` folder, as the source has them."""
 
     def test_the_workers_are_published_as_the_source(self) -> None:
-        expected = [f"{name}.md" for name in WORKERS]
+        expected = sorted(f"{name}.md" for name in (*WORKERS, TESTER))
         self.assertEqual(sorted(path.name for path in (SOURCE / "agents").glob("*.md")), expected)
         self.assertEqual(sorted(path.name for path in (PUBLISHED / "agents").glob("*.md")), expected, "publish the skill")
         for name in expected:
@@ -347,6 +354,53 @@ class TestWorkers(unittest.TestCase):
         self.assertIs(entry["strict"], False)
         self.assertNotIn("agents", entry)
         self.assertFalse((PUBLISHED / ".claude-plugin").exists())
+
+
+class TestTester(unittest.TestCase):
+    """The tester tries a task it was told nothing about; the panel reads its verdict and its line for each piece."""
+
+    def setUp(self) -> None:
+        self.definition = _read(SOURCE / "agents" / f"{TESTER}.md")
+        self.fields = frontmatter(self.definition)
+        self.body = _flat(self.definition)
+        self.rules = _flat(_read(SOURCE / TESTING))
+        self.skill = _flat(_read(SOURCE / "SKILL.md"))
+
+    def test_it_runs_as_medium_and_can_only_read_and_run(self) -> None:
+        medium = frontmatter(_read(SOURCE / "agents" / "savvy-medium.md"))
+        self.assertEqual(self.fields.get("name"), TESTER)
+        for key in ("model", "effort", "disallowedTools"):
+            self.assertEqual(self.fields.get(key), medium.get(key), key)
+        self.assertEqual(_flow_list(self.fields.get("tools", "")), {"Read", "Bash", "Grep", "Glob", "TaskStop"})
+
+    def test_it_opens_with_a_verdict_and_lists_every_piece(self) -> None:
+        self.assertIn("with nothing before its first line: 1. `VERDICT: PASS` or `VERDICT: FAIL`", self.body)
+        self.assertIn("one line for each, all of them: `name PASS` or `name FAIL`", self.body)
+
+    def test_only_what_is_wrong_in_use_fails_the_work(self) -> None:
+        self.assertIn("Only high fails the work: medium and low are listed, and pass.", self.body)
+        self.assertIn("What you doubt goes under `Doubts`, with the reason, and does not fail it.", self.body)
+
+    def test_it_looks_for_no_answer_and_changes_nothing(self) -> None:
+        self.assertIn("No reports, plans, answer keys, git history or other rounds", self.body)
+        self.assertIn("Change nothing in the project.", self.body)
+
+    def test_the_orchestrator_is_pointed_at_the_rules_and_the_field(self) -> None:
+        self.assertIn(f"`{TESTER}`", self.skill)
+        self.assertIn("read `references/tester.md` once, when planning", self.skill)
+        self.assertIn("`tester`, only if the schema offers it: the path of the task's test brief", self.skill)
+
+    def test_the_brief_is_written_from_the_request_and_never_names_the_key(self) -> None:
+        self.assertIn("never from the plan or the solution", self.rules)
+        self.assertIn("The test brief names the folder and its pieces, never the key.", self.rules)
+        self.assertIn("`p04 fault` or `p13 good`", self.rules)
+
+    def test_without_the_panel_s_field_the_orchestrator_starts_it(self) -> None:
+        self.assertIn(f"its schema offers no `tester`, start `{TESTER}` yourself before you accept", self.rules)
+
+    def test_the_rules_stay_short(self) -> None:
+        self.assertLess(len(self.definition.split("---\n", 2)[2].split()), MAX_TESTER_WORDS)
+        self.assertLess(len(_read(SOURCE / TESTING)), MAX_TESTING_CHARS)
 
 
 class TestSkill(unittest.TestCase):

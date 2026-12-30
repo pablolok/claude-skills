@@ -543,3 +543,14 @@ for (const lang of ['en', 'it'] as const) for (const W of [240, 340, 430]) test(
     expect(troubles(sourceOf({ ...plan, durations: {} }, W, LOOKS[lang]), W)).toEqual([])
   }
 })
+
+for (const W of WIDTHS) {
+  test(`a still worker's words are whole and amber on its row at ${W}, with no stub of its number before them`, () => {
+    const note = 'nessun segno da 59 min'
+    const source = sourceOf({ tasks: [task('Orders')], runs: [run('a', 'Orders', { note, isStill: true })] }, W, LOOKS.it)
+    const [said] = labelsOf(source).filter(l => l.text.includes(note))
+    expect(said?.fill).toBe('#f0b849')
+    expect(said?.text).not.toContain('…')
+    expect(troubles(source, W)).toEqual([])
+  })
+}

@@ -233,7 +233,7 @@ type Section = { body: string; bottom: number; covers?: Cover[]; timeline?: Time
 type Sheet = { W: number; look: CardLook; facts: Facts }
 
 const isCodex = (run: CircuitRun): boolean => run.figure.startsWith('codex-')
-const toneOf = (run: CircuitRun): string => (run.state === 'failed' ? COLOR.failed : run.state === 'done' ? COLOR.done : run.color)
+const toneOf = (run: CircuitRun): string => (run.isStill ? COLOR.gold : run.state === 'failed' ? COLOR.failed : run.state === 'done' ? COLOR.done : run.color)
 const LINES_SHOWN = 5
 
 const screenLine = (a: TrailAction, words: CardWords, room: number): { line: string; face: TextLook } => {
@@ -304,20 +304,21 @@ const drawHead = (sheet: Sheet, from: CardInput['openedFrom']): Head => {
     const start = entrance.isOn ? ` style="--wc-x:${num(from ? from.x - crabX - 28 : 0)}px;--wc-y:${num(from ? from.y - crabY + 54 : 0)}px"` : ''
     const crab = hasFigure ? `<g transform="translate(${crabX},${crabY}) scale(3)">${joinPixels(figure(run.figure, isBusy))}</g>` : `<circle cx="${crabX + 45}" cy="${crabY + 48}" r="30" fill="${xml(run.color)}"/>`
     const sparks = isBusy ? [0, 1, 2].map(i => `<circle class="wc-spark" style="animation-delay:${i * .5}s" cx="${badgeX + 8}" cy="${crabY + 44 - i * 4}" r="2" fill="${xml(run.color)}"/>`).join('') : ''
+    const badge = letter ? `<circle cx="${badgeX}" cy="${crabY + 84}" r="10" fill="${COLOR.strong}"/>`
+      + text(badgeX, crabY + 88.5, letter, { size: letter.length > 1 ? 10 : 12, isBold: true, fill: COLOR.ink, end: 'middle' }) : ''
     // What a costume hangs above its crab stops under the title.
     return `<clipPath id="wc-under"><rect y="${50 + down}" width="${W}" height="${height}"/></clipPath>`
       + `<g${start}><g${entrance.attrs('wc-in')}><g${isBusy ? ' class="wc-bob"' : ''}><g clip-path="url(#wc-under)">${crab}</g></g></g></g>`
-      + `<circle cx="${badgeX}" cy="${crabY + 84}" r="10" fill="${COLOR.strong}"/>` + text(badgeX, crabY + 88.5, letter, { size: letter.length > 1 ? 10 : 12, isBold: true, fill: COLOR.ink, end: 'middle' })
-      + sparks + screen.actors
+      + badge + sparks + screen.actors
   }
 
   const doing = trail?.spans.findLast(s => s.to === undefined)
   const kind = doing?.kind ?? trail?.last.at(-1)?.kind
-  const verb = run.state === 'failed' ? words.stopped : run.state === 'done' ? words.finished : run.state === 'waiting' ? words.parked : kind ? words.doing[kind] : words.atWork
-  const time = isOpen(run) ? words.since(lasted(now - (isBusy && doing ? doing.from : run.startedAt))) : words.ago(lasted(now - (run.endedAt ?? run.startedAt)))
+  const verb = run.isStill ? run.note : run.state === 'failed' ? words.stopped : run.state === 'done' ? words.finished : run.state === 'waiting' ? words.parked : kind ? words.doing[kind] : words.atWork
+  const time = run.isStill ? '' : isOpen(run) ? words.since(lasted(now - (isBusy && doing ? doing.from : run.startedAt))) : words.ago(lasted(now - (run.endedAt ?? run.startedAt)))
   const timeW = widthOf(time, LINE)
   const foot = EDGE + height - 10
-  body += text(20, foot, cut(`${letter} ${verb}`, W - 42 - timeW - 8, LINE), { ...LINE, fill: isOpen(run) ? COLOR.text : tone }) + text(W - 22, foot, time, { ...LINE, fill: COLOR.quiet, end: 'end' })
+  body += text(20, foot, cut(`${letter} ${verb}`, W - 42 - timeW - 8, LINE), { ...LINE, fill: isOpen(run) && !run.isStill ? COLOR.text : tone }) + text(W - 22, foot, time, { ...LINE, fill: COLOR.quiet, end: 'end' })
   return { body, bottom: EDGE + height, covers: screen.covers, actorsAt }
 }
 
@@ -864,7 +865,7 @@ const draw = (input: CardInput, facts: Facts, W: number, look: CardLook, { hasFi
     const h = entrance.isOn ? height : head.bottom
     return { height: h, source: svgOf(`${look.css}<style>${MOTION_CSS}${entrance.isOn ? ENTRANCE_CSS : ''}${STILL_CSS}</style>`, coversMarkup(covers, entrance, 'wc-') + head.actorsAt(entrance, hasFigure), h) }
   }
-  const state = { running: words.atWork, waiting: words.parked, done: words.delivered, failed: words.failed }[run.state]
+  const state = run.isStill ? run.note : { running: words.atWork, waiting: words.parked, done: words.delivered, failed: words.failed }[run.state]
   return { source, actorsAt, height, timeline, alt: [letter, title, size && words.sized(size), state, run.count, ...said].filter(Boolean).join(' · ') }
 }
 

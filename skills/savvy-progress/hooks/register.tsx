@@ -1,10 +1,11 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, CommandRunInput, EngineInterface, Register, SessionMessage, SessionRateLimit } from 'claude-code'
 
-import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, EntryLog, EntryPanel, Flow, FlowCourse, KeptRates, Lead, LedgerReading, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PhasePress, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanRates, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RecordedTask, Runs, Size, Trail, UsageReadings, WindowHistory, RunStep } from '../types'
+import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, EntryLog, EntryPanel, Flow, FlowCourse, KeptRates, Lead, LedgerReading, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PhasePress, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanRates, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RecordedTask, Runs, Size, TesterAnswer, TesterRun, Trail, TrialOutcome, UsageReadings, WindowHistory, RunStep } from '../types'
 import { boardOf, circuit, isDrawable } from './circuit'
 import { CARD_WORDS, workerCard } from './card'
 import type { WorkerCard } from './card'
+import { changesOf, endedIn, mayChange, openedWork, withEnded, withOpen, withPossible } from './changes'
 import { isChange, isCheckRun, startFailure } from './check'
 import { observedShellOutcome } from './outcome'
 import { EMPTY_TRAIL, began, ended, flowDurations, isCounted, recordedAfter, relayActionFrom, relayed, runsFrom, withSample } from './record'
@@ -15,7 +16,7 @@ import type { BacklogWatcher } from './entry-board'
 import { readsAsRecipe, saysWhyNotTools } from './fit'
 import { gantt, GANTT_WORDS } from './gantt'
 import type { GanttDrawing } from './gantt'
-import { ENTRANCE_MS, joinPixels } from './sketch'
+import { ENTRANCE_MS, joinPixels, lasted } from './sketch'
 import type { Actors, Layers } from './sketch'
 import { pathOf } from './phases'
 import { hasPressed } from './phase-popup'
@@ -35,10 +36,16 @@ import { NO_COURSE, courseAfter, isOutsideFlow, roundOfTask, roundsOf } from './
 import type { CourseCall } from './rounds'
 import { entriesOf, entryCost, followed, isSameEntry, settled, workTime } from './spent'
 import type { EntryReading } from './spent'
+import { isSilent, isTold, noticeOf, silenceOf, STILL_AFTER_MS, withCodexSigns, withoutNotices, withSign, workersLine } from './silence'
+import type { StillWorker } from './silence'
 import { sizeFrom } from './size'
 import { recordStep } from './step-log'
-import { CLAY, INK, codexBadge, codexBody, crabBody, pixels, stamp, withBody } from './sprite'
-import type { Fill } from './sprite'
+import { CLAY, INK, codexBadge, codexBody, crabBody, pixels, stamp, testerCostume, TESTER_FIGURE, withBody } from './sprite'
+import type { Costume, Fill } from './sprite'
+import { isDisputing, isOwnLaunch, orphanTesters, outcomeToTell, refusalOf, reportLine, roundUnderRepair, roundUnderWay, runKeyOf, standingOutcome, TESTER_TYPE, TESTER_WORDS, testerModeOf, testerResult, TEST_TAG_COLORS, TEST_TAG_WORDS, trialKept, trialTagOf } from './tester'
+import type { HandIn, TesterMode } from './tester'
+import { sharedStarts, triedReport } from './tester-run'
+import type { DuringHandIn, TesterPort } from './tester-run'
 import { FONT, fitText, fmtCost, textWidth, xml } from './text'
 import { DRESSES, THEMES, THEME_CSS, THEME_LABEL, THEME_LABEL_IT, costumeIn, themeOf, themeOn } from './themes'
 import type { Dress, Theme } from './themes'
@@ -85,6 +92,8 @@ const TOOL = 'mcp__savvy-progress__progress'
 const STEP_TOOL = 'mcp__savvy-progress__step'
 const BUDGET_TOOL = 'mcp__savvy-progress__budget'
 const DECIDE_TOOL = 'mcp__savvy-progress__decide'
+// The panel's own, offered to no model: a hook has 40 seconds of its own at most, and none of them passes while it waits for a tool.
+const WAIT_TOOL = 'mcp__savvy-progress__wait'
 // The host's tool a subagent delivers its final report with; the call ends its run.
 const HANDBACK_TOOL = 'SubagentHandback'
 const PANE = 'savvy-agents'
@@ -101,7 +110,7 @@ type ProgressInput = {
   done?: number
   phase?: Phase
   finished?: boolean
-  tasks?: { title?: string; tier?: string; after?: number[]; effort?: string; model?: string; agent?: string; check?: string; size?: string; asks?: unknown }[]
+  tasks?: { title?: string; tier?: string; after?: number[]; effort?: string; model?: string; agent?: string; check?: string; tester?: string; size?: string; asks?: unknown }[]
   clearFinished?: boolean
   round?: unknown
   entry?: unknown
@@ -148,6 +157,7 @@ const STRINGS = {
     skipped: 'skipped',
     leftBackground: 'background work left running',
     waitingBackground: 'waiting on background work',
+    noSign: (time: string) => `no sign for ${time}`,
     countOpen: 'counter not closed',
     tokensWord: 'tokens',
     agentsCount: 'agents',
@@ -211,6 +221,14 @@ const STRINGS = {
     themeHint: '[theme|auto]',
     savvyBudget: 'Set a family budget policy: within the rolling windows, full when you accept using a reset, pace to keep working by re-tiering without asking, once for costly work until the next reset; no arguments lists policies',
     budgetHint: '[claude|codex] [within|full|pace|once]',
+    savvyTester: 'Say when a task gets a tester: auto as the plan names them, off never, always on every task that changes something; no word tells which it is now',
+    testerHint: '[auto|off|always]',
+    testerIs: {
+      auto: 'Tester: auto. The tasks that the plan names get one.',
+      off: 'Tester: off. No task gets one.',
+      always: 'Tester: always. The plan is asked for one on every task that changes something.',
+    } satisfies Record<TesterMode, string>,
+    testerUsage: 'Usage: /savvy-tester <auto|off|always>',
     themeNote: (theme: string, id: string) => `savvy-progress: the theme is now ${theme} (\`${id}\`); savvy-flow's chat follows it from the next message.`,
     ignoredFlow: 'ignored: only the main session reports the flow',
     ignoredEntry: 'entry ignored: its id must be like BKLG-012',
@@ -281,6 +299,7 @@ const STRINGS = {
     skipped: 'saltati',
     leftBackground: 'lavoro in background lasciato attivo',
     waitingBackground: 'in attesa del lavoro in background',
+    noSign: (time: string) => `nessun segno da ${time}`,
     countOpen: 'contatore non chiuso',
     tokensWord: 'token',
     agentsCount: 'agenti',
@@ -344,6 +363,14 @@ const STRINGS = {
     themeHint: '[tema|auto]',
     savvyBudget: 'Imposta il budget di una famiglia: entro le finestre, pieno se accetti di usare un azzeramento, una-volta per il lavoro costoso fino al prossimo azzeramento; senza argomenti li elenca',
     budgetHint: '[claude|codex] [entro|pieno|una-volta]',
+    savvyTester: 'Dice quando un compito ha un tester: auto dove il piano lo indica, off mai, always su ogni compito che cambia qualcosa; senza parola dice com\'è ora',
+    testerHint: '[auto|off|always]',
+    testerIs: {
+      auto: 'Tester: auto. Lo hanno i compiti indicati dal piano.',
+      off: 'Tester: off. Nessun compito ne ha uno.',
+      always: 'Tester: always. Al piano se ne chiede uno per ogni compito che cambia qualcosa.',
+    } satisfies Record<TesterMode, string>,
+    testerUsage: 'Uso: /savvy-tester <auto|off|always>',
     themeNote: (theme: string, id: string) => `savvy-progress: il tema ora è ${theme} (\`${id}\`); la chat di savvy-flow lo segue dal prossimo messaggio.`,
     ignoredFlow: 'ignorato: solo la sessione principale riporta il flusso',
     ignoredEntry: 'entry ignorata: il suo id deve essere come BKLG-012',
@@ -545,6 +572,10 @@ async function savePick($: EngineInterface, key: string, value: string): Promise
   }
 }
 
+// Which tasks get a tester: the `tester` option as last set or picked. Module scope is fine: session.start reads it on every (re)load.
+const TESTER_OPTION = 'savvy-progress.tester'
+let testerMode: TesterMode = 'auto'
+
 // The panel's view: the `view` option, whose value lives in its atom too, as the theme's does.
 const VIEW_OPTION = 'savvy-progress.view'
 
@@ -576,7 +607,7 @@ async function goBack($: EngineInterface, watcher: BacklogWatcher): Promise<void
 
 async function openedData($: EngineInterface, what: Opened, rows: AgentRun[]): Promise<OpenedData> {
   const tasks = await readTasks($)
-  const finished = rows.flatMap(a => (a.status === 'done' && a.endedAt !== undefined
+  const finished = rows.flatMap(a => (!a.testOf && a.status === 'done' && a.endedAt !== undefined
     ? [{ title: norm(a.description), tier: tierOf(a.type), ms: Math.max(0, a.endedAt - a.startedAt), endedAt: a.endedAt, size: sizeOf(tasks, a.description) }] : []))
   const trail = what.kind === 'worker' ? (await read($, trails))[what.worker] : undefined
   // The last reading, also for a card: only the Gantt has the register looked at again.
@@ -646,6 +677,7 @@ const cleanTasks = (tasks: ProgressInput['tasks']): PlannedTask[] | undefined =>
       const model = oneOf(MODELS, t.model)
       const agent = typeof t.agent === 'string' ? t.agent.trim() : ''
       const check = typeof t.check === 'string' ? t.check.trim() : ''
+      const tester = typeof t.tester === 'string' ? t.tester.trim() : ''
       const size = sizeFrom(t.size)
       return {
         title: (t.title ?? '').trim(),
@@ -656,6 +688,7 @@ const cleanTasks = (tasks: ProgressInput['tasks']): PlannedTask[] | undefined =>
         ...(model ? { model } : {}),
         ...(agent ? { agent } : {}),
         ...(check ? { check } : {}),
+        ...(tester ? { tester } : {}),
         ...(size ? { size } : {}),
         ...(t.asks === true ? { asks: true } : {}),
       }
@@ -808,6 +841,8 @@ const TIER_COLOR: Record<string, string> = {
   medium: '#378ADD',
   light: '#1D9E75',
   tools: '#C46686',
+  // The panel's own, on Medium's model and effort: a run of it is never a task of the plan.
+  [TESTER_FIGURE]: TEST_TAG_COLORS.trying,
   // The Codex relays, one per intensity: moon, earth, sun, star.
   'codex-luna': '#8FA3BF',
   'codex-terra': '#6E9B4A',
@@ -1267,7 +1302,7 @@ const relayRun = (a: AgentRun, usage: UsageReadings, at: number): AgentRun =>
 async function syncRelayRuns($: EngineInterface): Promise<void> {
   const usage = await read($, usageReadings)
   const at = await $.clock.now()
-  await update($, agents, list => list.map(a => relayRun(a, usage, at)))
+  await update($, agents, list => withCodexSigns(list.map(a => relayRun(a, usage, at)), usage.statuses, at))
   await syncRunning($)
 }
 
@@ -1659,12 +1694,15 @@ export const totals = (list: AgentRun[], at: number, usage: UsageReadings = EMPT
   return { claude, codex, showsCodex, time: workTime(list, at) }
 }
 
+// The task a row is counted with: a tester's is the one it tries.
+const taskKey = (a: AgentRun): string => norm(a.testOf?.title ?? a.description)
+
 // The rows that ran outside the flow.
 const outsideOf = (view: PaneView, rows: AgentRun[]): AgentRun[] => {
   const finishedAt = view.course?.finishedAt
   if (finishedAt === undefined) return []
   const planKeys = new Set(boardTasks(view.plan, view.flow).map(t => norm(t.title)))
-  return rows.filter(a => isOutsideFlow({ key: norm(a.description), startedAt: a.startedAt }, planKeys, finishedAt))
+  return rows.filter(a => isOutsideFlow({ key: taskKey(a), startedAt: a.startedAt }, planKeys, finishedAt))
 }
 
 // The rows the flow's figures count: what ran outside it is left out, unless it is all there is.
@@ -1697,8 +1735,8 @@ export const flowMoney = (view: PaneView): Money | undefined => {
     plan: plan.map(t => ({ key: norm(t.title), title: t.title })),
     rows: rows.map(a => {
       const codex = codexSessions(a, usage).map(({ session, tokens, cost }): CodexMeter => ({ session, tokens, usd: cost ?? 0 }))
-      return { key: norm(a.description), title: a.description || a.type, startedAt: a.startedAt, isLive: live.has(a), round: a.round, isStopped: a.status === 'failed',
-        ...(a.isTask ? { isTask: true } : {}), claudeUsd: a.costUsd, ...(codex.length ? { codex } : {}) }
+      return { key: taskKey(a), title: a.description || a.type, startedAt: a.startedAt, isLive: live.has(a), round: a.round, isStopped: a.status === 'failed',
+        ...(a.isTask ? { isTask: true } : {}), ...(a.testOf ? { isTester: true } : {}), claudeUsd: a.costUsd, ...(codex.length ? { codex } : {}) }
     }),
     ...(orchestratorUsd === undefined ? {} : { orchestratorUsd }),
   })
@@ -1804,6 +1842,9 @@ const COSTUMES: Record<string, (f: Fill, t: string) => void> = {
   other: f => crabBody(f),
 }
 
+// These figures keep the same role markers when the rest of the crew changes dress.
+const FIXED_COSTUMES: Readonly<Partial<Record<string, Costume>>> = { [TESTER_FIGURE]: testerCostume }
+
 // A theme's CSS rides on the classic crab's.
 export const figureCss = (dress: Dress | null = dressOf() ?? null): string => (dress ? CRAB_CSS + THEME_CSS + dress.css : CRAB_CSS)
 
@@ -1821,8 +1862,9 @@ const crab = (x: number, y: number, costume: string, dim = false, isWalking = fa
   const { f, groups } = pixels()
   const wears = wornBy(costume)
   const figure = wears ?? costume
-  const themed = dress && costumeIn(dress, figure)
-  const draw = themed ?? COSTUMES[figure] ?? ((g: Fill) => crabBody(g))
+  const fixed = FIXED_COSTUMES[figure]
+  const themed = fixed || !dress ? undefined : costumeIn(dress, figure)
+  const draw = fixed ?? themed ?? COSTUMES[figure] ?? ((g: Fill) => crabBody(g))
   if (costume in CODEX_WEARS) {
     withBody(codexBody, () => draw(f, colorOf(costume)))
     codexBadge(f, costume.replace(/^codex-/, ''), colorOf(costume))
@@ -2097,17 +2139,35 @@ const isInLongCall = (a: AgentRun, at: number): boolean =>
 const isParked = (a: AgentRun): boolean =>
   a.status === 'running' && a.isWaiting === true && !a.isHandedBack && a.waitingSince !== undefined
 
+// A savvy worker at work that has given no sign of life for a while: a long command under way and a wait on background work
+// are silence as any other.
+const isStill = (a: AgentRun, at: number): boolean => isSavvy(a.type) && isSilent(a, at)
+// From an hour on only the hours are said: a chip has no room for more.
+const stillNote = (a: AgentRun, at: number): string | undefined => {
+  if (!isStill(a, at)) return undefined
+  const silent = silenceOf(a, at) ?? 0
+  return tr().noSign(lasted(silent < 60 * MINUTE_MS ? silent : silent - silent % (60 * MINUTE_MS)))
+}
+
 // A worker that reported with work of its own still in the background.
 const isWorkLeft = (a: AgentRun): boolean => a.isHandedBack === true && a.leftBackground === true
 
+// The round of the tester that has the worker's report now, or whose defects it is mending.
+const trialNote = (a: AgentRun, at: number): string | undefined => {
+  const words = TESTER_WORDS[lang]
+  const [underWay, underRepair] = [roundUnderWay(a, at), roundUnderRepair(a)]
+  return underWay !== undefined ? words.withTester(underWay) : underRepair !== undefined ? words.underRepair(underRepair) : undefined
+}
+
 // The row's step line: the worker's count and its note, or the tool call it has been in
-// for a while with its time, or how long it has been parked on its own background work;
-// a worker that reported with work still in the background says so.
+// for a while with its time, or how long it has been parked on its own background work, or
+// silent; a worker that reported with work still in the background says so.
 const stepLine = (a: AgentRun, at: number): string => {
-  const note = isInLongCall(a, at) ? `${a.activity} · ${fmtTime(at - a.activityAt!)}`
+  const isWithTester = roundUnderWay(a, at) !== undefined
+  const note = stillNote(a, at) ?? (isWithTester ? undefined : isInLongCall(a, at) ? `${a.activity} · ${fmtTime(at - a.activityAt!)}`
     : isParked(a) ? `${tr().waitingBackground} · ${fmtTime(at - a.waitingSince!)}`
-    : isCountLeftOpen(a) ? tr().countOpen : a.stepNote
-  return [a.stepTotal ? stepCount(a) : '', note, isWorkLeft(a) ? tr().leftBackground : '']
+    : isCountLeftOpen(a) ? tr().countOpen : a.stepNote)
+  return [a.stepTotal ? stepCount(a) : '', trialNote(a, at), note, isWorkLeft(a) ? tr().leftBackground : '']
     .filter(Boolean).join(' · ')
 }
 
@@ -2133,7 +2193,13 @@ const agentSvg = (W: number, a: AgentRun, at: number, hints: ModelHints, usage: 
   const progress = progressOf(a)
   const stats = rowStats(a, usage, at)
   const steps = stepLine(a, at)
-  const stepsW = Math.max(0, barW - textWidth(stats, 11) - 12)
+  const isAmber = isStill(a, at)
+  // That a worker is still, or which round its tester is at, is said whole: the figures beside it give way where there is
+  // no room for both.
+  const trial = trialNote(a, at)
+  const saidWhole = isAmber ? steps : trial ? [a.stepTotal ? stepCount(a) : '', trial].filter(Boolean).join(' · ') : ''
+  const isAlone = saidWhole !== '' && textWidth(saidWhole, 11) > barW - textWidth(stats, 11) - 12
+  const stepsW = isAlone ? barW : Math.max(0, barW - textWidth(stats, 11) - 12)
   // Without reported steps the bar falls back to the context, drawn grey.
   const fillW = Math.round(barW * (progress ?? ctx / 100))
   const isNeutral = progress === null || isCountLeftOpen(a)
@@ -2143,10 +2209,10 @@ const agentSvg = (W: number, a: AgentRun, at: number, hints: ModelHints, usage: 
     `${crab(0, 14, costumeOf(a.type), false, a.status === 'running')}
 <text class="t" x="42" y="18" font-family="${FONT}" font-size="13" font-weight="600">${xml(fitText(a.description || a.type, 13, textW))}</text>
 <text x="42" y="34" font-family="${FONT}" font-size="11"><tspan fill="${color}">${xml(tier === 'other' ? a.type : tier)}</tspan><tspan class="s">  ${xml(meta.join('  ·  '))}</tspan></text>
-${steps && stepsW > 30 ? `<text class="${isCountLeftOpen(a) ? 's' : 't'}" x="42" y="49" font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${xml(fitText(steps, 11, stepsW))}</text>` : ''}
-<text class="s" x="${42 + barW}" y="49" text-anchor="end" font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${stats}</text>
+${steps && stepsW > 30 ? `<text ${isAmber ? `fill="${BUDGET_AMBER}"` : `class="${isCountLeftOpen(a) ? 's' : 't'}"`} x="42" y="49" font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${xml(fitText(steps, 11, stepsW))}</text>` : ''}
+${isAlone ? '' : `<text class="s" x="${42 + barW}" y="49" text-anchor="end" font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${stats}</text>`}
 <rect class="k" x="42" y="55" width="${barW}" height="4" rx="2"/><rect${isNeutral ? ' class="m"' : ''} x="42" y="55" width="${fillW}" height="4" rx="2"${isNeutral ? '' : ` fill="${color}"`}/>
-${statusMark(W - 8, 16, a.status, color)}
+${statusMark(W - 8, 16, a.status, isAmber ? BUDGET_AMBER : color)}
 <line class="ln" x1="0" y1="65.5" x2="${W}" y2="65.5"/>`,
   )
 }
@@ -2204,11 +2270,15 @@ const compactHeight = (usage: UsageReadings): number => hasPlans(usage) ? 84 : 6
 
 // --- the circuit: the same rows as `circuit.ts` takes them, in words, colors and figures.
 
-// What a row is doing, with no time in it: the circuit is drawn again only when something happens.
+// What a row is doing, with no time in it but for a still worker's: the circuit is drawn again only when something happens.
 const chipNote = (a: AgentRun, at: number): string => {
   const s = tr()
   if (a.status === 'failed') return s.failed
   if (a.status === 'done') return isWorkLeft(a) ? s.board.workLeft : isCountLeftOpen(a) ? s.countOpen : s.board.delivered
+  const still = stillNote(a, at)
+  if (still) return still
+  const trial = trialNote(a, at)
+  if (trial) return trial
   if (isParked(a)) return s.board.parked
   return (isInLongCall(a, at) ? a.activity : a.stepNote) ?? ''
 }
@@ -2227,11 +2297,16 @@ const circuitTask = (p: PlannedTask, hints: ModelHints): CircuitTask => ({
 
 const circuitRun = (a: PastRun, isLive: boolean, at: number, hints: ModelHints): CircuitRun => {
   const tier = tierOf(a.type)
+  const trialTag = trialTagOf(a)
+  const previousTest = a.trial?.run && trialTagOf({ ...a, trial: { ...a.trial, run: undefined } })
   return {
     key: norm(a.description), title: a.description || a.type, worker: a.agentId ?? a.id, isLive, isTask: a.isTask,
+    ...(a.testOf ? { testOf: taskKey(a), testWorker: a.testOf.agentId, testRound: a.testOf.round, testResult: a.testResult } : {}),
+    ...(trialTag ? { trialTag } : {}), ...(previousTest ? { previousTest } : {}),
     state: isParked(a) ? 'waiting' : a.status, startedAt: a.startedAt, endedAt: a.endedAt, round: a.round,
     tag: tier === 'other' ? a.type : tier, color: colorOf(tier), model: runModel(a, true, hints), figure: costumeOf(a.type),
     note: chipNote(a, at), count: stepShare(a), progress: progressOf(a),
+    ...(isStill(a, at) ? { isStill: true } : {}),
     ...(a.stepLog ? { stepLog: liveSteps(a), ...(a.stepSkipped ? { stepSkipped: a.stepSkipped } : {}) } : {}),
   }
 }
@@ -2239,7 +2314,7 @@ const circuitRun = (a: PastRun, isLive: boolean, at: number, hints: ModelHints):
 const circuitWords = (): CircuitWords => {
   const s = tr()
   const { parked: _, workLeft: _w, ...words } = s.board
-  return { ...words, attempt: s.attempt, failed: s.failed }
+  return { ...words, attempt: s.attempt, failed: s.failed, tester: TEST_TAG_WORDS[lang] }
 }
 
 const leadName = (lead: Lead | null | undefined): string => (lead ? [modelName(lead.model), lead.effort].filter(Boolean).join(' · ') : '')
@@ -2255,15 +2330,41 @@ const circuitRuns = (view: PaneView, at: number): CircuitRun[] => {
 }
 
 // The lines of every view: the flow's rounds, and what ran outside it.
-const linesIn = (view: PaneView, tasks: CircuitTask[], runs: CircuitRun[], at: number, presses: LinePress[]): FlowLines => {
+const linesIn = (view: PaneView, tasks: CircuitTask[], runs: CircuitRun[], at: number, presses: LinePress[],
+  rows = [...(view.past ?? []), ...view.agents]): FlowLines => {
   const course = view.course ?? NO_COURSE
-  const outside = outsideOf(view, [...(view.past ?? []), ...view.agents])
+  const outside = outsideOf(view, rows)
   const outsideCost = outside.length ? wholeCost(totals(outside, at, view.usage ?? EMPTY_USAGE)) : undefined
   return linesOf(roundsOf(course, tasks, runs, at), { course, presses, ...(outsideCost === undefined ? {} : { outsideCost }) }, LINE_WORDS[lang])
 }
 
 // The list's rows, each group newest first but the planned ones, which are in the plan's order.
 type ListRows = { running: AgentRun[]; finished: AgentRun[]; planned: Planned[] }
+
+const developerOf = (tester: AgentRun, rows: readonly AgentRun[]): AgentRun | undefined => {
+  const of = tester.testOf
+  if (!of) return undefined
+  const title = norm(of.title)
+  return rows.filter(a => !a.testOf && a.agentId === of.agentId && norm(a.description) === title && a.startedAt <= tester.startedAt
+    && (a.endedAt === undefined || a.endedAt >= tester.startedAt))
+    .reduce<AgentRun | undefined>((latest, a) => !latest || a.startedAt > latest.startedAt ||
+      (a.startedAt === latest.startedAt && a.status === 'running') ? a : latest, undefined)
+}
+
+// Put visible testers after their developer, even across status groups and when the worker has been reused.
+const withTesters = ({ running, finished }: ListRows, showFinished = true): Pick<ListRows, 'running' | 'finished'> => {
+  const visible = showFinished ? [...running, ...finished] : running
+  const after = new Map<AgentRun, AgentRun[]>()
+  const docked = new Set<AgentRun>()
+  for (const tester of visible) {
+    const developer = developerOf(tester, visible)
+    if (!developer) continue
+    after.set(developer, [...(after.get(developer) ?? []), tester])
+    docked.add(tester)
+  }
+  const insert = (rows: AgentRun[]): AgentRun[] => rows.flatMap(a => docked.has(a) ? [] : [a, ...(after.get(a) ?? [])])
+  return { running: insert(running), finished: showFinished ? insert(finished) : [] }
+}
 
 // The list's rows under the flow's lines: every one under a single line in a flow with rounds; with none, `own` holds
 // those that did not run outside the flow. As with a drawing, an error leaves the panel its rows.
@@ -2280,14 +2381,23 @@ const underLines = (view: PaneView, rows: ListRows, at: number, presses: LinePre
   const { lines } = linesIn(view, tasks, runs, at, presses)
   // The runs are the panel's rows in their order, so a row is told by what it is, not by its title.
   const lineOfRun = new Map(lines.flatMap(l => l.runs.map((r): [CircuitRun, string] => [r, l.key])))
-  const lineOfRow = new Map([...(view.past ?? []), ...view.agents].flatMap((a, i): [AgentRun, string | undefined][] => (runs[i] ? [[a, lineOfRun.get(runs[i])]] : [])))
+  const all = [...(view.past ?? []), ...view.agents]
+  const lineOfRow = new Map(all.flatMap((a, i): [AgentRun, string | undefined][] => (runs[i] ? [[a, lineOfRun.get(runs[i])]] : [])))
   const lineOfTask = new Map(lines.flatMap(l => l.tasks.map((t): [string, string] => [t.key, l.key])))
   const lastRound = lines.findLast(l => !l.isOutside)?.key
+  const visible = [...rows.running, ...rows.finished]
+  const openLines = new Set(lines.filter(l => l.isOpen).map(l => l.key))
+  for (const tester of visible) {
+    const developer = developerOf(tester, visible)
+    const line = developer && lineOfRow.get(developer)
+    if (developer && (line === undefined || openLines.has(line))) lineOfRow.set(tester, line)
+  }
   const rowsOf = (line?: string): ListRows => {
     const isHere = (a: AgentRun): boolean => lineOfRow.get(a) === line
     return { running: rows.running.filter(isHere), finished: rows.finished.filter(isHere), planned: rows.planned.filter(p => (lineOfTask.get(norm(p.title)) ?? lastRound) === line) }
   }
-  return { own: rowsOf(), under: lines.map(line => ({ line, rows: rowsOf(line.key) })) }
+  return { own: rowsOf(), under: lines.map(line => ({ line, rows: rowsOf(line.key) })).filter(({ line, rows }) =>
+    !line.isOutside || rows.running.length > 0 || rows.finished.length > 0 || line.runs.some(run => run.testOf === undefined)) }
 }
 
 // The circuit of what the panel shows, `W` wide: 'empty' with nothing to put on the board, null when it cannot be
@@ -2299,7 +2409,8 @@ const circuitOf = (view: PaneView, W: number, at: number, moveAt: number, since:
     const tasks = circuitTasks(view)
     if (!isDrawable(tasks, view.course?.rounds.length)) return null
     const runs = circuitRuns(view, at)
-    const board = boardOf(tasks, runs, look.words, linesIn(view, tasks, runs, at, presses))
+    const board = boardOf(tasks, runs, look.words, linesIn(view, tasks, runs.filter(r => r.testOf === undefined), at, presses,
+      [...(view.past ?? []), ...view.agents].filter(a => !a.testOf)))
     if (!board.chips.length && !board.lines.length) return 'empty'
     const drawn = circuit(board, W, look, moveAt, since)
     const count = (...states: string[]): number => board.chips.filter(c => states.includes(c.state)).length
@@ -2434,7 +2545,7 @@ async function syncRunning($: EngineInterface): Promise<void> {
   const f = await read($, flow)
   const tasks = new Set((f?.tasks ?? []).map(t => norm(t.title)))
   const list = await read($, agents)
-  const running = list.filter(a => a.status === 'running' && (isSavvy(a.type) || tasks.has(norm(a.description)))).length
+  const running = list.filter(a => a.status === 'running' && !a.testOf && (isSavvy(a.type) || tasks.has(norm(a.description)))).length
   if (f && f.running !== running) await update($, flow, prev => (prev ? { ...prev, running } : prev))
   const ids = list.filter(a => a.status === 'running').map(a => a.id).sort()
   if (JSON.stringify(await read($, runningIds)) !== JSON.stringify(ids)) await update($, runningIds, () => ids)
@@ -2569,12 +2680,133 @@ const isTaskOf = (tasks: PlannedTask[], title: string): boolean => tasks.some(t 
 
 const sizeOf = (tasks: PlannedTask[], title: string): Size | undefined => tasks.find(t => norm(t.title) === norm(title))?.size
 
-const keptCheck = (a: AgentRun, title: string): Pick<AgentRun, 'checkPassedAt' | 'checkOutOfSight' | 'checkNotStarted' | 'checkChanges'> =>
-  norm(a.description) === norm(title)
-    ? { ...(a.checkPassedAt !== undefined ? { checkPassedAt: a.checkPassedAt } : {}),
+// What a further attempt at the same task keeps of its check and of its testers.
+const keptProof = (a: AgentRun, title: string): Pick<AgentRun, 'checkPassedAt' | 'checkOutOfSight' | 'checkNotStarted' | 'checkChanges' | 'possibleChanges' | 'openWork' | 'trial'> => {
+  if (norm(a.description) !== norm(title)) return {}
+  const trial = a.trial && trialKept(a.trial)
+  // What it had in the background ends with its run, and nobody tells of it, unless the roster still holds it.
+  const { possibleChanges, openWork } = a.leftBackground || a.isWaiting ? a : withEnded(a, (a.openWork ?? []).map(({ id }) => id))
+  return { ...(a.checkPassedAt !== undefined ? { checkPassedAt: a.checkPassedAt } : {}),
       ...(a.checkOutOfSight ? { checkOutOfSight: true } : {}),
       ...(a.checkNotStarted ? { checkNotStarted: a.checkNotStarted } : {}),
-      ...(a.checkChanges !== undefined ? { checkChanges: a.checkChanges } : {}) } : {}
+      ...(a.checkChanges !== undefined ? { checkChanges: a.checkChanges } : {}),
+      ...(possibleChanges !== undefined ? { possibleChanges } : {}), ...(openWork ? { openWork } : {}), ...(trial ? { trial } : {}) }
+}
+
+// ---------------------------------------------------------------------------
+// The tester of a task: what the wait in `tester-run.ts` needs of the session.
+
+const testerWords = () => TESTER_WORDS[lang]
+
+const taskOf = (tasks: PlannedTask[], title: string): PlannedTask | undefined => tasks.find(t => norm(t.title) === norm(title))
+
+const briefOf = (task: PlannedTask | undefined): string | undefined => (testerMode === 'off' ? undefined : task?.tester)
+
+const isHeldAt = (window: BudgetSummary[PlanFamily][PlanWindowKey]): boolean => window !== undefined && window.used >= 100
+
+// Nothing of Claude's starts now: a window is used up, or the user asked to wait for the 5-hour reset. A verdict that only
+// asks about the costly tiers holds no tester.
+const isClaudeHeld = (usage: UsageReadings, at: number): boolean => {
+  if (decisionHolds(usage, 'claude', at)) return false
+  const { fiveHour, week } = budgetSummary(usage, at).claude
+  return isHeldAt(fiveHour) || isHeldAt(week) || (fiveHour?.cap === 'hold' && (fiveHour.verdict === 'retier' || fiveHour.verdict === 'ask'))
+}
+
+// One wait of the panel's own tool. What the tool's hook can last is less in some builds, and it cuts the wait to it.
+const WAIT_MS = 20_000
+const REFUSAL_LENGTH = 200
+const inShort = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, REFUSAL_LENGTH)
+
+const answerIn = (list: AgentRun[], testerId: string): TesterAnswer | undefined => list.find(a => a.trial?.run?.testerId === testerId)?.trial?.run?.answer
+
+const isAnswer = (value: unknown): value is TesterAnswer => typeof value === 'object' && value !== null && 'status' in value && 'text' in value && typeof value.text === 'string'
+
+async function callWait($: EngineInterface, testerId: string, ms: number): Promise<TesterAnswer | undefined> {
+  // Its schema is the panel's own, which the engine's types cannot know.
+  const { result, deny, isError } = await $.tool.call({ tool: WAIT_TOOL, tester: testerId, ms } as Parameters<EngineInterface['tool']['call']>[0])
+  if (deny !== undefined || isError || typeof result !== 'string') throw new Error(deny ?? 'the wait did not answer')
+  const answer: unknown = JSON.parse(result)
+  return isAnswer(answer) ? answer : undefined
+}
+
+/** Whether it was stopped. */
+async function stopAgent($: EngineInterface, agentId: string): Promise<boolean> {
+  try {
+    const { deny, isError } = await $.tool.call({ tool: 'TaskStop', task_id: agentId })
+    return deny === undefined && !isError
+  } catch { return false }
+}
+
+// After so many stops that failed, a tester nobody waits for is left to its own end.
+const STOP_TRIES = 5
+
+const testerPort = ($: EngineInterface, worker: AgentRun & { agentId: string }, brief: string, once: Parameters<Parameters<DuringHandIn>[1]>[0]): TesterPort => {
+  const isWorker = (a: AgentRun): boolean => a.agentId === worker.agentId && a.startedAt === worker.startedAt
+  const spawnTester = async (prompt: string): ReturnType<TesterPort['start']> => {
+    try {
+      // The `agent.spawn` hook gives the tester its row, and its worker's the tester's id.
+      const { deny, agentId } = await $.agent.spawn({ subagentType: TESTER_TYPE, description: `${testerWords().tester} · ${worker.description}`, prompt, parentAgentId: worker.agentId })
+      return deny === undefined && agentId ? { id: agentId } : { refused: inShort(deny ?? '') }
+    } catch (error) {
+      return { refused: inShort(error instanceof Error ? error.message : String(error)) }
+    }
+  }
+  return {
+    now: () => $.clock.now(),
+    move: async change => {
+      const at = await $.clock.now()
+      // Set on every run of the updater, which may run again on a conflict.
+      let next: HandIn | undefined
+      await update($, agents, list => {
+        const developer = list.find(isWorker)
+        const step = developer && change(developer.trial, changesOf(developer))
+        next = step
+        if (!step) return withSign(list, worker.agentId, at)
+        const trying = developer?.trial?.run
+        const endedTester = trying?.testerId && (!step.trial.run || runKeyOf(step.trial.run) !== runKeyOf(trying)) ? trying.testerId : undefined
+        const result = step.kind === 'settled' ? testerResult(step.outcome) : { kind: 'noVerdict' } as const
+        return withSign(list.map(a => a === developer ? { ...a, trial: step.trial }
+          : endedTester !== undefined && a.agentId === endedTester ? { ...a, testResult: result } : a), worker.agentId, at)
+      })
+      return next
+    },
+    readKey: path => $.fs.read(path).catch(async error => {
+      if (await $.fs.exists(path)) throw error
+      return undefined
+    }),
+    obstacle: async () => {
+      if (!(await $.fs.read(brief).catch(() => '')).trim()) return testerWords().noBrief(brief)
+      if (isClaudeHeld(await read($, usageReadings), await $.clock.now())) return testerWords().budgetHeld
+      try {
+        await callWait($, '', 0)
+      } catch { return testerWords().noWait }
+      // One of an attempt before this may still be at the old work.
+      for (const a of await read($, agents)) if (a.agentId && a.testOf?.agentId === worker.agentId && a.status === 'running' && !a.isHandedBack) await stopAgent($, a.agentId)
+      return undefined
+    },
+    start: (prompt, run) => once(run, () => spawnTester(prompt)),
+    wait: (testerId, most) => callWait($, testerId, Math.min(WAIT_MS, most)),
+    isAtWork: async testerId => {
+      try {
+        const listed = (await $.agent.list()).find(i => i.id === testerId)
+        return listed !== undefined && !ENDED[listed.status]
+      } catch { return true }
+    },
+    stop: async testerId => { await stopAgent($, testerId) },
+  }
+}
+
+// What a worker that hands in is told instead, when its tester has found defects; a tester that cannot be had, or an error
+// here, holds no report.
+async function defectsFor($: EngineInterface, agentId: string, during: DuringHandIn, report: unknown, again: string): Promise<string | undefined> {
+  try {
+    const worker = (await read($, agents)).find(a => a.agentId === agentId)
+    const brief = worker && briefOf(taskOf(await readTasks($), worker.description))
+    if (!worker || !brief) return undefined
+    const outcome = await during(agentId, once => triedReport(testerPort($, { ...worker, agentId }, brief, once), brief, typeof report === 'string' && isDisputing(report)))
+    return outcome && refusalOf(outcome, testerWords(), again)
+  } catch { return undefined }
+}
 
 // How many times a report is sent back for its check: after that it is delivered as not verified.
 const CHECK_RETURNS_MAX = 2
@@ -2613,8 +2845,11 @@ const withStatusName = ({ codexStatus, codexBefore = [] }: AgentRun, name: strin
 // a live run has. Its id gains its start, as the live row keeps the old one.
 const retired = (a: AgentRun, at: number, tasks: PlannedTask[]): PastRun => {
   const { nextTitle: _, isWaiting: _w, waitingSince: _s, pendingCompletion: _p, activity: _a, activityId: _i, activityAt: _t,
-    codexState: _c, relayStatus: _r, relayEndedAt: _e, ledger: _l, isBilled: _b, ...row } = a
+    signAt: _g, toldSignAt: _o, codexMark: _m, codexState: _c, relayStatus: _r, relayEndedAt: _e, ledger: _l, isBilled: _b, trial: _n, ...row } = a
+  const decision = _n?.run ? 'noVerdict' : standingOutcome(a)?.kind
   return { ...row, id: `${a.id}@${a.startedAt}`, status: a.status === 'failed' ? 'failed' : 'done', endedAt: a.endedAt ?? at,
+    ...(decision === 'disputed' ? { testDecision: decision } : {}),
+    ...(decision === 'noVerdict' || decision === 'untrusted' ? { testDecision: 'noVerdict' as const } : {}),
     ...(isTaskOf(tasks, a.description) ? { isTask: true } : {}) }
 }
 
@@ -2636,17 +2871,17 @@ async function beginQueuedTask($: EngineInterface, agentId: string, turnId: stri
   let replaced: AgentRun | undefined
   await update($, agents, list => {
     replaced = undefined
-    return list.map(a => {
+    return withSign(list.map(a => {
       if (a.agentId !== agentId) return a
       if (!a.nextTitle || !isQueuedTaskDue(a, turnId, index)) return a.turnId === turnId ? a : { ...a, turnId }
       replaced = billed(a, reading)
       const ledger = startAfter(replaced)
       const task = nextTask(a, a.nextTitle, tasks)
-      return { id: a.id, agentId: a.agentId, type: a.type, ...task, ...keptCheck(a, task.description),
+      return { id: a.id, agentId: a.agentId, type: a.type, ...task, ...keptProof(a, task.description),
         ...(a.name ? { name: a.name } : {}), model: a.model, ...(a.effort ? { effort: a.effort } : {}),
         turnId, status: 'running', startedAt: at, contextMax: a.contextMax, contextTokens: 0, tokens: 0, costUsd: 0, steps: 0,
-        ...(ledger ? { ledger } : {}), ...(a.isWorkflow ? { isWorkflow: true } : {}) }
-    })
+        ...(ledger ? { ledger } : {}), ...(a.isWorkflow ? { isWorkflow: true } : {}), ...(a.parentId ? { parentId: a.parentId } : {}) }
+    }), agentId, at)
   })
   if (replaced) {
     await recordFinished($, recorder, replaced)
@@ -2731,7 +2966,62 @@ async function recordLine($: EngineInterface, at: number): Promise<string | unde
 async function budgetLines($: EngineInterface): Promise<string> {
   const usage = await read($, usageReadings), at = await $.clock.now()
   const estimates = await recordLine($, at)
-  return [formatBudgetText(budgetSummary(usage, at)), ...(estimates ? [estimates] : [])].join('\n')
+  const workers = workersLine((await read($, agents)).filter(a => a.status === 'running' && !a.testOf && isSavvy(a.type))
+    .map(a => ({ title: a.description || a.type, steps: stepShare(a), note: a.stepNote, silentMs: silenceOf(a, at) })))
+  return [formatBudgetText(budgetSummary(usage, at)), ...(estimates ? [estimates] : []), ...(workers ? [workers] : [])].join('\n')
+}
+
+// ---------------------------------------------------------------------------
+// The main session, which reads no panel, is told of a worker that has gone still.
+
+// A flow followed by the panel, and a worker of it that nobody was told of. A workflow's agent is in no roster and takes
+// neither a message nor a stop.
+const isToTell = (a: AgentRun, at: number): boolean => Boolean(a.agentId) && !a.isWorkflow && isStill(a, at) && !isTold(a)
+
+// Those the engine still has at work: a row restored from an earlier session is not one, whatever it says.
+async function listedAtWork($: EngineInterface): Promise<ReadonlySet<string>> {
+  try {
+    return new Set((await $.agent.list()).filter(i => !ENDED[i.status]).map(i => i.id))
+  } catch { return new Set() }
+}
+
+const stillWorker = (a: AgentRun, trail: Trail | undefined, at: number): StillWorker => ({
+  title: a.description || a.type, tier: bareType(a.type), agentId: a.agentId ?? a.id, silentMs: silenceOf(a, at) ?? 0,
+  call: a.activity, command: trail?.last.findLast(action => action.kind === 'cmd')?.what, note: a.stepNote,
+})
+
+async function isSubmitted($: EngineInterface, text: string): Promise<boolean> {
+  try {
+    // Into the running turn at its next step, or in a turn of its own when the session is idle; it interrupts nothing.
+    return (await $.prompt.submit({ text, wait: false })).drop === undefined
+  } catch { return false }
+}
+
+/** One notice for all the workers found still together; whether it was refused. Marked in the state before it goes, so that
+ * neither the next tick nor a reload tells of the same silence again; what it says is put together before the mark, as an
+ * error after it would lose the notice. */
+async function tellStill($: EngineInterface): Promise<'refused' | undefined> {
+  const at = await $.clock.now()
+  const followed = await read($, flow)
+  const due = followed && !followed.isFinished ? (await read($, agents)).filter(a => isToTell(a, at)) : []
+  if (!due.length) return undefined
+  const live = await listedAtWork($)
+  const listed = due.filter(a => live.has(a.agentId ?? ''))
+  if (!listed.length) return undefined
+  const did = await read($, trails)
+  const told = new Map(listed.map(a => [a.agentId, stillWorker(a, did[a.agentId ?? a.id], at)]))
+  const isTelling = (a: AgentRun): boolean => isToTell(a, at) && told.has(a.agentId)
+  // Set on every run of the updater, which may run again on a conflict.
+  let still: AgentRun[] = []
+  await update($, agents, list => {
+    still = list.filter(isTelling)
+    return list.map(a => (isTelling(a) ? { ...a, toldSignAt: a.signAt } : a))
+  })
+  if (!still.length) return undefined
+  if (await isSubmitted($, noticeOf(still.flatMap(a => told.get(a.agentId) ?? [])))) return undefined
+  const untold = new Map(still.map(a => [a.agentId, a.signAt]))
+  await update($, agents, list => list.map(a => (a.toldSignAt !== undefined && untold.get(a.agentId) === a.toldSignAt ? { ...a, toldSignAt: undefined } : a)))
+  return 'refused'
 }
 
 // ---------------------------------------------------------------------------
@@ -2842,7 +3132,7 @@ const askedAnswers = (record: unknown): string[] => {
 }
 
 // What the user has written this session, one entry per user message: their own text, or what they answered in an
-// AskUserQuestion dialog. Every other tool result is no words of theirs.
+// AskUserQuestion dialog. Every other tool result is no words of theirs, and neither are the panel's own notices.
 export const userWordsOf = (messages: readonly SessionMessage[]): string[] => {
   const asked = new Map<string, unknown>()
   const said: string[] = []
@@ -2852,7 +3142,8 @@ export const userWordsOf = (messages: readonly SessionMessage[]): string[] => {
       continue
     }
     if (!m.toolResults?.length) {
-      if (m.text.trim()) said.push(m.text)
+      const text = withoutNotices(m.text)
+      if (text.trim()) said.push(text)
       continue
     }
     const answers = m.toolResults.filter(r => asked.has(r.tool_use_id) && !r.isError)
@@ -2941,12 +3232,13 @@ const isSettled = (a: AgentRun): a is AgentRun & { endedAt: number } =>
 
 // A relay's model and cost are its Codex's, the relay's own cost with it. A round that ran no Codex keeps the model of the
 // task's earlier ones, and the relay's own where Codex was never seen.
-function endedRun({ id, isStopped }: Pick<EndedRun, 'id' | 'isStopped'>, row: AgentRun & { endedAt: number }, known: RecordedTask | undefined, countedUsd: Recorded['codexUsd'], usage: UsageReadings, size: Size | undefined): EndedRun {
+// `testersUsd` is what its testers cost, which is the task's too.
+function endedRun({ id, isStopped }: Pick<EndedRun, 'id' | 'isStopped'>, row: AgentRun & { endedAt: number }, known: RecordedTask | undefined, countedUsd: Recorded['codexUsd'], usage: UsageReadings, size: Size | undefined, testersUsd: number): EndedRun {
   const tier = tierOf(row.type), isRelay = tier in CODEX_WEARS
   const uses = isRelay ? codexUses(row, usage) : []
   const codexModel = isRelay ? (row.codexStatus && usage.statuses[row.codexStatus]?.model) || row.codexModel || (known?.tier === tier ? known.sample.model : '') : ''
   return { id, isStopped, tier, endedAt: row.endedAt, ms: Math.max(0, row.endedAt - row.startedAt),
-    model: codexModel || row.model, sentBack: row.checkRefusals ?? 0, usd: row.costUsd,
+    model: codexModel || row.model, sentBack: row.checkRefusals ?? 0, usd: row.costUsd + testersUsd,
     codexUsd: uses.reduce((sum, { session, cost }) => sum + Math.max(0, (cost ?? 0) - (session ? countedUsd[session] ?? 0 : 0)), 0),
     isPriced: row.costUsd > 0 && (!isRelay || (uses.length > 0 && uses.every(use => use.cost !== undefined))), ...(size ? { size } : {}) }
 }
@@ -2958,7 +3250,9 @@ async function recordRun($: EngineInterface, row: AgentRun & { endedAt: number }
   const title = norm(row.description)
   const known = Object.hasOwn(tasks, title) ? tasks[title] : undefined
   const usage = await read($, usageReadings)
-  const { task, tier, sample, earlier } = recordedAfter(known, endedRun(end, row, known, codexUsd, usage, sizeOf(await readTasks($), row.description)))
+  const testersUsd = [...await read($, agents), ...await read($, past)].filter(a => a.testOf?.agentId === row.agentId && a.startedAt >= row.startedAt && a.startedAt <= row.endedAt)
+    .reduce((sum, a) => sum + a.costUsd, 0)
+  const { task, tier, sample, earlier } = recordedAfter(known, endedRun(end, row, known, codexUsd, usage, sizeOf(await readTasks($), row.description), testersUsd))
   for (let attempt = 0; attempt < STORE_TRIES; attempt++) {
     const held = await $.store.get('runs', { isVersioned: true })
     const next = withSample(runsFrom(held.value), tier, sample, earlier)
@@ -2975,7 +3269,7 @@ async function recordRun($: EngineInterface, row: AgentRun & { endedAt: number }
 // `replaced`: a row about to be retired, which the list no longer holds.
 async function recordFinished($: EngineInterface, recorder: Recorder, replaced?: AgentRun): Promise<void> {
   recorder.writing = recorder.writing.then(async () => {
-    for (const row of [...(replaced ? [replaced] : []), ...await read($, agents)]) if (isSettled(row)) await recordRun($, row)
+    for (const row of [...(replaced ? [replaced] : []), ...await read($, agents)]) if (!row.testOf && isSettled(row)) await recordRun($, row)
   }).catch(() => undefined)
   return recorder.writing
 }
@@ -2984,11 +3278,19 @@ export const register: Register = (on, options) => {
   // An observer failure must not turn a later hand-back into a refusal.
   const checkErrors = new Map<string, number>()
   const recorder: Recorder = { writing: Promise.resolve() }
+  // The testers started, and what ends the waits under way for each: two hand-ins at once have one each. A copy of the module
+  // that takes over has neither: it makes the same call again, and finds an answer in the state at the next wait.
+  const duringHandIn = sharedStarts()
+  const waiting = new Map<string, Set<() => void>>()
+  // How many times each tester nobody waited for was told to stop; one that stopped, or that a tick is at, has used them all.
+  const stopTries = new Map<string, number>()
   // What the panel has on the screen: its width, and since when; what comes in with the card or the Gantt just opened.
   let width = { W: 0, since: 0 }
   let entering: { openedAt: number; whole: string; drawn: Actors } | undefined
   let hovering: HeldHover | undefined
   const watcher = backlogWatcher()
+  // A notice the session refused (a Stop stands) is tried again, but not at every tick.
+  let tellFrom = 0
   on('ui.close', async ($, e, next) => {
     if (e.id === PANE) watcher.cancel()
     return next(e)
@@ -3004,6 +3306,7 @@ export const register: Register = (on, options) => {
     lang = await detectLang($, langOption)
     await update($, picked, () => (typeof options.theme === 'string' ? options.theme : 'auto'))
     await update($, pickedView, () => viewOf(options.view))
+    testerMode = testerModeOf(options.tester) ?? 'auto'
     await applyTheme($)
     await $.tool.register({
       name: 'progress',
@@ -3016,6 +3319,7 @@ export const register: Register = (on, options) => {
         'A verdict of ask needs the user\'s decision before long work (the Agent tool refuses a costly tier of that family until it is recorded); over is accepted by full policy; ' +
         'under pace the verdict is retier (projection over 100%, with an advice string per window: move ready work to a family with headroom first) or spend (weekly under 90% with the reset under two days away); fiveHour also carries cap (resume, hold, or null when not recorded). ' +
         "A third line, estimates:, gives each tier's record: tasks, first-round share, median cost, time. " +
+        'While savvy workers run, a workers: line gives the title, steps and note of each, and the time since its last sign of life from 2 minutes up. ' +
         'A call that sets tasks ends with the routing card, which tier takes what: re-tier each open task against it before its launch. ' +
         'For the main session only: a call from a subagent is ignored (workers report with `step`).',
       inputSchema: {
@@ -3070,6 +3374,7 @@ export const register: Register = (on, options) => {
                 },
                 agent: { type: 'string', description: "For tier `other`: the Agent call's `subagent_type`, shown as the task's tier." },
                 check: { type: 'string', description: "Exact command from the brief proving the task; the report is sent back until it passes after the last change. Omit if none or it takes more than a few minutes." },
+                tester: { type: 'string', description: 'Absolute path of the test brief, for a task worth a tester: at the hand-in a fresh savvy-tester tries the work by that file alone, and its defects go back to the worker, three rounds at most. The report ends with what came of it.' },
                 size: {
                   type: 'string',
                   description: "S, M, L or XL: how much work, not how hard (the tier), never a time. S: one place, known cause, one check. M: a few files, clear way, tests. L: several parts or rounds of proof. XL: still to be understood, split it. Start from its backlog entry's or phase's size, if any.",
@@ -3087,7 +3392,8 @@ export const register: Register = (on, options) => {
       description: 'Read the current budget summary per family (claude, codex) and window (fiveHour, week), without changing the progress bar. ' +
         'Returns a string: a budget: line with compact JSON containing used, resetsAt, projectedAtReset, exhaustsAt, pace, policy and verdict (ok, over, ask, retier, spend), for retier and spend an advice string, and on fiveHour cap (resume, hold or null). ' +
         'Null projection fields mean no estimate yet; ask needs the user\'s decision before long work. Policies are set by /savvy-budget, or by decide with policy pace. ' +
-        'A second line, estimates:, gives the record of each tier: tasks, share done in one round, median cost, time, share of each Claude window, stopped runs.',
+        'A second line, estimates:, gives the record of each tier: tasks, share done in one round, median cost, time, share of each Claude window, stopped runs. ' +
+        'While savvy workers run, a workers: line gives the title, steps and note of each, and the time since its last sign of life from 2 minutes up.',
       inputSchema: { type: 'object', properties: {}, required: [] },
     })
     await $.tool.register({
@@ -3157,6 +3463,18 @@ export const register: Register = (on, options) => {
       immediate: true,
     })
 
+    await $.command.register({
+      name: 'savvy-tester',
+      description: tr().savvyTester,
+      argumentHint: tr().testerHint,
+      immediate: true,
+    })
+    await $.tool.register({
+      name: 'wait',
+      description: "The panel's own wait for a tester's answer; no model is offered it.",
+      inputSchema: { type: 'object', properties: { tester: { type: 'string' }, ms: { type: 'integer', minimum: 0 } }, required: [] },
+    })
+
     // A flow that closed before this (re)load leaves no bar; its runs stay in the panel.
     await refreshCodexModels($)
     await refreshClaudeUsage($, true)
@@ -3188,6 +3506,14 @@ export const register: Register = (on, options) => {
         }
         await recordFinished($, recorder)
         await showPanel($)
+        const at = await $.clock.now()
+        for (const id of orphanTesters(await read($, agents), at)) {
+          const tries = stopTries.get(id) ?? 0
+          if (tries >= STOP_TRIES) continue
+          stopTries.set(id, STOP_TRIES)
+          if (!await stopAgent($, id)) stopTries.set(id, tries + 1)
+        }
+        if (at >= tellFrom && await tellStill($) === 'refused') tellFrom = at + STILL_AFTER_MS
       })().catch(() => undefined)
     })
     return started
@@ -3215,6 +3541,21 @@ export const register: Register = (on, options) => {
   on('config.set', { key: OPTION }, async ($, e, next) => {
     const result = await next(e)
     if (!saving.has(OPTION) && typeof result.value === 'string') await pickTheme($, result.value, false)
+    return result
+  })
+
+  on('command.run', { command: 'savvy-tester' }, async ($, e) => {
+    if (!e.args.trim()) return { text: tr().testerIs[testerMode] }
+    const mode = testerModeOf(e.args)
+    if (!mode) return { text: tr().testerUsage }
+    testerMode = mode
+    const deny = await savePick($, TESTER_OPTION, mode)
+    return { text: `${tr().testerIs[mode]}${deny ? ` ${tr().notKept}: ${deny}` : ''}` }
+  })
+
+  on('config.set', { key: TESTER_OPTION }, async ($, e, next) => {
+    const result = await next(e)
+    if (result.deny === undefined) testerMode = testerModeOf(result.value) ?? 'auto'
     return result
   })
 
@@ -3289,7 +3630,8 @@ export const register: Register = (on, options) => {
     }
     const card = input.tasks ? routingCard(next) : undefined
     const roundLine = step.fullRound ? tr().roundFull(step.fullRound.number, step.fullRound.accepted) : moved.length ? tr().movedTasks(moved) : undefined
-    return { result: [`ok: ${label(next ?? blank(), runningOf(await read($, agents)))}`, await budgetLines($), ...spent, ...(roundLine ? [roundLine] : []), ...(card ? [card] : [])].join('\n') }
+    const testerLine = input.tasks && testerMode !== 'auto' ? [`tester: ${testerMode}`] : []
+    return { result: [`ok: ${label(next ?? blank(), runningOf(await read($, agents)))}`, await budgetLines($), ...spent, ...testerLine, ...(roundLine ? [roundLine] : []), ...(card ? [card] : [])].join('\n') }
   })
 
   // A worker's own progress: the call runs in the worker's loop, so agentId names it.
@@ -3306,7 +3648,7 @@ export const register: Register = (on, options) => {
     let isMatched = false
     await update($, agents, list => {
       isMatched = list.some(a => a.agentId === agentId)
-      return list.map(a => {
+      return withSign(list.map(a => {
         if (a.agentId !== agentId) return a
         const total = Math.max(0, Math.round(input.total ?? a.stepTotal ?? 0))
         const done = Math.max(0, Math.round(input.done ?? a.stepDone ?? 0))
@@ -3327,25 +3669,70 @@ export const register: Register = (on, options) => {
           // A worker that skipped nothing keeps the row it always had.
           ...(skipped ? { stepSkipped: skipped } : {}),
         }
-      })
+      }), agentId, at)
     })
     return { result: isMatched ? 'ok' : tr().noRow(agentId) }
   })
 
+  on('tool.offer', { tool: WAIT_TOOL }, () => ({ isOffered: false }))
+
+  // Its body answers with the tester's answer, or null: at once when it is there, else when it comes or the wait is over.
+  on('tool.call', { tool: WAIT_TOOL }, async ($, e, next) => {
+    const input = e as unknown as { tester?: unknown; ms?: unknown }
+    const testerId = typeof input.tester === 'string' ? input.tester : ''
+    const asked = typeof input.ms === 'number' ? input.ms : 0
+    // A hook that nothing bounds reads 0 here.
+    const ms = next.budget.ms > 0 ? Math.min(asked, next.budget.ms / 2) : asked
+    // Only an updater sees what was written since this call began.
+    const latest = async (): Promise<TesterAnswer | null> => {
+      let answer: TesterAnswer | null = null
+      await update($, agents, list => {
+        answer = answerIn(list, testerId) ?? null
+        return list
+      })
+      return answer
+    }
+    let timer: { cancel: () => void } | undefined
+    let end: () => void = () => undefined
+    const isOver = new Promise<void>(resolve => { end = resolve })
+    const ends = waiting.get(testerId) ?? new Set()
+    if (ms > 0) {
+      waiting.set(testerId, ends.add(end))
+      timer = $.clock.after(ms, end)
+    } else end()
+    try {
+      const early = ms > 0 ? await latest() : null
+      if (early) return { result: JSON.stringify(early) }
+      await isOver
+      return { result: JSON.stringify(await latest()) }
+    } finally {
+      timer?.cancel()
+      ends.delete(end)
+      if (!ends.size) waiting.delete(testerId)
+    }
+  })
+
   // A worker's tool calls feed its row: the call it is in now and since when, so a long
   // command reads as work under way; SubagentHandback delivers its report. For a checked
-  // task, observe checks and writes and refuse the hand-back until the check permits it.
+  // task, observe checks and writes and refuse the hand-back until the check permits it; for one with a tester, hold it
+  // until that has tried the work.
   on('tool.call', async ($, e, next) => {
     const agentId = e.agentId
     if (!agentId || e.tool === STEP_TOOL) return next(e)
     const worker = (await read($, agents)).find(a => a.agentId === agentId && a.status === 'running')
     if (!worker) return next(e)
     let taskCheck: string | undefined
+    let hasTester = false
+    // Also while the option is off: a tester may be asked for later, on the same work.
+    let isTried = worker.trial !== undefined
     const taskTitle = worker.description
     const taskStartedAt = worker.startedAt
     const observationFailed = () => { checkErrors.set(agentId, taskStartedAt) }
     try {
-      taskCheck = (await readTasks($)).find(t => norm(t.title) === norm(taskTitle))?.check
+      const task = taskOf(await readTasks($), taskTitle)
+      taskCheck = task?.check
+      hasTester = briefOf(task) !== undefined
+      isTried ||= task?.tester !== undefined
     } catch { observationFailed() }
     if ((e.tool as string) === HANDBACK_TOOL) {
       const check = taskCheck
@@ -3363,6 +3750,8 @@ export const register: Register = (on, options) => {
           if (refused) return { deny: tr().checkRefusal(check) }
         } catch { observationFailed() }
       }
+      const defects = hasTester ? await defectsFor($, agentId, duringHandIn, (e as { message?: unknown }).message, testerWords().handBackAgain) : undefined
+      if (defects !== undefined) return { deny: defects }
       const result = await next(e)
       const delivery = result.result
       const blocked = typeof delivery === 'object' && delivery !== null && 'success' in delivery && delivery.success === false
@@ -3385,14 +3774,22 @@ export const register: Register = (on, options) => {
     const activityId = e.tool_use_id || `${agentId}:${await $.clock.now()}`
     const activityAt = await $.clock.now()
     const activity = activityOf(e as unknown as Record<string, unknown>)
-    await update($, agents, list => list.map(a => (a.agentId === agentId ? { ...a, activity, activityId, activityAt } : a)))
+    await update($, agents, list => withSign(list.map(a => (a.agentId === agentId ? { ...a, activity, activityId, activityAt } : a)), agentId, activityAt))
     let checkRun = false
     let change = false
+    const isFollowed = isTried && next.origin.plugin !== 'savvy-progress'
+    const isPossible = isFollowed && mayChange(e.tool, e, taskCheck)
+    const onTask = async (then: (a: AgentRun) => AgentRun): Promise<void> => {
+      try {
+        await update($, agents, list => list.map(a => (a.agentId === agentId && norm(a.description) === norm(taskTitle) ? then(a) : a)))
+      } catch { /* Recording must never affect the tool. */ }
+    }
+    if (isPossible) await onTask(withPossible)
     let changesAtStart: number | undefined
     try {
       const input = e as unknown as Record<string, unknown>
       checkRun = !!taskCheck && (e.tool === 'Bash' || e.tool === 'PowerShell') && typeof input.command === 'string' && isCheckRun(input.command, taskCheck)
-      change = !!taskCheck && !checkRun && isChange(e.tool, input)
+      change = (!!taskCheck || hasTester) && !checkRun && isChange(e.tool, input)
       if (checkRun || change) await update($, agents, list => {
         changesAtStart = undefined
         return list.map(a => {
@@ -3405,6 +3802,10 @@ export const register: Register = (on, options) => {
     try {
       const result = await next(e)
       recordingOutcome = !!result.deny || !!result.isError
+      const opened = isFollowed ? openedWork(e, result.result, isPossible) : undefined
+      if (opened !== undefined) await onTask(a => withOpen(a, opened))
+      const stopped = e.tool === 'TaskStop' && !recordingOutcome && typeof e.task_id === 'string' ? e.task_id : undefined
+      if (stopped !== undefined) await onTask(a => withEnded(a, [stopped]))
       try {
         if (token?.kind === 'cmd' && 'command' in e && typeof e.command === 'string') {
           recordingOutcome = observedShellOutcome(e.command, result, recordingOutcome)
@@ -3428,6 +3829,7 @@ export const register: Register = (on, options) => {
       }
       return result
     } finally {
+      if (isPossible) await onTask(withPossible)
       if (token) {
         try {
           const at = await $.clock.now()
@@ -3440,8 +3842,9 @@ export const register: Register = (on, options) => {
         } catch { observationFailed() }
       }
       try {
-        await update($, agents, list => list.map(a => (a.agentId === agentId && a.activityId === activityId
-          ? { ...a, activity: undefined, activityId: undefined, activityAt: undefined } : a)))
+        const at = await $.clock.now()
+        await update($, agents, list => withSign(list.map(a => (a.agentId === agentId && a.activityId === activityId
+          ? { ...a, activity: undefined, activityId: undefined, activityAt: undefined } : a)), agentId, at))
       } catch (error) {
         if (!taskCheck) throw error
         observationFailed()
@@ -3449,13 +3852,32 @@ export const register: Register = (on, options) => {
     }
   })
 
+  // A worker is told of the end of its background work by a message, between two steps or as what wakes it.
+  on('session.append', async ($, e, next) => {
+    const { agentId, door, message: { content } } = e
+    if (agentId && door !== 'response' && door !== 'tool-result') {
+      const over = endedIn(typeof content === 'string' ? content : content.flatMap(block => (block.type === 'text' ? [block.text] : [])).join('\n'))
+      if (over.length) await update($, agents, list => list.map(a => (a.agentId === agentId ? withEnded(a, over) : a)))
+    }
+    return next(e)
+  })
+
   on('agent.report', async ($, e, next) => {
     const result = await next(e)
+    if ((await read($, agents)).some(a => a.agentId === e.agentId && a.testOf)) {
+      const answer: TesterAnswer = { status: e.status, text: e.text }
+      await update($, agents, list => list.map(a => a.agentId === e.agentId ? { ...a, isHandedBack: true }
+        : a.trial?.run?.testerId === e.agentId ? { ...a, trial: { ...a.trial, run: { ...a.trial.run, answer } } } : a))
+      for (const end of waiting.get(e.agentId) ?? []) end()
+      return { consumed: 'the panel gives it to the worker whose work it tried' }
+    }
     if (e.status !== 'completed' || result.consumed !== undefined) return result
     try {
       const row = (await read($, agents)).find(a => a.agentId === e.agentId)
-      const check = row && (await readTasks($)).find(t => norm(t.title) === norm(row.description))?.check
-      if (!row || !check) return result
+      const task = row && taskOf(await readTasks($), row.description)
+      const check = task?.check
+      const tried = row && briefOf(task) ? `\n${reportLine(outcomeToTell(row), testerWords(), row.openWork)}` : ''
+      if (!row || !check) return tried ? { ...result, text: `${result.text}${tried}` } : result
       const words = tr()
       const notStarted = whyNotStarted(row, check)
       const status = checkErrors.get(e.agentId) === row.startedAt ? words.checkMissing : row.checkPassedAt !== undefined
@@ -3463,7 +3885,7 @@ export const register: Register = (on, options) => {
         : row.checkOutOfSight ? words.checkUnseen
           : notStarted !== undefined ? words.checkNotStarted(check, notStarted) : words.checkMissing
       const returns = row.checkRefusals ? `; ${words.checkReturns(row.checkRefusals)}` : ''
-      return { ...result, text: `${result.text}\n${status}${returns}` }
+      return { ...result, text: `${result.text}\n${status}${returns}${tried}` }
     } catch { return result }
   })
 
@@ -3519,6 +3941,8 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
     // The budget gate comes first: a refused call neither starts a worker nor moves the bar.
     const subagent = String(e.subagent_type ?? '')
+    // The panel's own tester is no task of the plan and moves nothing of the flow's: what holds it back was looked at before.
+    if (isOwnLaunch(next.origin.plugin, subagent)) return next(e)
     const topRefusal = topTierGate(subagent, await read($, usageReadings), false, lang, e.model)
     if (topRefusal) {
       await noteRefusal($, { tier: topTierKey(subagent, e.model)! })
@@ -3554,6 +3978,9 @@ export const register: Register = (on, options) => {
   })
 
   on('agent.spawn', async ($, e, next) => {
+    // The engine always names the type. The kit that runs the tests raises a plugin's own spawn first in the Agent tool's
+    // words, which are the start of nothing.
+    if (!e.subagentType) return next(e)
     await refreshClaudeUsage($)
     await debugResume($, 'agent.spawn', e)
     const started = await next(e)
@@ -3572,22 +3999,30 @@ export const register: Register = (on, options) => {
     const reading = isKnown ? await agentReading($, resumedId) : undefined
     // Set on every run of the updater, which may run again on a conflict.
     let replaced: AgentRun | undefined
-    await update($, agents, list => {
+    await update($, agents, all => {
+      // A tester's run, under the worker whose report waits for it. Only the panel starts one so.
+      const tried = e.subagentType === TESTER_TYPE && e.parentAgentId ? all.find(a => a.agentId === e.parentAgentId && a.trial?.run) : undefined
+      const list = all.map(a => (a === tried && a.trial?.run ? { ...a, trial: { ...a.trial, run: { ...a.trial.run, testerId: started.agentId } } } : a))
       const before = e.resume && list.find(a => a.agentId === e.resume?.agentId)
       const previous = before && billed(before, reading)
       replaced = undefined
-      if (previous && isWoken(previous)) return list.map(a => (a === before ? awake(previous, started.model) : a))
+      if (previous && isWoken(previous)) return withSign(list.map(a => (a === before ? awake(previous, started.model) : a)), previous.agentId, at)
       replaced = previous || undefined
       const existing = list.find(a => started.agentId && a.agentId === started.agentId)
       const task = previous ? nextTask(previous, previous.nextTitle || e.description, tasks)
         : { description: e.description, round: existing && norm(e.description) === norm(existing.description) ? existing.round : 1 }
       const ledger = previous ? startAfter(previous) : existing && startAfter(billed(existing, reading))
+      // Who started it first: the one that resumes it may be another, even a worker of its own.
+      const parentId = previous || existing ? (previous ?? existing)?.parentId : e.parentAgentId
       const run: AgentRun = {
         id: started.agentId ?? e.tool_use_id,
         agentId: started.agentId,
+        ...(parentId ? { parentId } : {}),
+        ...(tried?.agentId && tried.trial?.run ? { testOf: { agentId: tried.agentId, title: tried.description, round: tried.trial.run.round } } : {}),
+        signAt: at,
         type: e.subagentType,
         ...task,
-        ...(previous ? keptCheck(previous, task.description) : {}),
+        ...(previous ? keptProof(previous, task.description) : {}),
         ...(e.name ? { name: e.name } : previous?.name ? { name: previous.name } : {}),
         model: started.model,
         ...(effort ? { effort } : {}),
@@ -3643,8 +4078,9 @@ export const register: Register = (on, options) => {
     const isRevived = (await read($, agents)).some(a => a.agentId === agentId && a.status !== 'running')
     // One roster a step: where a queued title took it to start its row, this step goes by the list until the tick reads the next.
     const reading = isListRead ? undefined : await agentReading($, agentId)
+    const at = await $.clock.now()
     await update($, agents, list =>
-      list.map(a =>
+      withSign(list.map(a =>
         a.agentId !== agentId
           ? a
           : {
@@ -3676,7 +4112,7 @@ export const register: Register = (on, options) => {
               ...steppedCost(a, reading, listed),
               steps: a.steps + 1,
             },
-      ),
+      ), agentId, at),
     )
     if (isRevived) await syncRunning($)
     return result
@@ -3691,7 +4127,7 @@ export const register: Register = (on, options) => {
   // report, so a check still owed is asked for here, under the same limit. A stop with other work still in the background may be
   // a pause and not a report: it is left alone, and the report then says that the check is not verified. The count is
   // not asked for either while a command runs in the background: a relay waiting for Codex would close steps still to do.
-  // Other workers running beside it are no reason to skip that question.
+  // Other workers running beside it are no reason to skip that question. With nothing left to ask, the tester tries the work.
   on('classic.SubagentStop', async ($, e, next) => {
     await debugResume($, 'classic.SubagentStop', e)
     const result = await next(e)
@@ -3699,10 +4135,16 @@ export const register: Register = (on, options) => {
     if (!agentId || result.block !== undefined) return result
     const row = (await read($, agents)).find(a => a.agentId === agentId)
     const others = (e.background_tasks ?? []).filter(t => t.id !== agentId)
-    const mayBePause = others.length > 0
     const mayAwaitCommand = others.some(t => t.type !== 'subagent')
-    const check = row && !mayBePause && checkErrors.get(agentId) !== row.startedAt
-      ? (await readTasks($)).find(t => norm(t.title) === norm(row.description))?.check : undefined
+    // Only work of its own may be a pause: the list is the whole session's, and a command that it was not seen to start is another's.
+    const isOwnBehind = (rows: AgentRun[]): boolean => {
+      const own = rows.find(a => a.agentId === agentId)?.openWork ?? []
+      return others.some(t => own.some(work => work.id === t.id) || rows.some(a => a.agentId === t.id && a.parentId === agentId))
+    }
+    const task = row && (await readTasks($)).find(t => norm(t.title) === norm(row.description))
+    // Whose a command is gets followed for a task with a tester alone. There the check comes first: what still owes it is not tried.
+    const mayBePause = briefOf(task) === undefined ? others.length > 0 : isOwnBehind(await read($, agents))
+    const check = row && !mayBePause && checkErrors.get(agentId) !== row.startedAt ? task?.check : undefined
     // Set on every run of the updater, which may run again on a conflict.
     let asked: string[] = []
     await update($, agents, list => {
@@ -3716,7 +4158,10 @@ export const register: Register = (on, options) => {
           ...(isCheckAsked ? { checkRefusals: (a.checkRefusals ?? 0) + 1 } : {}) }
       })
     })
-    return asked.length ? { ...result, block: asked.join('\n') } : result
+    if (asked.length) return { ...result, block: asked.join('\n') }
+    const isReport = row && !row.isHandedBack && !isOwnBehind(await read($, agents))
+    const defects = isReport ? await defectsFor($, agentId, duringHandIn, e.last_assistant_message, testerWords().reportAgain) : undefined
+    return defects === undefined ? result : { ...result, block: defects }
   })
 
   // The main session read again after a compaction or a resume: the skill's routing rules may be gone from it, the open
@@ -3735,7 +4180,7 @@ export const register: Register = (on, options) => {
       const at = await $.clock.now()
       if (e.usage?.model) await rememberClaudeModels($, [e.usage.model])
       await update($, agents, list =>
-        list.map(a => {
+        withSign(list.map(a => {
           if (a.agentId !== agentId) return a
           // A run whose steps went unseen still gets the turn's own sum.
           const fallback = a.steps === 0 && e.usage
@@ -3763,7 +4208,7 @@ export const register: Register = (on, options) => {
                 }
               : {}),
           }
-        }),
+        }), agentId, at),
       )
       await update($, now, () => at)
       await syncRelayRuns($)
@@ -3862,6 +4307,11 @@ export const register: Register = (on, options) => {
     const planned = plannedOf(f, everyRun)
     const presses = await read($, linePresses)
     const { own, under } = listOf(view, { running, finished, planned }, at, presses)
+    const ownRows = withTesters(own, !p.isDoneCollapsed)
+    const roundRows = under.map(({ line, rows }) => {
+      const { running, finished } = withTesters(rows)
+      return { line, agents: [...running, ...finished], planned: rows.planned }
+    })
     const t = flowTotals(view, everyRun, at)
     // The pane's title says "Agents"; inside, only the flow's own name.
     const title = f && !f.isFinished ? f.title : ''
@@ -4042,8 +4492,9 @@ export const register: Register = (on, options) => {
           </Box>
         )
       }
-      const agentRow = (a: AgentRun, state: string) => {
-        const said = `${a.description}: ${runModel(a, false, hints)}, ${state}`
+      const agentRow = (a: AgentRun) => {
+        const state = a.status === 'running' ? s.isRunning : s.isFinished
+        const said = `${a.description}: ${runModel(a, false, hints)}, ${stillNote(a, at) ?? state}`
         return (
           // A worker's earlier task is in the list too, under the same id.
           <Button key={`open-${a.id}@${a.startedAt}`} plain label={said} onPress={() => openWorker(a.agentId ?? a.id, null)}>
@@ -4068,16 +4519,15 @@ export const register: Register = (on, options) => {
           {controls({ more: [toggleView, ganttButton, ...(isClearOnTop ? [clearButton] : [])] })}
           {isCircuit && <Text dimColor>{s.noCircuit}</Text>}
           {isEmpty && <Text dimColor>{s.empty}</Text>}
-          {own.running.length > 0 && section('h-run', `${s.running} · ${own.running.length}`)}
-          {own.running.map(a => agentRow(a, s.isRunning))}
+          {ownRows.running.length > 0 && section('h-run', `${s.running} · ${own.running.length}`)}
+          {ownRows.running.map(agentRow)}
           {own.finished.length > 0 && doneHeader}
-          {!p.isDoneCollapsed &&
-            own.finished.map(a => agentRow(a, s.isFinished))}
+          {ownRows.finished.map(agentRow)}
           {own.planned.length > 0 && section('h-plan', `${s.planned} · ${own.planned.length}`)}
           {own.planned.map(plannedRow)}
-          {under.flatMap(({ line, rows }) => [
+          {roundRows.flatMap(({ line, agents, planned }) => [
             lineButton(line),
-            ...(line.isOpen ? [...rows.running.map(a => agentRow(a, s.isRunning)), ...rows.finished.map(a => agentRow(a, s.isFinished)), ...rows.planned.map(plannedRow)] : []),
+            ...(line.isOpen ? [...agents.map(agentRow), ...planned.map(plannedRow)] : []),
           ])}
         </Box>
       )
@@ -4093,7 +4543,8 @@ export const register: Register = (on, options) => {
       const progress = progressOf(a)
       const model = runModel(a, true, hints)
       const note = stepLine(a, at)
-      const steps = note ? `${note} · ` : ''
+      const isAmber = isStill(a, at)
+      const steps = note && !isAmber ? `${note} · ` : ''
       return (
         <Box key={a.id} flexDirection="column" marginBottom={1}>
           <Box flexDirection="row" gap={1}>
@@ -4101,7 +4552,7 @@ export const register: Register = (on, options) => {
             <Text bold wrap="truncate-end">
               {a.description || a.type}
             </Text>
-            <Text color={a.status === 'failed' ? 'red' : a.status === 'done' ? 'green' : color}>{STATUS_GLYPH[a.status]}</Text>
+            <Text color={a.status === 'failed' ? 'red' : a.status === 'done' ? 'green' : isAmber ? BUDGET_AMBER : color}>{STATUS_GLYPH[a.status]}</Text>
           </Box>
           <Text dimColor wrap="truncate-end">
             {'  '}
@@ -4112,6 +4563,7 @@ export const register: Register = (on, options) => {
             {progress === null ? <Text dimColor>{ctxBar(ctx, barW)}</Text>
               : isCountLeftOpen(a) ? <Text dimColor>{ctxBar(progress * 100, barW)}</Text>
               : <Text color={color}>{ctxBar(progress * 100, barW)}</Text>}
+            {isAmber && <Text color={BUDGET_AMBER}>{` ${note} ·`}</Text>}
             <Text dimColor>
               {' '}
               {steps}{rowStats(a, usage, at)}
@@ -4166,15 +4618,15 @@ export const register: Register = (on, options) => {
         ) : (
           <Box flexDirection="column" marginTop={1}>
             {isEmpty && <Text dimColor>{s.empty}</Text>}
-            {own.running.length > 0 && <Text dimColor>{s.running} · {own.running.length}</Text>}
-            {own.running.map(row)}
+            {ownRows.running.length > 0 && <Text dimColor>{s.running} · {own.running.length}</Text>}
+            {ownRows.running.map(row)}
             {own.finished.length > 0 && doneHeader}
-            {!p.isDoneCollapsed && own.finished.map(row)}
+            {ownRows.finished.map(row)}
             {own.planned.length > 0 && <Text dimColor>{s.planned} · {own.planned.length}</Text>}
             {own.planned.map(plannedRow)}
-            {under.flatMap(({ line, rows }) => [
+            {roundRows.flatMap(({ line, agents, planned }) => [
               <Button key={`open-line:${line.key}`} plain label={lineText(line)} onPress={() => pressLine(line.key, !line.isOpen)} />,
-              ...(line.isOpen ? [...rows.running.map(row), ...rows.finished.map(row), ...rows.planned.map(plannedRow)] : []),
+              ...(line.isOpen ? [...agents.map(row), ...planned.map(plannedRow)] : []),
             ])}
           </Box>
         )}

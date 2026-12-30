@@ -22,6 +22,8 @@ export type MoneyRow = Pick<OrderedRun, 'startedAt' | 'isLive'> & {
   isStopped: boolean
   /** It was a task of the plan when its worker moved on, whether the plan still has it or not. */
   isTask?: boolean
+  /** A tester's: it has the key of the task it tries, and its cost goes with the attempt it tried. */
+  isTester?: boolean
   claudeUsd: number
   /** One for each Codex session it used. */
   codex?: readonly CodexMeter[]
@@ -88,12 +90,16 @@ export const moneyOf = ({ rows, plan, orchestratorUsd }: MoneyInput): Money => {
   const taskOf = ({ title }: { title: string }): TaskMoney => ({ title, families: { claude: 0, codex: 0 }, firstRound: 0, furtherRounds: 0, stopped: 0 })
   const tasks = new Map([...rows.filter(row => row.isTask), ...plan].map(named => [named.key, taskOf(named)]))
   const tried = new Set<string>()
+  // The part of the last attempt at each task.
+  const attempt = new Map<string, TaskPart>()
   for (const { row, cost } of costed(rows)) {
     const task = tasks.get(row.key)
     const usd = cost.claude + cost.codex
     // A new worker counts its attempts from one, on a task that another has already handed in too.
-    const taskPart: TaskPart = row.isStopped ? 'stopped' : row.round > 1 || tried.has(row.key) ? 'furtherRounds' : 'firstRound'
-    if (!row.isStopped) tried.add(row.key)
+    const ownPart: TaskPart = row.isTester ? attempt.get(row.key) ?? 'firstRound' : row.round > 1 || tried.has(row.key) ? 'furtherRounds' : 'firstRound'
+    const taskPart: TaskPart = row.isStopped ? 'stopped' : ownPart
+    if (!row.isTester) attempt.set(row.key, ownPart)
+    if (!row.isStopped && !row.isTester) tried.add(row.key)
     // What was stopped is told as such wherever it ran: it is money that bought nothing.
     parts[task || row.isStopped ? taskPart : 'outside'] += usd
     addTo(families, cost)

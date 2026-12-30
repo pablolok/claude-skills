@@ -18,7 +18,7 @@ const quoteMask = (text: string, maskEscapes: boolean): { plain: string; closed:
   return { plain, closed: !quote }
 }
 
-const unquoted = (text: string): string => quoteMask(text, false).plain
+export const unquoted = (text: string): string => quoteMask(text, false).plain
 
 /** Raw commands and the operators between them, with quoted separators and redirects left in their command. */
 export const shellParts = (command: string): string[] => {
@@ -54,16 +54,22 @@ const withoutRedirects = (command: string): string => {
 // Not with `--preserve-status`, where a check that was cut short can end with 0.
 const withoutTimeLimit = (command: string): string => command.replace(/^timeout(?:\s+(?:-[ks]\s+\S+|(?!--preserve-status)-\S+))*\s+\d+(?:\.\d+)?[smhd]?\s+/, '')
 
-export const isCheckRun = (command: string, check: string): boolean => {
+/** Where the check begins in the command that ends with it. */
+export const checkStart = (command: string, check: string): number | undefined => {
   const expected = normal(withoutRedirects(check))
-  if (!expected) return false
+  if (!expected) return undefined
   const end = withoutRedirects(command)
   const plain = unquoted(end)
   const starts = [0]
   const separators = /&&|;|\n/g
   for (const match of plain.matchAll(separators)) starts.push((match.index ?? 0) + match[0].length)
-  return starts.map(start => normal(end.slice(start))).some(run => run === expected || withoutTimeLimit(run) === expected)
+  return starts.find(start => {
+    const run = normal(end.slice(start))
+    return run === expected || withoutTimeLimit(run) === expected
+  })
 }
+
+export const isCheckRun = (command: string, check: string): boolean => checkStart(command, check) !== undefined
 
 export const isChange = (tool: string, input: unknown): boolean => {
   if (tool === 'Edit' || tool === 'Write' || tool === 'NotebookEdit') return true
@@ -94,9 +100,9 @@ const TOOL_NOTE = /^Shell cwd was reset to /
 const SHELL_NOT_FOUND = ['126', '127']
 const CMD_NOT_FOUND = '9009'
 
-const cut = (reason: string): string => {
-  const chars = [...reason]
-  return chars.length > REASON_MAX ? `${chars.slice(0, REASON_MAX - 1).join('')}…` : reason
+export const cut = (text: string, most = REASON_MAX): string => {
+  const chars = [...text]
+  return chars.length > most ? `${chars.slice(0, most - 1).join('')}…` : text
 }
 
 // A command as the shell names it back: no quotes, and no backslashes, which Bash takes away.

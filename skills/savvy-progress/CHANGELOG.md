@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.46.0] - 2026-12-30
+- A tester tries a finished task before the report goes through: started by the panel, its defects go back to the worker, up to three rounds. It is drawn beside its worker, with their letters. A worker silent for 20 minutes turns amber and the orchestrator is told once.
+
+
 ## [1.45.0] - 2026-12-30
 - The panel says how much of the plan the dollars took, for Claude and for Codex; the share in the estimates line no longer counts what other sessions spent
 

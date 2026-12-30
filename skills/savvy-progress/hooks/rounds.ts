@@ -65,16 +65,21 @@ export const courseAfter = (course: FlowCourse, call: CourseCall): CourseStep =>
 
 /** `key` is the title a run and its task are matched by. */
 type Keyed = { key: string }
+/** `testOf`: a tester's run, on no task itself, with the key of the task it tries. */
+type RunKey = Keyed & { testOf?: string }
+
+/** The key of the task a run is counted with. */
+export const taskKeyOf = ({ key, testOf }: RunKey): string => testOf ?? key
 
 /** A run started once the flow was over, on no task of its plan: a look-up of the session, not the flow's work. */
-export const isOutsideFlow = (run: Keyed & Pick<OrderedRun, 'startedAt'>, planKeys: ReadonlySet<string>, finishedAt: number | undefined): boolean =>
-  finishedAt !== undefined && run.startedAt > finishedAt && !planKeys.has(run.key)
+export const isOutsideFlow = (run: RunKey & Pick<OrderedRun, 'startedAt'>, planKeys: ReadonlySet<string>, finishedAt: number | undefined): boolean =>
+  finishedAt !== undefined && run.startedAt > finishedAt && !planKeys.has(taskKeyOf(run))
 
 /** The number of the round a task is in, of a flow with `count`: one from before the first name is in the first. */
 export const roundOfTask = ({ flowRound = 1 }: { flowRound?: number }, count: number): number => Math.max(1, Math.min(flowRound, count))
 
 type RoundTask = Keyed & { flowRound?: number }
-type RoundRun = Keyed & OrderedRun & { endedAt?: number }
+type RoundRun = RunKey & OrderedRun & { endedAt?: number }
 
 export type RoundState = 'delivered' | 'failed' | 'underWay'
 
@@ -120,7 +125,7 @@ export const roundsOf = <Task extends RoundTask, Run extends RoundRun>(
     const number = i + 1
     const isUnderWay = number === count && course.finishedAt === undefined
     const ownTasks = tasks.filter(t => roundOfTask(t, count) === number)
-    const ownRuns = inside.filter(r => (roundOfKey.get(r.key) ?? openedBy(r.startedAt)) === number)
+    const ownRuns = inside.filter(r => (roundOfKey.get(taskKeyOf(r)) ?? openedBy(r.startedAt)) === number)
     const current = ownTasks.map(t => currentOf(ownRuns.filter(r => r.key === t.key)))
     const isAtWork = current.some(run => run !== undefined && isOpen(run))
     return {

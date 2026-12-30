@@ -337,6 +337,7 @@ const chainText = (chain: number[]): string => {
 }
 
 const noteOf = (row: Row, words: GanttLook['words']): { note: string; fill: string } => {
+  if (row.run?.isStill) return { note: row.run.note, fill: COLOR.gold }
   if (row.isAsking) return { note: row.state === 'done' ? words.waitsYes : words.thenYes, fill: YES_COLOR }
   if (afterYesOf(row.next) !== undefined) return { note: row.state === 'failed' ? words.redo : '', fill: YES_COLOR }
   if (row.state === 'done') return { note: words.delivered, fill: COLOR.done }
@@ -355,15 +356,17 @@ const subtitleOf = (row: Row, W: number, look: GanttLook) => {
   // One with the number, since a worker's letter can be an S, an M or an L as well.
   const sized = row.size ? joined(`${row.n} ${row.size}`, row.letter) : identity
   const ending = endingOf(row.next, W, look)
-  // `kept` stays where there is no room for it all: the time, but for what the user has to answer.
-  return { identity, sized, kept: row.isAsking ? note : ending, full: joined(sized, note, ending), fill }
+  // `kept` stays where there is no room for it all: the time, but for what the user has to answer and for a worker that is still.
+  return { identity, sized, kept: row.isAsking || row.run?.isStill ? note : ending, full: joined(sized, note, ending), fill, isStill: row.run?.isStill }
 }
 
-const fitSubtitle = ({ identity, sized, kept, full }: ReturnType<typeof subtitleOf>, room: number): string => {
+const fitSubtitle = ({ identity, sized, kept, full, isStill }: ReturnType<typeof subtitleOf>, room: number): string => {
   if (!kept || widthOf(full, NOTE) <= room) return cut(full, room, NOTE)
   // A state cut to a stub says nothing, and the figure and the wires show it already; then the size gives way to the time.
   const identityRoom = room - widthOf(SEPARATOR + kept, NOTE)
-  return joined(widthOf(sized, NOTE) <= identityRoom ? sized : cut(identity, identityRoom, NOTE), cut(kept, room, NOTE))
+  if (widthOf(sized, NOTE) <= identityRoom) return joined(sized, cut(kept, room, NOTE))
+  // The words of a still worker take nearly all of a narrow row: a stub of its number before them says nothing.
+  return joined(isStill && widthOf(identity, NOTE) > identityRoom ? '' : cut(identity, identityRoom, NOTE), cut(kept, room, NOTE))
 }
 
 const PULSE_CSS = '.gt-now{animation:gt-now 2s ease-in-out infinite}@keyframes gt-now{50%{opacity:.7}}'
@@ -556,8 +559,8 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
   const [start, ...between] = chart.marks
   const first = start && slotOf(start)
   // In a frame, whose sides take room, the end's time gives way to the present: the row that ends last says it too. So it does
-  // beside the long notes of a yes.
-  const isTight = frame !== undefined || shown.some(r => r.isAsking || afterYesOf(r.next) !== undefined)
+  // beside the long notes of a yes and of a still worker.
+  const isTight = frame !== undefined || shown.some(r => r.isAsking || r.run?.isStill || afterYesOf(r.next) !== undefined)
   const isCovered = (end: LabelSlot): boolean => isTight && nowX !== undefined && first !== undefined && end.x - first.r < nowW + 2 * LABEL_GAP
   const isKnown = ({ at }: Mark): boolean => at <= chart.knownTo
   const last = chart.end && isKnown(chart.end) && first && !isClash(first, slotOf(chart.end)) && !isCovered(slotOf(chart.end)) ? slotOf(chart.end) : undefined

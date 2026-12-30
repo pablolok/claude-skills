@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.14.0] - 2026-12-30
+- The savvy-tester agent and the rules for the tasks worth one: the test brief, known faults and goods, and what each outcome asks for. Workers no longer wait on a quick command that the host moved to the background.
+
+
 ## [2.13.0] - 2026-12-30
 - A project's own instructions can name the kinds of work the user approves: their tasks are marked asks when planning
 

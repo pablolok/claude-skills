@@ -2,6 +2,7 @@
 // The body keeps the brand clay; the tier's color lives in the costume's accent.
 export const CLAY = '#D97757'
 export const INK = '#1F1E1D'
+export const TESTER_FIGURE = 'tester'
 
 // `cls` puts a pixel in a named group: `bd` (the default) is the body and its
 // costume, `la`/`lb` the leg pairs, anything else a prop with its own motion.
@@ -48,6 +49,20 @@ const drawCrab: Body = (f, armFront = 0, armCls, look = {}) => {
 let current: Body = drawCrab
 
 export const crabBody: Body = (f, armFront, armCls, look) => current(f, armFront, armCls, look)
+
+/** The tester's visor and lens are part of its silhouette in every dress. */
+export const testerCostume: Costume = (f, violet) => {
+  crabBody(f, -1)
+  f(8, 6, 14, 4, violet)
+  f(5, 9, 8, 2, '#7d5fd6')
+  const rim = '#ecebe8'
+  f(26, 5, 4, 1, rim)
+  f(26, 10, 4, 1, rim)
+  f(25, 6, 1, 4, rim)
+  f(30, 6, 1, 4, rim)
+  f(26, 6, 4, 4, '#7fb4d8')
+  f(25, 11, 1, 3, rim)
+}
 
 // Runs `draw` with `body` in the crab's place, so any costume fits it unchanged.
 export const withBody = <T>(body: Body, draw: () => T): T => {

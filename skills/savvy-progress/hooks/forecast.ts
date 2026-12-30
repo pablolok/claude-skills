@@ -161,7 +161,8 @@ type Place = { freeAt: number; holder?: number }
 type Ready = { at: number; yesAt?: number }
 
 export const forecast = (tasks: CircuitTask[], runs: CircuitRun[], durations: Durations, at: number, ownDurations: Durations = {}, sizeDurations: SizeDurations = {}): Forecast => {
-  const rows = inOrder(runs)
+  // A tester works while its developer waits: it takes no place of the flow's, and says nothing of how many tasks run at once.
+  const rows = inOrder(runs.filter(r => r.testOf === undefined))
   const current = tasks.map(t => currentOf(rows.filter(r => r.key === t.key)))
   const links = linksOf(tasks).map(own => [...own].sort((a, b) => a - b))
   const asking = tasks.flatMap((t, i) => (t.asks && !links.some((own, k) => current[k] && own.includes(i + 1)) ? [i + 1] : []))

@@ -327,3 +327,10 @@ test('with no times it is still known who asks', () => {
 for (const [name, left, round] of [['to five minutes', 52, 50], ['never to nothing', 1, 5], ['to the half hour from three hours on', 417, 420]] as const) test(`the time after a yes is rounded as a range is: ${name}`, () => {
   expect(roundLeft(left * MIN) / MIN).toBe(round)
 })
+
+test('a tester at work takes no place of the flow, and moves no time', () => {
+  const plan = [task('A'), task('B'), task('C', [1])]
+  const runs = [past('Before', -60, -40), run('A')]
+  const tester = run('Tester · A', { testOf: 'a', startedAt: AT - MIN })
+  expect(minutes(plan, [...runs, tester])).toEqual(minutes(plan, runs))
+})

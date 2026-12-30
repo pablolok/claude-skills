@@ -225,3 +225,21 @@ test('a run still going counts up to now, and nothing at all is no time', () => 
 test('a run that ended after the last reading of the clock counts whole', () => {
   expect(workTime([run('a', 90, 120)], NOW)).toBe(30 * MIN)
 })
+
+test('a tester is in the round of the task it tries, and changes nothing of that task', () => {
+  const tester: Run & { testOf: string } = { ...run('tester · b', 24, 26), testOf: 'b' }
+  const tasks = [task('a', 1), task('b', 2)]
+  const runs = [run('a', 11, 15), run('b', 21, 30)]
+  // By its time alone it would be the first round's.
+  const early = { ...tester, startedAt: 12 }
+  const { rounds: [first, second] } = roundsOf(FORMS_THEN_AREAS, tasks, [...runs, early], NOW)
+  const { rounds: [, alone] } = roundsOf(FORMS_THEN_AREAS, tasks, runs, NOW)
+  expect(first?.runs.map(r => r.key)).toEqual(['a'])
+  expect(second?.runs.map(r => r.key).sort()).toEqual(['b', 'tester · b'])
+  expect([second?.state, second?.tasksDone]).toEqual([alone?.state, alone?.tasksDone])
+})
+
+test('a tester started after the end, on a task of the plan, is no look-up outside the flow', () => {
+  expect(isOutsideFlow({ key: 'tester · a', testOf: 'a', startedAt: 40 }, new Set(['a']), 30)).toBe(false)
+  expect(isOutsideFlow({ key: 'tester · a', startedAt: 40 }, new Set(['a']), 30)).toBe(true)
+})

@@ -14,7 +14,7 @@ claude plugin install savvy-flow@pablolok-skills --scope user
 ```
 
 Restart the session afterwards. Inside it the skill is `/savvy-flow:savvy-flow` (the user names it, or asks for savvy flow and Claude invokes it;
-never on Claude's own initiative), the agents `savvy-flow:savvy-light` … `savvy-flow:savvy-fable`. The agents come with the
+never on Claude's own initiative), the agents `savvy-flow:savvy-light` … `savvy-flow:savvy-fable` and the tester, `savvy-flow:savvy-tester`. The agents come with the
 plugin (its `agents/` folder): a managed copy under `.claude/skills/savvy-flow/` carries the skill alone.
 
 ## What it holds
@@ -27,6 +27,7 @@ plugin (its `agents/` folder): a managed copy under `.claude/skills/savvy-flow/`
 | `references/codex-review.md`, `codex-review.schema.json` | The prompt and the answer's JSON schema of the critical review a Codex relay runs on a diff: a verdict, and findings with file, lines, scenario, evidence, confidence and fix. |
 | `references/backlog.md` | Working from the project's backlog: finding the entry, planning from its phase, the panel's `entry`, what is written back and when. Read once per flow, only where the project has a register and the session the `backlog` skill. |
 | `references/rounds.md` | Long work in rounds: the goal that ends the flow, findings gathered in a list, one check per round, a single last round for the minor ones, the panel's `round`. Read once, when a second round is in sight. |
+| `references/tester.md` | Which tasks get a tester, how its test brief is written and what its outcome asks for. Read once, when planning. |
 | `references/unused-tools.md` | What to ask at the start of a flow when that script lists servers, and what to do with the answer. |
 | `references/themes.md` | The chat themes, one section per month: each theme's window, its mascot per tier, the orchestrator's mark, the review marks and the closing line. The orchestrator reads the current month's section, or one theme's row. |
 | `agents/savvy-fable.md` | Fable / high: plans only, on the user's yes for each launch. |
@@ -36,6 +37,7 @@ plugin (its `agents/` folder): a managed copy under `.claude/skills/savvy-flow/`
 | `agents/savvy-medium.md` | Sonnet / medium, lean tools: standard feature work. |
 | `agents/savvy-light.md` | Sonnet / low, lean tools: mechanical edits, builds, tests. |
 | `agents/savvy-tools.md` | Sonnet / medium with the session's connected tools (MCP servers, apps): mechanical work through them from a recipe in the brief. |
+| `agents/savvy-tester.md` | Sonnet / medium, files to read and a shell: tries a finished task with a fresh eye. Not a worker: the panel starts it. |
 | `agents/savvy-codex-luna.md` … `savvy-codex-astra.md` | Sonnet / low relays for the Codex CLI, one per OpenAI intensity (Luna, Terra, Sol, Astra): each picks the newest model of its family from Codex's model list, runs one task with `codex exec` (sandboxed), checks the diff and the tests, reports the Codex usage. |
 | `codex/` | The version Codex gets in place of the files above (`CODEX-SKILL.md`, the workers' rules, `flow-status.mjs`). Claude Code never reads it. |
 | `LICENSE` | The upstream MIT licence. |
@@ -56,6 +58,19 @@ code (each at its moment), sends code to tiers that can load them (Careful and a
 each `SKILL.md` by path; Light and Medium keep only work that writes no code and purely mechanical edits), checks the
 report names the skills loaded, and applies the diff review and the gates to its own commits. With none installed,
 nothing changes.
+
+## The tester
+
+A task can pass its tests and still be wrong. Where that would go unnoticed or cost much (permissions, money, personal
+data, stored data, an interface others use, a result judged by eye), the orchestrator gives the task a tester and says
+why in the plan. When the worker hands in its report, savvy-progress starts `savvy-tester`: it was told nothing of the
+work, tries it from a short test brief written from your request, and answers PASS or FAIL. Defects go back to the
+worker, three rounds at most, and the orchestrator is woken once, by work that was tried. Only what is
+wrong or cannot be so fails it; slight defects, matters of finish and doubts are said and fail nothing.
+
+For work judged by eye, results whose answer is known (faults you once caught, results you accepted) are mixed in with
+the new ones: a tester that gets those wrong is set aside. The orchestrator still reviews the diff and looks last. Where
+the panel is missing or too old to start testers, the orchestrator starts it itself.
 
 ## Working from the backlog
 

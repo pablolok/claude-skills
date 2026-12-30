@@ -112,3 +112,15 @@ test('the parts add up to the total in every flow', () => {
     expect(Math.abs(money.families.claude + money.families.codex - total)).toBeLessThan(1e-9)
   }
 })
+
+test("a tester's cost goes with the attempt it tried, and makes no attempt of its own", () => {
+  const tester = (startedAt: number, claudeUsd: number, over: Partial<MoneyRow> = {}) => row('Orders', { title: 'Tester · Orders', isTester: true, startedAt, claudeUsd, ...over })
+  const first = [row('Orders', { claudeUsd: 4 }), tester(2, 0.25), tester(3, 0.5)]
+  expect(partsOf(first)).toEqual({ ...NOTHING, firstRound: 4.75 })
+  expect(partsOf([...first, row('Orders', { startedAt: 5, round: 2, claudeUsd: 3 }), tester(6, 1)])).toEqual({ ...NOTHING, firstRound: 4.75, furtherRounds: 4 })
+  expect(moneyOf({ rows: first, plan: PLAN }).tasks.map(t => [t.title, t.families.claude])).toEqual([['Orders', 4.75]])
+})
+
+test('a tester that was stopped is money that bought nothing', () => {
+  expect(partsOf([row('Orders'), row('Orders', { isTester: true, isStopped: true, startedAt: 2 })])).toEqual({ ...NOTHING, firstRound: 1, stopped: 1 })
+})

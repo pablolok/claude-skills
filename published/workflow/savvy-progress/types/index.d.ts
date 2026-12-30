@@ -84,6 +84,8 @@ export type PlannedTask = {
   /** For tier `other`: the agent type the task runs as. */
   agent?: string
   check?: string
+  /** The absolute path of its test brief: a tester that knows that file alone tries the work when it is handed in. */
+  tester?: string
   size?: Size
   /** Its result goes to the user, and what waits for it waits for their yes. */
   asks?: true
@@ -194,6 +196,30 @@ export type RunStep = Readonly<{
   note?: string
 }>
 
+/** How a tester's run ended, and what it wrote. */
+export type TesterAnswer = { status: 'completed' | 'failed' | 'stopped'; text: string }
+/** A tester's answer after its round is over, with only what the circuit can still show. */
+export type TesterResult = { kind: 'passed' | 'noVerdict' } | { kind: 'defects'; highCount?: number }
+/** How much the worker had changed when its work was tried: `changesAt` its `possibleChanges`, `sureAt` its `checkChanges`. */
+export type TriedAt = { changesAt?: number; sureAt?: number }
+/** The tester at a worker's report now. `isSecond`: it took the place of one set aside. */
+export type TesterRun = TriedAt & { round: number; startedAt: number; testerId?: string; isSecond?: true; answer?: TesterAnswer }
+/** A defect that does not fail the work. */
+export type SlightDefect = { grade: 'medium' | 'low'; text: string }
+/** What came of a hand-in. `lostKeyLines`: how many lines of the key were not understood. */
+export type TrialOutcome = { lostKeyLines?: number } & (
+  | { kind: 'passed'; round: number; slight?: SlightDefect[] }
+  /** The worker has the defects; with the other two the orchestrator does. The defects are the tester's whole answer, `known` the
+   * pieces mixed in to try it. `isClaimed`: disputed by the worker's word, and not because nothing had changed. */
+  | { kind: 'sentBack' | 'notPassed' | 'disputed'; round: number; defects: string; known?: string[]; isClaimed?: true }
+  | { kind: 'untrusted'; missed: string[] }
+  | { kind: 'noVerdict'; why: 'stopped' | 'failed' | 'late' | 'lost' | 'noLine' | 'noPieces' | 'noRounds' | 'notStarted' | 'changedSince' | 'keyUnreadable' | 'keyNotUnderstood'; said?: string })
+/** Work that a worker left running in the background. `command`: the shell command it is, cut short; another agent has none.
+ * `isHarmless`: it surely changes nothing, as the task's check. */
+export type OpenWork = { id: string; command?: string; isHarmless?: true }
+/** A worker's task and its testers. `rounds` are those whose verdict counted. */
+export type Trial = TriedAt & { rounds: number; run?: TesterRun; outcome?: TrialOutcome }
+
 export type AgentRun = {
   id: string
   agentId?: string
@@ -212,12 +238,23 @@ export type AgentRun = {
   pendingCompletion?: boolean
   /** The worker delivered its report (SubagentHandback): its run is over, whatever it left in the background. */
   isHandedBack?: boolean
-  /** Observed check state for this task; changes advance at both ends of a write. */
+  /** The testers of its task, for a task that has a test brief. */
+  trial?: Trial
+  /** For a tester, the worker whose report it tries, and that one's task. */
+  testOf?: { agentId: string; title: string; round?: number }
+  testResult?: TesterResult
+  /** A developer's final decision after the live trial was retired. */
+  testDecision?: 'disputed' | 'noVerdict'
+  /** Observed check state for this task; changes advance at both ends of a write. They are counted for a tester too. */
   checkPassedAt?: number
   checkOutOfSight?: boolean
   /** The check whose command itself could not start at its last run, and why, in one line; it is not owed while the task still names it. */
   checkNotStarted?: { check: string; reason: string }
   checkChanges?: number
+  /** What the tester goes by instead: whatever may have changed something, counted at both ends (`changes.ts`). */
+  possibleChanges?: number
+  /** Its background work that is not over, followed for a task with a tester. */
+  openWork?: OpenWork[]
   checkRefusals?: number
   /** At its report the roster still held background work the worker owns: the row says it was left running. */
   leftBackground?: boolean
@@ -263,6 +300,14 @@ export type AgentRun = {
   stepLog?: readonly RunStep[]
   /** Planned steps the worker left undone, as it reports them. */
   stepSkipped?: number
+  /** The worker that started it; a sign of life of this one is also a sign of that one. */
+  parentId?: string
+  /** When the worker, or one it started, last gave a sign of life; absent in a row from before it was kept. */
+  signAt?: number
+  /** The sign after which the main session was told of the silence. */
+  toldSignAt?: number
+  /** For a relay, what its Codex status last said that is work, to tell a change from the writer's heartbeat. */
+  codexMark?: string
   /** At its stop with its count still open, the worker was asked once to close it (SubagentStop). */
   isCountNudged?: boolean
 }

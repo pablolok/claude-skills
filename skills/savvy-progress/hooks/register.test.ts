@@ -1,10 +1,10 @@
-import type { AgentInfo, CommandRunInput, ConfigSetInput, EngineInterface, On, SessionRateLimit, ToolCallResult, UiFocusInput } from 'claude-code'
+import type { AgentInfo, AgentSpawnInput, CommandRunInput, ConfigSetInput, EngineInterface, On, SessionRateLimit, ToolCallResult, UiFocusInput } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
 import type { AgentRun, Flow, FlowCourse, KeptRates, PaneView, PastRun, PlannedTask, PlanUsage, RunSample, Trail, UsageReadings } from '../types'
 import { budgetGate, budgetSummary, fitGate, planGate, clearFinished, decideBudget, projectPlanWindow, recordPlanUsage, topTierGate, userWordsOf } from './register'
-import { textsOf } from './drawings.fixture'
+import { labelsOf, textsOf } from './drawings.fixture'
 import { activityOf, flowMoney, flowTotals, isCountLeftOpen, textWidth, planTile, formatPlanReset, claudePlanUsage, codexCostOf, codexPlanFrom, codexRun, codexStatusFrom, codexModelName, codexModelsFrom, figureSvg, fmtTokens, learnClaudeModels, plannedModel, planUsageText, progressOf, runModel, themeNamed, totals, windowOf } from './register'
 import { orchestratorCost } from './ledger'
 import { costOf } from './prices'
@@ -5943,6 +5943,20 @@ test('a chip opens the card of its worker, an ended one too, and Back returns to
   expect((await screenOf($)).kind).toBe('circuit')
 })
 
+test('a verdict tag opens the ended tester’s card', { options: { view: 'circuit', theme: 'christmas' } }, async ($, on) => {
+  const { state } = await working($, on, { rows: [
+    run('developer', { description: 'API orders', trial: { rounds: 1, outcome: { kind: 'sentBack', round: 1, defects: 'VERDICT: FAIL\n1. high: duplicate order' } } }),
+    run('reviewer', { description: 'Tester · API orders', type: 'savvy-flow:savvy-tester', status: 'done', startedAt: 1000, endedAt: 2000,
+      testOf: { agentId: 'developer', title: 'API orders', round: 1 }, testResult: { kind: 'defects', highCount: 1 } }),
+  ] })
+  expect((await screenOf($)).board).toContain('>1 defect<')
+  await pressLabel($, 'Tester: 1 defect')
+  expect(state.valueOf('opened')).toMatchObject({ kind: 'worker', worker: 'reviewer' })
+  const card = await screenOf($)
+  expect(card.kind).toBe('card')
+  expect(card.board + card.actors).toContain('#7fb4d8')
+})
+
 test('the opened desktop card places one interactive timeline band after the board and actors', { options: { view: 'circuit' } }, async ($, on) => {
   const { state } = await working($, on, { now: 60_000 })
   state.seed('trails', { w2: { ...trailWith('src/a.ts'), spans: [
@@ -6732,6 +6746,7 @@ const disk = (on: On, files: Record<string, string>) => {
   const mtimes = new Map<string, number>()
   const unreadable = new Set<string>()
   const delays = new Map<string, Promise<void>>()
+  const slowReads = new Map<string, Promise<void>>()
   // An absolute path gains a drive on Windows.
   const pathOf = (path: string): string => path.replace(/\\/g, '/').replace(/^[A-Z]:(?=\/work)/i, '')
   on('session.root', () => ({ value: ROOT }))
@@ -6740,9 +6755,10 @@ const disk = (on: On, files: Record<string, string>) => {
     probes.push(path)
     return { value: files[path] !== undefined }
   })
-  on('fs.read', ($, e) => {
+  on('fs.read', async ($, e) => {
     const path = pathOf(e.path)
     reads.push(path)
+    await slowReads.get(path)
     const text = files[path]
     if (text === undefined || unreadable.has(path)) return { deny: `cannot read ${path}` }
     return { value: text }
@@ -6755,7 +6771,7 @@ const disk = (on: On, files: Record<string, string>) => {
     if (text === undefined) return { deny: 'fs.stat failed: ENOENT' }
     return { value: { kind: 'file', isLink: false, size: new TextEncoder().encode(text).length, mtimeMs: mtimes.get(path) ?? 0 } }
   })
-  return { files, reads, stats, probes, mtimes, unreadable, delays }
+  return { files, reads, stats, probes, mtimes, unreadable, delays, slowReads }
 }
 
 const progress = async ($: Engine, input: Record<string, unknown>): Promise<string> =>
@@ -8000,6 +8016,32 @@ const written = async ($: Engine): Promise<string[]> => {
   return [...tree.matchAll(/"label":"([^"]*)"|"▣"\]\},\{"type":"Text","props":\{"bold":true,"wrap":"truncate-end"\},"children":\["([^"]*)"|"▢"\]\}," ","?\d+"?,"\. ","([^"]*)"/g)].map(([, label, row, planned]) => label ?? row ?? planned ?? '')
 }
 
+test('the list docks a running tester and an ended tester directly after their respective developers', { options: { theme: 'classic' } }, async ($, on) => {
+  const { state } = await working($, on, { now: 60_000, tasks: light('Orders', 'Export'), rows: [
+    run('a', { description: 'Orders', startedAt: 1000 }),
+    run('b', { description: 'Export', startedAt: 2000, status: 'done', endedAt: 10_000 }),
+    run('ta', { description: 'Tester · Orders', type: 'savvy-flow:savvy-tester', startedAt: 3000, testOf: { agentId: 'a', title: 'Orders' } }),
+    run('tb', { description: 'Tester · Export', type: 'savvy-flow:savvy-tester', startedAt: 4000, status: 'done', endedAt: 9000, testOf: { agentId: 'b', title: 'Export' } }),
+  ] })
+  showList(state)
+  expect(await listed($)).toEqual(['Orders running', 'Tester · Orders running', 'Export finished', 'Tester · Export finished'])
+  const { layers } = await screenOf($)
+  expect(layers.map(l => String(l.source)).join('')).toContain('#7fb4d8')
+})
+
+test('a finished tester sits after its running developer while finished rows are shown', async ($, on) => {
+  const { state } = await working($, on, { tasks: light('Orders', 'Export'), rows: [
+    run('other', { description: 'Export', startedAt: 1000 }),
+    run('developer', { description: 'Orders', startedAt: 2000 }),
+    run('reviewer', { description: 'Tester · Orders', type: 'savvy-flow:savvy-tester', startedAt: 3000, status: 'done', endedAt: 4000,
+      testOf: { agentId: 'developer', title: 'Orders' } }),
+  ] })
+  showList(state)
+  expect(await listed($)).toEqual(['Orders running', 'Tester · Orders finished', 'Export running'])
+  await pressLabel($, '▾ Finished · 1')
+  expect(await listed($)).toEqual(['Orders running', 'Export running'])
+})
+
 test('each round of the list has its rows under its line: those at work, the finished ones, both newest first, and the planned ones, with no other heading', { options: { theme: 'classic' } }, async ($, on) => {
   const { state, at } = await inTwoRounds($, on)
   showList(state)
@@ -8250,4 +8292,1174 @@ test('the card of a run outside the flow has no phase', async ($, on) => {
   const { kind, board } = await screenOf($)
   expect(kind).toBe('card')
   expect(textsOf(board)).not.toContain('Phase')
+})
+
+// ---------------------------------------------------------------------------
+// A worker with no sign of life: what the panel shows, what the main session is told, what the tools answer.
+
+const NOTICE = 'Notice from the savvy-progress panel, not from the user: '
+
+// An engine's clock that can go on with no tick: one for each second of an hour takes too long.
+const skipping = (on: On) => {
+  let skipped = 0
+  const heard = on as unknown as (event: string, ...hook: unknown[]) => void
+  const late = ((event: string, ...hook: unknown[]) => {
+    const [answer] = hook.slice(-1) as [(...args: unknown[]) => { value: number } | Promise<{ value: number }>]
+    if (event === 'clock.now') heard(event, async (...args: unknown[]) => ({ value: (await answer(...args)).value + skipped }))
+    else heard(event, ...hook)
+  }) as unknown as On
+  return { late, skip: (ms: number): void => { skipped += ms } }
+}
+
+// A session whose workers the engine keeps where `listed` says; what the plugin submits is kept, or refused while `isStopped`.
+// `passes` moves its clock on with the ticks of the last seconds alone.
+// A PowerShell call lasts until `finish`.
+const silentSession = async ($: Engine, on: On) => {
+  const listed = { infos: [] as AgentInfo[] }
+  const { late, skip } = skipping(on)
+  const beneath = engine(late, listed, 0, { HOME: '/home/worker' })
+  const passes = async (ms: number): Promise<void> => {
+    const ticking = Math.min(ms, 5000)
+    skip(ms - ticking)
+    await beneath.clock.advance(ticking)
+  }
+  const { files } = statusFiles(on)
+  const session = { isStopped: false, finish: (): void => undefined }
+  const notices: string[] = []
+  const calls: { wait?: boolean; asUser?: boolean }[] = []
+  on('prompt.submit', ($, e) => {
+    calls.push(e)
+    if (session.isStopped) return { drop: 'a Stop stands' }
+    notices.push(e.text)
+    return { text: e.text }
+  })
+  on('tool.call', ($, e) => e.tool !== 'PowerShell' ? { result: 'ok' } : new Promise(resolve => { session.finish = () => resolve({ result: 'ok' }) }))
+  on('turn.complete', () => ({ text: '' }))
+  answering(on)
+  await start($)
+  await report($)
+  const at = (id: string, status: AgentInfo['status']): void => { listed.infos = [...listed.infos.filter(i => i.id !== id), info(id, status)] }
+  const launched = async (id: string, over: { type?: string; parentAgentId?: string } = {}): Promise<void> => {
+    await $.agent.spawn({ tool_use_id: `toolu_${id}`, prompt: 'Do the task.', description: id, subagentType: over.type ?? 'savvy-flow:savvy-heavy',
+      provider: { plugin: 'engine', tier: 'core' }, parentModel: 'claude-opus-5-5', background: true, fork: false, ...(over.parentAgentId ? { parentAgentId: over.parentAgentId } : {}) })
+    at(id, 'running')
+  }
+  const ran = (id: string, command: string) => $.tool.call({ tool: 'Bash', tool_use_id: `call-${id}`, agentId: id, command })
+  // Its command goes on in the background, and it ends its turn to wait for it.
+  const parked = async (id: string): Promise<void> => {
+    at(id, 'waiting')
+    await $.turn.complete({ agentId: id, turnId: `turn-${id}`, answer: 'It is slow but it will finish.', durationMs: 1000, isAborted: false, reason: 'answer' })
+  }
+  return { state: beneath.state, passes, files, session, notices, calls, at, launched, ran, parked }
+}
+
+const rowOf = async ($: Engine, title: string): Promise<string> => (await panelOf($)).rows.find(r => r.includes(`>${title}<`)) ?? ''
+const linesOf = async ($: Engine): Promise<string[]> => String((await $.tool.call({ tool: 'mcp__savvy-progress__budget' })).result).split('\n')
+const workersIn = async ($: Engine): Promise<string | undefined> => (await linesOf($)).find(line => line.startsWith('workers:'))
+
+test('a worker parked on a background command is as ever at 19 minutes, amber and told once at 20, and told no more in 5 hours', { options: { theme: 'classic' } }, async ($, on) => {
+  const { passes, notices, calls, launched, ran, parked } = await silentSession($, on)
+  await launched('Fix the import')
+  await stepped($, 'Fix the import', { done: 2, total: 7, note: 'running the suite' })
+  await ran('Fix the import', 'npm test -- --token=abc')
+  await parked('Fix the import')
+
+  await passes(19 * MINUTE)
+  const calm = await rowOf($, 'Fix the import')
+  expect(calm).toContain('>2/7 · waiting on background work · 19:00<')
+  expect(calm).not.toContain('#E0A526')
+  expect(notices).toEqual([])
+
+  await passes(MINUTE)
+  const still = await rowOf($, 'Fix the import')
+  expect(still).toContain('fill="#E0A526" x="42" y="49"')
+  expect(still).toContain('>2/7 · no sign for 20 min<')
+  expect(still).not.toContain('waiting on background work')
+  expect(notices).toEqual([`${NOTICE}no sign of life from a worker: "Fix the import" (savvy-heavy, agent Fix the import) for 20 min, last command: npm test, last note: running the suite. `
+    + 'Read the output of its command now: if it waits for input or hangs, stop it with TaskStop and tell the worker with SendMessage; if it is a long job that goes on, leave it. '
+    + 'To replace the worker with a fresh one, stop its agent first, then its command. There is no second notice for the same silence.'])
+  // It wakes an idle session and enters a running turn, and never as the user's own words.
+  expect(calls.map(({ wait, asUser }) => ({ wait, asUser }))).toEqual([{ wait: false, asUser: undefined }])
+
+  await passes(5 * HOUR)
+  expect(await rowOf($, 'Fix the import')).toContain('>2/7 · no sign for 5 h<')
+  expect(notices).toHaveLength(1)
+})
+
+test('a sign ends the silence, and a silence that begins again is told again', async ($, on) => {
+  const { passes, notices, launched, ran } = await silentSession($, on)
+  await launched('w1')
+  await passes(20 * MINUTE)
+  expect(notices).toHaveLength(1)
+
+  await ran('w1', 'git status')
+  await passes(1000)
+  expect(await rowOf($, 'w1')).not.toContain('no sign for')
+  await passes(19 * MINUTE)
+  expect(notices).toHaveLength(1)
+  await passes(MINUTE)
+  expect(notices).toHaveLength(2)
+})
+
+test('a foreground command under way is silence too, and the notice names it', async ($, on) => {
+  const { passes, session, notices, launched } = await silentSession($, on)
+  await launched('w1')
+  const call = $.tool.call({ tool: 'PowerShell', tool_use_id: 'long', agentId: 'w1', command: 'dotnet test', description: 'Run the full suite' })
+  await passes(1000)
+  await passes(20 * MINUTE)
+  expect(notices.join()).toContain('for 20 min, still in the call PowerShell: Run the full suite.')
+  expect(await rowOf($, 'w1')).toContain('>no sign for 20 min<')
+  session.finish()
+  await call
+  await passes(1000)
+  expect(await rowOf($, 'w1')).not.toContain('no sign for')
+})
+
+test('the same silence is not told again after a reload', async ($, on) => {
+  const { passes, notices, launched, parked } = await silentSession($, on)
+  await launched('w1')
+  await parked('w1')
+  await passes(20 * MINUTE)
+  await start($)
+  await passes(HOUR)
+  expect(notices).toHaveLength(1)
+})
+
+test('two workers that go still together make one notice', async ($, on) => {
+  const { passes, notices, launched, parked } = await silentSession($, on)
+  await launched('w1')
+  await launched('w2', { type: 'savvy-flow:savvy-light' })
+  await parked('w1')
+  await parked('w2')
+  await passes(20 * MINUTE)
+  await passes(HOUR)
+  expect(notices).toHaveLength(1)
+  expect(notices[0]).toContain('no sign of life from 2 workers: "w1" (savvy-heavy, agent w1) for 20 min; "w2" (savvy-light, agent w2) for 20 min. Read the output of each one\'s command now')
+})
+
+test('a worker waiting for the one it started is not still while that one works, and is once that one is still too', async ($, on) => {
+  const { passes, notices, launched, ran, parked } = await silentSession($, on)
+  await launched('parent')
+  await launched('child', { type: 'Explore', parentAgentId: 'parent' })
+  await launched('grandchild', { type: 'Explore', parentAgentId: 'child' })
+  await parked('parent')
+  for (let quarter = 0; quarter < 4; quarter++) {
+    await passes(15 * MINUTE)
+    await ran('grandchild', 'git log')
+  }
+  expect(notices).toEqual([])
+  expect(await rowOf($, 'parent')).toContain('>waiting on background work · 1:00:00<')
+
+  await passes(20 * MINUTE)
+  // An agent that is no savvy worker is never told of, nor drawn as still.
+  expect(notices).toHaveLength(1)
+  expect(notices[0]).toContain('from a worker: "parent"')
+  expect(await rowOf($, 'grandchild')).not.toContain('no sign for')
+})
+
+const codexAt = (minute: number, updatedAt: number) => JSON.stringify({ ...STATUS_ONE, state: 'running', action: `step ${minute}`, updatedAt })
+
+test('a relay whose Codex goes on for an hour is never still', async ($, on) => {
+  const { passes, files, notices, launched } = await silentSession($, on)
+  await launched('relay', { type: 'savvy-flow:savvy-codex-sol' })
+  await stepped($, 'relay', { codexStatus: 'run-one' })
+  for (let minute = 10; minute <= 60; minute += 10) {
+    files['run-one'] = { text: codexAt(minute, minute * MINUTE), mtimeMs: minute * MINUTE }
+    await passes(10 * MINUTE)
+  }
+  expect(notices).toEqual([])
+  expect(await rowOf($, 'relay')).not.toContain('no sign for')
+})
+
+test("a relay whose Codex does nothing is still, though the status writer's heartbeat goes on", async ($, on) => {
+  const { passes, files, notices, launched } = await silentSession($, on)
+  await launched('relay', { type: 'savvy-flow:savvy-codex-sol' })
+  await stepped($, 'relay', { codexStatus: 'run-one' })
+  for (let minute = 1; minute <= 21; minute++) {
+    files['run-one'] = { text: codexAt(1, minute * MINUTE), mtimeMs: minute * MINUTE }
+    await passes(MINUTE)
+  }
+  expect(notices).toHaveLength(1)
+  expect(notices[0]).toContain('(savvy-codex-sol, agent relay)')
+  expect(notices[0]).toContain('last note: step 1.')
+})
+
+const OVER = [
+  ['handed back its report with work left in the background', async ({ parked }: Awaited<ReturnType<typeof silentSession>>, $: Engine) => {
+    await $.tool.call({ tool: 'SubagentHandback', agentId: 'w1', message: 'Done.' } as unknown as Parameters<Engine['tool']['call']>[0])
+    await parked('w1')
+  }],
+  ['failed', async ({ at }: Awaited<ReturnType<typeof silentSession>>) => at('w1', 'failed')],
+  ['was stopped', async ({ at }: Awaited<ReturnType<typeof silentSession>>) => at('w1', 'killed')],
+] as const
+for (const [name, ends] of OVER) {
+  test(`a worker that ${name} is never told of`, async ($, on) => {
+    const session = await silentSession($, on)
+    await session.launched('w1')
+    await ends(session, $)
+    await session.passes(HOUR)
+    expect(session.state.agents()[0]?.status).not.toBe('running')
+    expect(session.notices).toEqual([])
+  })
+}
+
+for (const [name, close] of [
+  ['is finished', ($: Engine) => $.tool.call({ tool: 'mcp__savvy-progress__progress', finished: true })],
+  ['was dismissed', async (_: Engine, seed: (key: string, value: unknown) => void) => seed(FLOW, null)],
+] as const) {
+  test(`with a flow that ${name} no silence is told`, async ($, on) => {
+    const { passes, state, notices, launched, parked } = await silentSession($, on)
+    await launched('w1')
+    await parked('w1')
+    await close($, state.seed)
+    await passes(HOUR)
+    expect(state.agents()[0]?.status).toBe('running')
+    expect(notices).toEqual([])
+  })
+}
+
+for (const [name, over] of [['', {}], [' of a workflow', { isWorkflow: true }]] as const) {
+  test(`a row${name} restored from an earlier session is never told of`, async ($, on) => {
+    const { passes, state, notices } = await silentSession($, on)
+    state.seed(AGENTS, [run('old', { signAt: -HOUR, ...over })])
+    await start($)
+    await passes(HOUR)
+    expect(notices).toEqual([])
+  })
+}
+
+test('a row from before the signs were kept is not still until one was heard', async ($, on) => {
+  const { passes, state, notices, at } = await silentSession($, on)
+  at('w1', 'running')
+  state.seed(AGENTS, [run('w1', { startedAt: -5 * HOUR })])
+  await passes(HOUR)
+  expect(notices).toEqual([])
+  expect(await rowOf($, 'task w1')).not.toContain('no sign for')
+})
+
+test('a notice whose words cannot be put together yet is not lost: it goes at a later tick', async ($, on) => {
+  const { passes, state, notices, launched, ran, parked } = await silentSession($, on)
+  await launched('w1')
+  await ran('w1', 'npm test')
+  await parked('w1')
+  await passes(19 * MINUTE)
+  const did = state.trails()
+  state.seed('trails', { w1: { last: 'broken' } })
+  await passes(2 * MINUTE)
+  expect(notices).toEqual([])
+  state.seed('trails', did)
+  await passes(3000)
+  expect(notices).toHaveLength(1)
+  expect(notices[0]).toContain('last command: npm test')
+})
+
+test('a notice the session refuses is offered again later, not at every tick', async ($, on) => {
+  const { passes, session, notices, calls, launched, parked } = await silentSession($, on)
+  session.isStopped = true
+  await launched('w1')
+  await parked('w1')
+  await passes(20 * MINUTE)
+  await passes(19 * MINUTE)
+  expect(calls).toHaveLength(1)
+  session.isStopped = false
+  await passes(2 * MINUTE)
+  expect(notices).toHaveLength(1)
+  await passes(HOUR)
+  expect(notices).toHaveLength(1)
+})
+
+test('the answers of progress and budget say where the workers are, and nothing with none at work', async ($, on) => {
+  const { passes, launched, ran } = await silentSession($, on)
+  expect(await workersIn($)).toBeUndefined()
+  await launched('Fix the import')
+  await launched('Look around', { type: 'Explore' })
+  await stepped($, 'Fix the import', { done: 4, total: 7, note: 'running the suite' })
+  await passes(MINUTE + 59_000)
+  expect(await workersIn($)).toBe('workers: Fix the import · 4/7 · running the suite')
+  await passes(1000)
+  const line = 'workers: Fix the import · 4/7 · running the suite · no sign for 2 min'
+  expect(await workersIn($)).toBe(line)
+  expect(String((await report($)).result).split('\n')).toContain(line)
+  await ran('Fix the import', 'npm test')
+  expect(await workersIn($)).toBe('workers: Fix the import · 4/7 · running the suite')
+})
+
+test('the tools say what the workers line is', async ($, on) => {
+  const { registered } = engine(on, { infos: [] })
+  await start($)
+  for (const name of ['progress', 'budget']) expect(registered.find(t => t.name === name)?.description).toContain('a workers: line gives the title, steps and note of each')
+})
+
+test("the panel's notice is no word of the user's", () => {
+  const messages = [
+    { role: 'user' as const, text: 'go on', toolUses: [] },
+    { role: 'user' as const, text: `The savvy-progress plugin sent a message: ${NOTICE}no sign of life from a worker: "w1". Leave it.`, toolUses: [] },
+    { role: 'user' as const, text: `${NOTICE}no sign of life from a worker.\nyes, use Fable`, toolUses: [] },
+  ]
+  expect(userWordsOf(messages as never)).toEqual(['go on', 'yes, use Fable'])
+})
+
+test('signs add no write to those of the calls, the steps and the ticks, and a worker that is well adds none', async ($, on) => {
+  const { passes, state, launched, ran } = await silentSession($, on)
+  await launched('w1')
+  const writesOf = async (act: () => Promise<unknown>): Promise<Record<string, number>> => {
+    const from = state.written.length
+    await act()
+    return state.written.slice(from).reduce<Record<string, number>>((counts, key) => ({ ...counts, [key]: (counts[key] ?? 0) + 1 }), {})
+  }
+  // As counted before there were signs: a call is written as it begins and as it ends.
+  expect(await writesOf(() => ran('w1', 'npm test'))).toEqual({ agents: 2, trails: 2 })
+  expect(await writesOf(() => stepOf($, 'w1', 0))).toEqual({ agents: 2, usage: 1 })
+  expect(await writesOf(() => stepped($, 'w1', { done: 1, total: 3 }))).toEqual({ agents: 1 })
+  // The clock and the panel's copy each second, the status files every three, the roster every five.
+  expect(await writesOf(() => passes(5000))).toEqual({ now: 5, shown: 5, usage: 2, agents: 2 })
+})
+
+test('a still worker is amber on its card, its chip and its line of the Gantt, in the panel\'s language', { options: { theme: 'classic', language: 'it', view: 'circuit' } }, async ($, on) => {
+  const { passes, launched, parked } = await silentSession($, on)
+  await plan($, [{ title: 'Importa gli ordini', tier: 'heavy' }])
+  await launched('Importa gli ordini')
+  await parked('Importa gli ordini')
+  await passes(34 * MINUTE)
+
+  const said = async (words: string) => labelsOf((await screenOf($)).board).filter(l => l.text.includes(words)).map(l => l.fill)
+  expect(await said('nessun segno da 34 min')).toEqual(['#ffb84d'])
+  await pressLabel($, 'Direttore: Gantt')
+  expect(await said('nessun segno da 34 min')).toEqual(['#f0b849'])
+  await pressLabel($, 'A: Importa gli ordini')
+  expect((await screenOf($)).kind).toBe('card')
+  expect(await said('A nessun segno da 34 min')).toEqual(['#f0b849'])
+})
+
+// ---------------------------------------------------------------------------
+// The tester of a task: a fresh agent tries the work at the hand-in, and the report waits for what it says.
+
+const TESTER = 'savvy-flow:savvy-tester'
+const TEST_BRIEF = '/work/briefs/orders.md'
+const TEST_KEY = '/work/briefs/orders.key'
+const TESTED_TASK = { title: 'task worker', tier: 'careful', after: [], tester: TEST_BRIEF }
+const PASSED = 'VERDICT: PASS'
+const DEFECTS = 'VERDICT: FAIL\n1. high: two rows for one order'
+
+// The two ways a worker hands in, each with what comes back to it instead of the delivery.
+const byTool = async ($: Engine): Promise<string | undefined> => (await $.tool.call(HANDBACK)).deny
+const byLastMessage = async ($: Engine): Promise<string | undefined> => (await stopWorker($)).block
+const ROADS = [['the hand-back tool', byTool], ['its last message', byLastMessage]] as const
+
+type TestedOptions = {
+  task?: Partial<PlannedTask>
+  files?: Record<string, string>
+  /** The engine's word for a tester it does not start. */
+  refusal?: string
+  /** What the engine waits for before it starts one. */
+  held?: Promise<void>
+  usage?: Partial<UsageReadings>
+  now?: number
+  type?: string
+}
+
+// A worker at a task with a tester. Each tester started is `tester-1`, `tester-2`…, and it is at work until it is stopped or `says` its report.
+const testedWorker = async ($: Engine, on: On, { task = {}, files = {}, refusal, held, usage, now = 10_000, type = 'savvy-flow:savvy-careful' }: TestedOptions = {}) => {
+  const listed = { infos: [info('worker', 'running')] }
+  const testers: AgentSpawnInput[] = []
+  const stopped: unknown[] = []
+  // The kit raises the panel's own spawn in the Agent tool's words, and reads its answer so too; the engine makes of it the
+  // event that every hook hears, which is raised here.
+  on('agent.spawn', { subagent_type: TESTER } as never, async (_, e) => {
+    const { description, prompt, parentAgentId } = e as unknown as AgentSpawnInput
+    const started = await $.agent.spawn({ tool_use_id: `toolu_plugin_${testers.length}`, description, prompt, ...(parentAgentId ? { parentAgentId } : {}), subagentType: TESTER,
+      provider: { plugin: 'savvy-flow', tier: 'user' }, parentModel: 'claude-opus-5-5', background: true, fork: false })
+    return (started.deny === undefined ? { model: started.model, result: { agentId: started.agentId } } : { deny: started.deny }) as never
+  })
+  on('agent.spawn', { subagentType: TESTER }, async (_, e) => {
+    testers.push(e)
+    await held
+    if (refusal !== undefined) return { deny: refusal }
+    const agentId = `tester-${testers.length}`
+    listed.infos = [...listed.infos, info(agentId, 'running')]
+    return { model: 'claude-sonnet-5', agentId }
+  })
+  const { late, skip } = skipping(on)
+  const { state, clock, saved, registered, commands } = engine(late, listed, now)
+  const beneath = disk(on, { [TEST_BRIEF]: 'Try the orders page.', ...files })
+  state.seed(AGENTS, [run('worker', { type, signAt: now, startedAt: now })])
+  state.seed(FLOW, flowOf({ tasks: [{ ...TESTED_TASK, ...task }] as Flow['tasks'] }))
+  if (usage) state.seed('usage', { statuses: {}, ...usage })
+  on('tool.call', { tool: 'TaskStop' }, async (_, e) => {
+    stopped.push(e.task_id)
+    await says(String(e.task_id), '', 'stopped')
+    return { result: 'stopped' }
+  })
+  on('tool.call', (_, e, next) => (e.tool === 'Bash' && e.run_in_background ? { result: { output: '', backgroundTaskId: 'shell-1' } }
+    : ['Bash', 'Edit', 'Read'].includes(e.tool) || e.tool.startsWith('mcp__blender') ? { result: { output: 'ok' } }
+    : (e.tool as string) === 'SubagentHandback' ? { result: 'delivered' } : next(e)))
+  on('agent.report', (_, e) => ({ text: e.text }))
+  on('classic.SubagentStop', () => ({}))
+  await start($)
+  const comes = async (isSo: () => boolean): Promise<void> => {
+    for (let turn = 0; turn < 100 && !isSo(); turn++) await clock.advance(0)
+    expect(isSo()).toBe(true)
+  }
+  const ends = (id: string): void => { listed.infos = listed.infos.filter(i => i.id !== id) }
+  const says = async (id: string, text: string, status: 'completed' | 'failed' | 'stopped' = 'completed') => {
+    ends(id)
+    return $.agent.report({ agentId: id, parentAgentId: 'worker', subagentType: TESTER, provider: { plugin: 'savvy-flow', tier: 'user' }, status, text })
+  }
+  // A hand-in whose testers say `answers`, one each; what comes back to the worker.
+  const handIn = async (road: typeof byTool, ...answers: string[]): Promise<string | undefined> => {
+    const before = testers.length
+    const held = road($)
+    for (const [i, text] of answers.entries()) {
+      await comes(() => testers.length > before + i)
+      await says(`tester-${before + i + 1}`, text)
+    }
+    return held
+  }
+  const delivered = async (): Promise<string | undefined> => (await workerReport($)).text
+  return { state, clock, skip, saved, registered, commands, listed, disk: beneath, testers, stopped, comes, ends, says, handIn, delivered }
+}
+
+const AGAIN = { [ROADS[0][0]]: 'Then call SubagentHandback again.', [ROADS[1][0]]: 'Then end with your final report again, in full.' }
+
+test('a new tester’s verdict leaves only the previous tester’s count for its letter', async ($, on) => {
+  const { state, handIn } = await testedWorker($, on)
+  await handIn(byTool, DEFECTS + '\n2. medium: a loose label')
+  await editCall($)
+  await handIn(byTool, PASSED)
+  expect(byId(state.agents(), 'tester-1')?.testResult).toEqual({ kind: 'defects', highCount: 1 })
+  expect(byId(state.agents(), 'tester-2')?.testResult).toEqual({ kind: 'passed' })
+  expect(JSON.stringify(state.agents())).not.toContain('two rows for one order')
+})
+
+for (const [road, by] of ROADS) {
+  test(`by ${road}: work that passes is delivered with one line added, and its tester's answer reaches nobody else`, async ($, on) => {
+    const { state, says, delivered, testers, comes } = await testedWorker($, on)
+    const held = by($)
+    await comes(() => testers.length > 0)
+    expect(testers.map(({ subagentType, parentAgentId, description }) => ({ subagentType, parentAgentId, description })))
+      .toEqual([{ subagentType: TESTER, parentAgentId: 'worker', description: 'Tester · task worker' }])
+    expect(testers[0]?.prompt).toContain(TEST_BRIEF)
+    expect(byId(state.agents(), 'worker')?.isHandedBack).toBeUndefined()
+    expect(await says('tester-1', PASSED)).toEqual({ consumed: 'the panel gives it to the worker whose work it tried' })
+    expect(await held).toBeUndefined()
+    expect(await delivered()).toBe('Report.\nTester: passed at round 1')
+  })
+
+  test(`by ${road}: defects come back to the worker, and the mended work gets a new tester`, async ($, on) => {
+    const { handIn, delivered, testers } = await testedWorker($, on)
+    const back = await handIn(by, DEFECTS)
+    expect(back).toContain(`round 1 of 3. Its answer:\n\n${DEFECTS}\n\n`)
+    expect(back).toContain(AGAIN[road])
+    await editCall($)
+    expect(await handIn(by, PASSED)).toBeUndefined()
+    expect(testers).toHaveLength(2)
+    expect(await delivered()).toBe('Report.\nTester: passed at round 2')
+  })
+
+  test(`by ${road}: the defects of the third round go to the orchestrator, and there is no fourth tester`, async ($, on) => {
+    const { handIn, delivered, testers } = await testedWorker($, on)
+    for (const round of [1, 2]) {
+      expect(await handIn(by, DEFECTS)).toContain(`round ${round} of 3`)
+      await editCall($)
+    }
+    expect(await handIn(by, DEFECTS)).toBeUndefined()
+    expect(await delivered()).toBe(`Report.\nTester: NOT passed after 3 rounds. Open defects:\n${DEFECTS}`)
+    await editCall($)
+    expect(await handIn(by)).toBeUndefined()
+    expect(testers).toHaveLength(3)
+  })
+
+  test(`by ${road}: handed in again with nothing changed, the work is disputed and gets no new tester`, async ($, on) => {
+    const { handIn, delivered, testers } = await testedWorker($, on)
+    await handIn(by, DEFECTS)
+    await $.tool.call({ tool: 'Bash', agentId: 'worker', command: 'git status' } as Parameters<Engine['tool']['call']>[0])
+    expect(await handIn(by)).toBeUndefined()
+    expect(testers).toHaveLength(1)
+    expect(await delivered()).toBe(`Report.\nTester: disputed. The worker changed nothing after round 1, whose defects are:\n${DEFECTS}`)
+  })
+
+  for (const [end, text, status, line] of [
+    ['was stopped', '', 'stopped', 'no verdict (it was stopped)'],
+    ['failed', 'I had begun', 'failed', 'no verdict (it failed)\nI had begun'],
+    ['gives no verdict line', 'The server does not start.', 'completed', 'no verdict (its answer has no verdict line)\nThe server does not start.'],
+  ] as const) test(`by ${road}: a tester that ${end} lets the report through, saying so`, async ($, on) => {
+    const { delivered, says, testers, comes } = await testedWorker($, on)
+    const held = by($)
+    await comes(() => testers.length > 0)
+    await says('tester-1', text, status)
+    expect(await held).toBeUndefined()
+    expect(await delivered()).toBe(`Report.\nTester: ${line}`)
+  })
+
+  test(`by ${road}: a tester is stopped after 15 minutes, and what it says later wakes nobody and changes nothing`, async ($, on) => {
+    const { clock, skip, delivered, says, stopped, testers, comes } = await testedWorker($, on)
+    let isOver = false
+    const held = by($).finally(() => { isOver = true })
+    await comes(() => testers.length > 0)
+    skip(14 * MINUTE)
+    await clock.advance(MINUTE - 1000)
+    expect([isOver, stopped]).toEqual([false, []])
+    // It is looked at every 20 seconds.
+    await clock.advance(20_000)
+    expect(isOver).toBe(true)
+    expect(await held).toBeUndefined()
+    expect(stopped).toEqual(['tester-1'])
+    expect((await says('tester-1', DEFECTS)).consumed).toBeDefined()
+    expect(await delivered()).toBe('Report.\nTester: no verdict (it was not over in 15 minutes)')
+  })
+
+  test(`by ${road}: the check comes first, and its line stands before the tester's`, async ($, on) => {
+    const { handIn, delivered, testers } = await testedWorker($, on, { task: { check: 'npm test' } })
+    expect(await handIn(by)).toContain('npm test')
+    expect(testers).toHaveLength(0)
+    await checkCall($)
+    expect(await handIn(by, DEFECTS)).toContain('round 1 of 3')
+    // What mends the defects drops the pass of the check, which is owed again before the next tester.
+    await editCall($)
+    expect(await handIn(by)).toContain('npm test')
+    expect(testers).toHaveLength(1)
+    await checkCall($)
+    expect(await handIn(by, PASSED)).toBeUndefined()
+    expect(await delivered()).toMatch(/^Report\.\nCheck passed[^\n]*\nTester: passed at round 2$/)
+  })
+
+  for (const [why, options, reason] of [
+    ['is refused', { refusal: "Agent type 'savvy-flow:savvy-tester' not found" }, "Agent type 'savvy-flow:savvy-tester' not found"],
+    ['has no test brief', { files: { [TEST_BRIEF]: ' \n' } }, `no test brief can be read at ${TEST_BRIEF}`],
+    ['would start with a window of Claude used up', { now: BUDGET_AT, usage: { claude: { fiveHour: budgetWindow(100) } } }, "Claude's budget is held"],
+    ['would start while the user waits for the reset', { now: BUDGET_AT, usage: { ...askUsage(), caps: { claude: 'hold' } } }, "Claude's budget is held"],
+  ] as [string, TestedOptions, string][]) test(`by ${road}: a tester that ${why} lets the report through, saying so`, async ($, on) => {
+    const { handIn, delivered, testers } = await testedWorker($, on, options)
+    expect(await handIn(by)).toBeUndefined()
+    expect(testers).toHaveLength(options.refusal ? 1 : 0)
+    expect(await delivered()).toBe(`Report.\nTester: no verdict (it was not started: ${reason})`)
+  })
+
+  test(`by ${road}: with no tester named, nothing starts and nothing is added`, async ($, on) => {
+    const { state, handIn, delivered, testers } = await testedWorker($, on, { task: { tester: undefined } })
+    await editCall($)
+    expect(await handIn(by)).toBeUndefined()
+    expect(testers).toHaveLength(0)
+    expect(await delivered()).toBe('Report.')
+    expect(byId(state.agents(), 'worker')).not.toHaveProperty('trial')
+    expect(byId(state.agents(), 'worker')).not.toHaveProperty('checkChanges')
+  })
+}
+
+// ---------------------------------------------------------------------------
+// What may have changed the work, and what cannot have.
+
+const calls = ($: Engine, tool: string, input: Record<string, unknown>) => $.tool.call({ tool, agentId: 'worker', ...input } as unknown as Parameters<Engine['tool']['call']>[0])
+const POSSIBLE_CHANGES: [tool: string, input: Record<string, unknown>][] = [
+  ['Bash', { command: 'python tools/render_poses.py' }], ['Bash', { command: 'node build.mjs' }], ['Bash', { command: 'npm run build' }],
+  ['Bash', { command: 'blender -b hero.blend -P pose.py' }], ['Bash', { command: 'python tools/render_poses.py', run_in_background: true }], ['mcp__blender__execute_blender_code', { code: 'x' }],
+]
+for (const [tool, input] of POSSIBLE_CHANGES) {
+  const named = `${input.command ?? tool}${input.run_in_background ? ', in the background' : ''}`
+  test(`after defects, work mended with ${named} gets a new tester`, async ($, on) => {
+    const { handIn, delivered, testers } = await testedWorker($, on)
+    await handIn(byTool, DEFECTS)
+    await calls($, tool, input)
+    expect(await handIn(byTool, DEFECTS)).toContain('round 2 of 3')
+    expect(testers).toHaveLength(2)
+    expect(await delivered()).not.toContain('disputed')
+  })
+
+  test(`after a pass, ${named} is a change: nothing calls the work passed, and it is tried again`, async ($, on) => {
+    const { state, clock, handIn, delivered, testers } = await testedWorker($, on)
+    await handIn(byTool, PASSED)
+    await clock.advance(1000)
+    await resume($, 'task worker')
+    await calls($, tool, input)
+    expect(await delivered()).toBe('Report.\nTester: no verdict (it passed, but the work may have changed since)')
+    await handIn(byTool, PASSED)
+    expect(testers).toHaveLength(2)
+    expect(byId(state.agents(), 'worker')?.trial?.outcome).toMatchObject({ kind: 'passed', round: 1 })
+  })
+}
+
+test('a change that ends while the tester is at work is not covered by its pass', async ($, on) => {
+  let end: () => void = () => undefined
+  const ended = new Promise<void>(resolve => { end = resolve })
+  on('tool.call', { tool: 'Bash' }, async () => { await ended; return { result: { output: 'ok' } } as never })
+  const { handIn, delivered, testers, comes, says } = await testedWorker($, on)
+  const running = calls($, 'Bash', { command: 'node build.mjs' })
+  const held = byTool($)
+  await comes(() => testers.length > 0)
+  end()
+  await running
+  await says('tester-1', PASSED)
+  expect(await held).toBeUndefined()
+  expect(await delivered()).toContain('no verdict (it passed, but the work may have changed since)')
+  expect(await handIn(byTool, PASSED)).toBeUndefined()
+  expect(await delivered()).toContain('passed at round 2')
+})
+
+const SHELL_OVER = '<task-notification>\n<task-id>shell-1</task-id>\n<status>completed</status>\n</task-notification>'
+const told = ($: Engine, text: string) => $.session.append({ door: 'delivery', message: { type: 'attachment', name: 'queued_command', role: 'user', content: [{ type: 'text', text }] }, agentId: 'worker' } as unknown as Parameters<Engine['session']['append']>[0])
+
+for (const [when, isOver, line] of [
+  ['is still running', false, 'Tester: passed at round 1, with a command of the worker still running (node build.mjs): if it writes to the work, try it again'],
+  ['is over before the hand-in', true, 'Tester: passed at round 1'],
+] as const) test(`a pass on work whose script in the background ${when} is told as: ${line}`, async ($, on) => {
+  const { handIn, delivered } = await testedWorker($, on)
+  await calls($, 'Bash', { command: 'node build.mjs', run_in_background: true })
+  if (isOver) await told($, SHELL_OVER)
+  await handIn(byTool, PASSED)
+  expect(await delivered()).toBe(`Report.\n${line}`)
+})
+
+test('a pass told beside a server stands until the server ends: the row, its record and a hand-in again', async ($, on) => {
+  const { state, clock, handIn, delivered, testers } = await testedWorker($, on)
+  await calls($, 'Bash', { command: 'npm run dev', run_in_background: true })
+  await handIn(byTool, PASSED)
+  expect(await rowOf($, 'task worker')).not.toContain('no verdict')
+  expect(await handIn(byTool)).toBeUndefined()
+  expect(testers).toHaveLength(1)
+  await told($, SHELL_OVER)
+  expect(await delivered()).toBe('Report.\nTester: no verdict (it passed, but the work may have changed since)')
+  state.seed(AGENTS, state.agents().map(a => ({ ...a, tokens: 10, steps: 1 })))
+  await handIn(byTool, PASSED)
+  await clock.advance(1000)
+  await resume($, 'task worker')
+  expect(state.past().filter(a => a.agentId === 'worker').map(a => a.testDecision)).toEqual([undefined])
+})
+
+test('a script left in the background ends with the run of its worker: a further attempt can pass again', async ($, on) => {
+  const { state, clock, handIn, delivered } = await testedWorker($, on)
+  await calls($, 'Bash', { command: 'node build.mjs', run_in_background: true })
+  await handIn(byTool, PASSED)
+  await clock.advance(1000)
+  await resume($, 'task worker')
+  expect(byId(state.agents(), 'worker')?.openWork).toBeUndefined()
+  await handIn(byTool, PASSED)
+  expect(await delivered()).toBe('Report.\nTester: passed at round 1')
+})
+
+test('the row that a further attempt closes keeps no pass that a change came after', async ($, on) => {
+  const { state, clock, handIn } = await testedWorker($, on)
+  state.seed(AGENTS, state.agents().map(a => ({ ...a, tokens: 10, steps: 1 })))
+  await handIn(byTool, PASSED)
+  await calls($, 'Bash', { command: 'node build.mjs' })
+  await clock.advance(1000)
+  await resume($, 'task worker')
+  expect(state.past().filter(a => a.agentId === 'worker').map(a => a.testDecision)).toEqual(['noVerdict'])
+})
+
+test("the task's own check is no change of the work", async ($, on) => {
+  const { state, clock, handIn, delivered, testers } = await testedWorker($, on, { task: { check: 'npm test' } })
+  await checkCall($)
+  await handIn(byTool, PASSED)
+  await clock.advance(1000)
+  await resume($, 'task worker')
+  await checkCall($)
+  expect(await handIn(byTool)).toBeUndefined()
+  expect(testers).toHaveLength(1)
+  expect(await delivered()).toContain('Tester: passed at round 1')
+  expect(byId(state.agents(), 'worker')?.possibleChanges).toBeUndefined()
+})
+
+// The worker's word that the defects are not real, in the report of either road.
+const REASON = 'Report.\nDISPUTED: the brief asks for two rows.'
+const disputes: Record<string, typeof byTool> = {
+  [ROADS[0][0]]: async $ => (await $.tool.call({ ...HANDBACK, message: REASON } as typeof HANDBACK)).deny,
+  [ROADS[1][0]]: async $ => (await stopWorker($, { last_assistant_message: REASON })).block,
+}
+for (const [road, by] of ROADS) {
+  test(`by ${road}: a worker that ran something to prove its point disputes the defects at once with its word`, async ($, on) => {
+    const { handIn, delivered, testers } = await testedWorker($, on)
+    expect(await handIn(by, DEFECTS)).toContain('a line that starts with `DISPUTED:` and the reason')
+    await calls($, 'Bash', { command: 'python tools/show_rows.py' })
+    expect(await handIn(disputes[road]!)).toBeUndefined()
+    expect(testers).toHaveLength(1)
+    expect(await delivered()).toBe(`Report.\nTester: disputed. The worker holds in its report that these defects of round 1 are not real, and was seen to edit nothing since:\n${DEFECTS}`)
+  })
+
+  test(`by ${road}: the word does not stand for work that was edited`, async ($, on) => {
+    const { handIn, testers } = await testedWorker($, on)
+    await handIn(by, DEFECTS)
+    await editCall($)
+    expect(await handIn(disputes[road]!, PASSED)).toBeUndefined()
+    expect(testers).toHaveLength(2)
+  })
+
+  for (const [verdict, rounds, line] of [
+    ['disputed', 1, `Tester: disputed. The worker changed nothing after round 1, whose defects are:\n${DEFECTS}`], ['not passed', 3, `Tester: NOT passed after 3 rounds. Open defects:\n${DEFECTS}`],
+  ] as const) test(`by ${road}: a question to a worker whose work went through as ${verdict} starts no tester, and the verdict stays`, async ($, on) => {
+    const { state, clock, handIn, delivered, testers } = await testedWorker($, on)
+    await handIn(by, DEFECTS)
+    for (let round = 2; round <= rounds; round++) {
+      await editCall($)
+      await handIn(by, DEFECTS)
+    }
+    if (rounds === 1) await handIn(by)
+    const outcome = byId(state.agents(), 'worker')?.trial?.outcome
+    await clock.advance(1000)
+    await resume($, 'Why two rows?')
+    await calls($, 'Read', { file_path: 'orders.ts' })
+    await calls($, 'Bash', { command: 'git diff' })
+    expect(await handIn(by)).toBeUndefined()
+    expect(testers).toHaveLength(rounds)
+    expect(await delivered()).toBe(`Report.\n${line}`)
+    expect(byId(state.agents(), 'worker')?.trial?.outcome).toEqual(outcome)
+    // Once it changes something the work is tried as any other.
+    await editCall($)
+    expect(await handIn(by, DEFECTS)).toContain('round')
+    expect(testers).toHaveLength(rounds + 1)
+  })
+
+  test(`by ${road}: a pass is delivered with the slight defects its tester listed`, async ($, on) => {
+    const { handIn, delivered } = await testedWorker($, on)
+    expect(await handIn(by, 'VERDICT: FAIL\n1. medium: the label is loose\n2. low: a gap')).toBeUndefined()
+    expect(await delivered()).toBe('Report.\nTester: passed at round 1\n- medium: the label is loose\n- low: a gap')
+  })
+}
+
+test('a test brief that is not there lets the report through, saying so', async ($, on) => {
+  const { disk: { files }, handIn, delivered, testers } = await testedWorker($, on)
+  delete files[TEST_BRIEF]
+  expect(await handIn(byTool)).toBeUndefined()
+  expect(testers).toHaveLength(0)
+  expect(await delivered()).toBe(`Report.\nTester: no verdict (it was not started: no test brief can be read at ${TEST_BRIEF})`)
+})
+
+test('a verdict that only asks about the costly tiers holds no tester back, and a yes of the user frees one', async ($, on) => {
+  const { handIn, delivered, state } = await testedWorker($, on, { now: BUDGET_AT, usage: askUsage() })
+  expect(await handIn(byTool, DEFECTS)).toContain('round 1 of 3')
+  state.seed('usage', { ...askUsage({ claude: { fiveHour: budgetWindow(100) } }), decisions: { claude: { until: budgetWindow().resetsAt, at: BUDGET_AT, by: 'user' } } })
+  await editCall($)
+  await handIn(byTool, PASSED)
+  expect(await delivered()).toContain('passed at round 2')
+})
+
+test('the words are Italian where the panel is', { options: { language: 'it' } }, async ($, on) => {
+  const { handIn, delivered } = await testedWorker($, on)
+  expect(await handIn(byTool, DEFECTS)).toContain('giro 1 di 3')
+  expect(await handIn(byTool)).toBeUndefined()
+  expect(await delivered()).toContain('Tester: contestato.')
+})
+
+test('a relay of Codex has its work tried as any worker', async ($, on) => {
+  const { handIn, delivered } = await testedWorker($, on, { type: 'savvy-codex-sol' })
+  await handIn(byTool, DEFECTS)
+  await $.tool.call({ tool: 'Bash', agentId: 'worker', command: 'codex exec --json - < brief.md' } as Parameters<Engine['tool']['call']>[0])
+  await handIn(byTool, PASSED)
+  expect(await delivered()).toContain('passed at round 2')
+})
+
+// ---------------------------------------------------------------------------
+// One tester for each hand-in.
+
+test('two hand-ins at once have one tester, and both hear what it says at once', async ($, on) => {
+  const { clock, comes, says, testers, delivered, handIn } = await testedWorker($, on)
+  const both = [byTool($), byTool($)]
+  await comes(() => testers.length > 0)
+  await clock.advance(0)
+  await says('tester-1', DEFECTS)
+  // The clock stands: neither waits for the end of its slice.
+  expect((await Promise.all(both)).map(back => back?.includes('round 1 of 3'))).toEqual([true, true])
+  expect(testers).toHaveLength(1)
+  // They were one round: two are left.
+  await editCall($)
+  expect(await handIn(byTool, PASSED)).toBeUndefined()
+  expect(await delivered()).toContain('passed at round 2')
+})
+
+test('a second hand-in that began while the tester was being started, and asks for one once it is there, gets the same', async ($, on) => {
+  const gate = () => {
+    let open: () => void = () => undefined
+    return { wait: new Promise<void>(resolve => { open = resolve }), open: () => open() }
+  }
+  const [spawning, reading] = [gate(), gate()]
+  const { clock, comes, says, testers, state, disk: files } = await testedWorker($, on, { held: spawning.wait })
+  const first = byTool($)
+  await comes(() => testers.length > 0)
+  files.slowReads.set(TEST_KEY, reading.wait)
+  const second = byTool($)
+  await comes(() => files.reads.filter(path => path === TEST_KEY).length === 2)
+  spawning.open()
+  await comes(() => byId(state.agents(), 'worker')?.trial?.run?.testerId === 'tester-1')
+  reading.open()
+  await clock.advance(1000)
+  await says('tester-1', PASSED)
+  await clock.advance(MINUTE)
+  expect(await Promise.all([first, second])).toEqual([undefined, undefined])
+  expect(testers).toHaveLength(1)
+})
+
+test('the stop that the host raises inside the hand-back starts no second tester', async ($, on) => {
+  let stop: { block?: string } | undefined
+  on('tool.call', { tool: 'SubagentHandback' } as never, async () => {
+    stop = await stopWorker($)
+    return { result: 'delivered' }
+  })
+  const { handIn, testers } = await testedWorker($, on)
+  expect(await handIn(byTool, PASSED)).toBeUndefined()
+  expect(stop?.block).toBeUndefined()
+  expect(testers).toHaveLength(1)
+})
+
+for (const [when, answer] of [['is still at it', undefined], ['has answered meanwhile', { status: 'completed', text: DEFECTS }]] as const) {
+  test(`after a reload of the panel the hand-in goes by the tester under way, which ${when}`, async ($, on) => {
+    const { state, handIn, says, testers, clock } = await testedWorker($, on)
+    // The state is what outlives the reload.
+    state.seed(AGENTS, [run('worker', { trial: { rounds: 0, run: { round: 1, startedAt: 9000, testerId: 'tester-0', ...(answer ? { answer } : {}) } } }),
+      run('tester-0', { type: TESTER, testOf: { agentId: 'worker', title: 'task worker' }, parentId: 'worker' })])
+    const held = handIn(byTool)
+    await clock.advance(0)
+    if (!answer) await says('tester-0', DEFECTS)
+    expect(await held).toContain('round 1 of 3')
+    expect(testers).toHaveLength(0)
+  })
+}
+
+const SHELL_TASK = { id: 'shell-1', type: 'shell', status: 'running', description: 'build' }
+
+for (const command of ['npm test', 'cat build.log']) test(`a wait on ${command} of its own in the background is no hand-in, though it changes nothing`, async ($, on) => {
+  const { testers, handIn, delivered } = await testedWorker($, on, { task: { check: 'npm test' } })
+  await calls($, 'Bash', { command, run_in_background: true })
+  expect((await stopWorker($, { background_tasks: [SHELL_TASK] })).block).toBeUndefined()
+  expect(testers).toHaveLength(0)
+  expect(await delivered()).toContain(`Tester: not tried yet, for the worker still has work running in the background (${command})`)
+  if (command === 'npm test') {
+    await handIn(byTool, PASSED)
+    expect(await delivered()).toContain('Tester: passed at round 1')
+    expect(await delivered()).not.toContain('still running')
+  }
+})
+
+test('a command in the background that the worker did not start stops no tester: another worker has it, or nobody knows who', async ($, on) => {
+  const { state, testers, handIn, delivered } = await testedWorker($, on)
+  state.seed(AGENTS, [...state.agents(), run('other', { openWork: [{ id: 'shell-2', command: 'npm run dev' }] })])
+  const elsewhere: typeof byTool = async $ => (await stopWorker($, { background_tasks: [{ ...SHELL_TASK, id: 'shell-2' }, { ...SHELL_TASK, id: 'shell-3' }] })).block
+  expect(await handIn(elsewhere, PASSED)).toBeUndefined()
+  expect(testers).toHaveLength(1)
+  expect(await delivered()).toBe('Report.\nTester: passed at round 1')
+})
+
+test('another worker\'s command in the background does not let a check still owed through to the tester', async ($, on) => {
+  const { testers } = await testedWorker($, on, { task: { check: 'npm test' } })
+  await editCall($)
+  expect((await stopWorker($, { background_tasks: [{ ...SHELL_TASK, id: 'shell-2' }] })).block).toContain('npm test')
+  expect(testers).toHaveLength(0)
+})
+
+test('a pause on background work of its own is no hand-in, and another worker beside it is no pause', async ($, on) => {
+  const { testers, comes, says } = await testedWorker($, on)
+  await calls($, 'Bash', { command: 'node build.mjs', run_in_background: true })
+  expect((await stopWorker($, { background_tasks: [SHELL_TASK] })).block).toBeUndefined()
+  expect(testers).toHaveLength(0)
+  const held = stopWorker($, { background_tasks: [{ id: 'other', type: 'subagent', status: 'running', description: 'Export' }] })
+  await comes(() => testers.length > 0)
+  await says('tester-1', DEFECTS)
+  expect((await held).block).toContain('round 1 of 3')
+})
+
+// ---------------------------------------------------------------------------
+// A further attempt at the same task.
+
+test('a further attempt has its three rounds again', async ($, on) => {
+  const { state, clock, handIn, delivered } = await testedWorker($, on)
+  for (const _ of [1, 2]) {
+    await handIn(byTool, DEFECTS)
+    await editCall($)
+  }
+  await handIn(byTool, DEFECTS)
+  expect(await delivered()).toContain('NOT passed after 3 rounds')
+  await clock.advance(1000)
+  await resume($, 'task worker')
+  expect(byId(state.agents(), 'worker')?.round).toBe(2)
+  await editCall($)
+  expect(await handIn(byTool, DEFECTS)).toContain('round 1 of 3')
+})
+
+test('a question to a worker whose work has passed costs no tester, and a change does', async ($, on) => {
+  const { clock, handIn, delivered, testers } = await testedWorker($, on)
+  await handIn(byTool, PASSED)
+  await clock.advance(1000)
+  await resume($, 'task worker')
+  expect(await handIn(byTool)).toBeUndefined()
+  expect(testers).toHaveLength(1)
+  expect(await delivered()).toContain('passed at round 1')
+  await clock.advance(1000)
+  await resume($, 'task worker')
+  await editCall($)
+  await handIn(byTool, PASSED)
+  expect(testers).toHaveLength(2)
+})
+
+// ---------------------------------------------------------------------------
+// The key: known pieces judge the tester before it judges the work.
+
+const KEYED_WORK = { files: { [TEST_KEY]: 'p04 fault\np13 good\n' } }
+const listing = (...pieces: string[]): string => ['VERDICT: FAIL', ...pieces, '1. high, p02: the arm is wrung'].join('\n')
+const RIGHT = listing('p01 PASS', 'p02 PASS', 'p04 FAIL', 'p13 PASS')
+const BLIND = listing('p01 PASS', 'p02 FAIL', 'p04 PASS', 'p13 PASS')
+
+test('with a key the known pieces do not count: every new one passed is a pass, though the whole says FAIL', async ($, on) => {
+  const { handIn, delivered, testers } = await testedWorker($, on, KEYED_WORK)
+  expect(await handIn(byTool, RIGHT)).toBeUndefined()
+  expect(testers[0]?.prompt).toContain('every piece')
+  expect(testers[0]?.prompt).not.toContain('.key')
+  expect(await delivered()).toBe('Report.\nTester: passed at round 1')
+})
+
+test('with a key a new piece that failed comes back, saying which pieces are known ones', async ($, on) => {
+  const { handIn } = await testedWorker($, on, KEYED_WORK)
+  const back = await handIn(byTool, listing('p01 PASS', 'p02 FAIL', 'p04 FAIL', 'p13 PASS'))
+  expect(back).toContain('mixed in to try the tester: p04, p13. Leave out what it says of them.')
+  expect(back).toContain('p02 FAIL')
+})
+
+test('a tester wrong on a known piece is set aside: another one starts in the same round, and the worker never hears of it', async ($, on) => {
+  const { handIn, delivered, testers } = await testedWorker($, on, KEYED_WORK)
+  expect(await handIn(byTool, BLIND, RIGHT)).toBeUndefined()
+  expect(testers).toHaveLength(2)
+  expect(await delivered()).toBe('Report.\nTester: passed at round 1')
+})
+
+test('two in a row set aside: the report goes through saying that no tester could be trusted', async ($, on) => {
+  const { handIn, delivered, testers } = await testedWorker($, on, KEYED_WORK)
+  expect(await handIn(byTool, BLIND, BLIND)).toBeUndefined()
+  expect(testers).toHaveLength(2)
+  expect(await delivered()).toBe('Report.\nTester: not trusted. Two in a row were wrong on known pieces (the last on p04): the test brief is not clear')
+})
+
+test('a key that cannot be read is not the same as none: no tester starts, and the line says why', async ($, on) => {
+  const { disk: { unreadable }, handIn, delivered, testers } = await testedWorker($, on, KEYED_WORK)
+  unreadable.add(TEST_KEY)
+  expect(await handIn(byTool)).toBeUndefined()
+  expect(testers).toHaveLength(0)
+  expect(await delivered()).toBe(`Report.\nTester: no verdict (the key beside the test brief cannot be read: ${TEST_KEY})`)
+})
+
+test('a key with no line that can be understood starts no tester, and one with a broken line says how many', async ($, on) => {
+  const { disk: { files }, handIn, delivered, testers } = await testedWorker($, on, { files: { [TEST_KEY]: 'p04 = fault?\n' } })
+  expect(await handIn(byTool)).toBeUndefined()
+  expect(testers).toHaveLength(0)
+  expect(await delivered()).toBe(`Report.\nTester: no verdict (the key beside the test brief has no line that can be understood: ${TEST_KEY})`)
+  files[TEST_KEY] = 'p04 fault\np13 good\np20 perhaps\n'
+  await editCall($)
+  await handIn(byTool, RIGHT)
+  expect(await delivered()).toBe('Report.\nTester: passed at round 1\nKey of the test brief: 1 line was not understood and left out')
+})
+
+// ---------------------------------------------------------------------------
+// The option.
+
+const TESTER_COMMAND = ($: Engine, args = '') => $.command.run({ ...typed(args), command: 'savvy-tester' })
+
+test('off, by the option: the field is ignored', { options: { tester: 'off' } }, async ($, on) => {
+  const { handIn, delivered, testers } = await testedWorker($, on)
+  expect(await handIn(byTool)).toBeUndefined()
+  expect(testers).toHaveLength(0)
+  expect(await delivered()).toBe('Report.')
+})
+
+test('/savvy-tester says the value, sets it for the work under way and keeps it in the option', async ($, on) => {
+  const { handIn, testers, saved, commands } = await testedWorker($, on)
+  expect(commands.find(c => c.name === 'savvy-tester')?.argumentHint).toBe('[auto|off|always]')
+  expect((await TESTER_COMMAND($)).text).toBe('Tester: auto. The tasks that the plan names get one.')
+  expect((await TESTER_COMMAND($, 'off')).text).toBe('Tester: off. No task gets one.')
+  expect(await handIn(byTool)).toBeUndefined()
+  expect(testers).toHaveLength(0)
+  expect((await TESTER_COMMAND($, ' Always ')).text).toBe('Tester: always. The plan is asked for one on every task that changes something.')
+  expect(await handIn(byTool, PASSED)).toBeUndefined()
+  expect((await TESTER_COMMAND($, 'never')).text).toBe('Usage: /savvy-tester <auto|off|always>')
+  expect((await TESTER_COMMAND($)).text).toContain('Tester: always.')
+  expect(saved).toEqual([{ key: 'savvy-progress.tester', value: 'off' }, { key: 'savvy-progress.tester', value: 'always' }])
+})
+
+test('a value picked in /config is followed at once, and an unknown one is auto', async ($, on) => {
+  await testedWorker($, on)
+  await $.config.set({ ...picked('off'), key: 'savvy-progress.tester' })
+  expect((await TESTER_COMMAND($)).text).toContain('Tester: off.')
+  await $.config.set({ ...picked('sometimes'), key: 'savvy-progress.tester' })
+  expect((await TESTER_COMMAND($)).text).toContain('Tester: auto.')
+})
+
+test('the answer to a call that sets tasks says the value when it is not auto', async ($, on) => {
+  await testedWorker($, on)
+  const said = async (input: Record<string, unknown>) => (await progress($, { title: 'Fix bug', ...input })).split('\n').filter(line => line.startsWith('tester:'))
+  const tasks = [{ title: 'Orders', tier: 'careful', tester: TEST_BRIEF }]
+  expect(await said({ tasks })).toEqual([])
+  await TESTER_COMMAND($, 'always')
+  expect(await said({ tasks })).toEqual(['tester: always'])
+  expect(await said({ done: 1 })).toEqual([])
+  await TESTER_COMMAND($, 'off')
+  expect(await said({ tasks })).toEqual(['tester: off'])
+})
+
+test('the plan keeps the path of a test brief, and leaves an empty one out', async ($, on) => {
+  const { state, registered } = await testedWorker($, on)
+  await plan($, [{ title: 'one', tier: 'careful', tester: `  ${TEST_BRIEF} ` }, { title: 'two', tier: 'light', tester: ' ' }, { title: 'three', tier: 'light', tester: 7 }])
+  expect(state.flow()?.tasks.map(t => t.tester)).toEqual([TEST_BRIEF, undefined, undefined])
+  const schema = JSON.parse(JSON.stringify(registered.find(tool => tool.name === 'progress')?.inputSchema))
+  expect(schema.properties.tasks.items.properties.tester.description).toContain('Absolute path of the test brief')
+})
+
+test('a tester that a model launches is a launch as any other: the plan gate holds one the plan does not name', async ($, on) => {
+  const { testers } = await testedWorker($, on)
+  expect((await launch($, 'Tester · task worker', { subagent_type: TESTER })).deny).toContain('Tester · task worker')
+  expect(testers).toHaveLength(0)
+})
+
+// ---------------------------------------------------------------------------
+// What a tester is not: silence of its worker, a task, a run of a tier.
+
+test('a worker whose report is with its tester is not still, whatever the time: nobody is told and nothing is amber', async ($, on) => {
+  const notices: string[] = []
+  on('prompt.submit', (_, e) => { notices.push(e.text); return { text: e.text } })
+  const { state, clock } = await testedWorker($, on, { now: 60 * MINUTE })
+  const quiet = run('worker', { signAt: 30 * MINUTE, startedAt: 30 * MINUTE })
+  state.seed(AGENTS, [{ ...quiet, trial: { rounds: 1, run: { round: 2, startedAt: 50 * MINUTE, testerId: 'tester-0' } } }])
+  await clock.advance(2000)
+  expect(notices).toEqual([])
+  const row = await rowOf($, 'task worker')
+  expect(row).toContain('>with the tester, round 2<')
+  expect(row).not.toContain('#E0A526')
+  // The same worker with no tester at it is told of.
+  state.seed(AGENTS, [quiet])
+  await clock.advance(2000)
+  expect(notices).toHaveLength(1)
+})
+
+test('while the defects are being mended the row says so', async ($, on) => {
+  const { handIn } = await testedWorker($, on)
+  await handIn(byTool, DEFECTS)
+  expect(await rowOf($, 'task worker')).toContain('>mending, round 1<')
+})
+
+test("a tester's cost is in its task's sample, and in no tier's record, count of tasks or round", async ($, on) => {
+  const held = runStore(on)
+  const { state, clock, handIn, listed } = await testedWorker($, on)
+  await handIn(byTool, DEFECTS)
+  await editCall($)
+  const second = handIn(byTool, PASSED)
+  await second
+  const costs: Record<string, number> = { worker: 2, 'tester-1': 0.25, 'tester-2': 0.5 }
+  listed.infos = []
+  state.seed(AGENTS, state.agents().map(a => ({ ...a, costUsd: costs[a.id] ?? 0, steps: 1, status: 'done' as const, endedAt: 12_000, turnId: 't1' })))
+  await clock.advance(3000)
+  expect(held.saved).toMatchObject({ careful: [{ usd: 2.75, rounds: 1, sentBack: 0 }] })
+  expect(Object.keys(held.saved)).toEqual(['careful'])
+  expect(state.agents()).toHaveLength(3)
+})
+
+test('a tester at work is no worker of the flow: neither in the count at work nor in the workers line', async ($, on) => {
+  const { state, clock, comes, says, testers } = await testedWorker($, on)
+  const held = byTool($)
+  await comes(() => testers.length > 0)
+  await clock.advance(1000)
+  expect(state.agents().map(a => a.status)).toEqual(['running', 'running'])
+  expect(state.flow()?.running).toBe(1)
+  expect(await workersIn($)).toBe('workers: task worker')
+  await says('tester-1', PASSED)
+  await held
+})
+
+test("the entry's Spent has the tester's cost", async ($, on) => {
+  const { at, says } = await entryFlow($, on, { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012') })
+  await says({ entry: { id: 'BKLG-012', phase: 'P1' } })
+  // Claude's spend has it, as that of every agent; the time is the worker's, whose report waited meanwhile.
+  await at(110, 5, [worked('w1', 100, 110, { costUsd: 4 }), worked('tester-1', 105, 108, { type: TESTER, costUsd: 1, testOf: { agentId: 'w1', title: 'task w1' } })])
+  expect(await says({ finished: true })).toEqual(['spent: BKLG-012 "10 min · $5.00"'])
+})
+
+// ---------------------------------------------------------------------------
+// Nothing the engine does loses a report, or holds one for ever.
+
+test('a worker stopped while its report is tried has its tester stopped, once', async ($, on) => {
+  on('turn.complete', () => ({ text: '' }))
+  const { clock, comes, stopped, testers, listed } = await testedWorker($, on)
+  const held = byTool($)
+  await comes(() => testers.length > 0)
+  await clock.advance(5000)
+  expect(stopped).toEqual([])
+  listed.infos = listed.infos.filter(i => i.id !== 'worker')
+  await $.turn.complete({ ...WAITING_WORKER_STOP, reason: 'aborted', isAborted: true })
+  await clock.advance(3000)
+  expect(stopped).toEqual(['tester-1'])
+  await held
+})
+
+for (const [name, fails, tries] of [['at first is told again, until it stops', 1, 2], ['is told five times and no more', Infinity, 5]] as const) {
+  test(`a tester nobody waits for whose stop fails ${name}`, async ($, on) => {
+    let asked = 0
+    on('tool.call', { tool: 'TaskStop' }, () => (++asked <= fails ? { result: 'no such task', isError: true } : { result: 'stopped' }) as never)
+    const { state, clock, listed } = await testedWorker($, on)
+    listed.infos = [info('tester-0', 'running')]
+    state.seed(AGENTS, [run('worker', { status: 'done', endedAt: 9000 }), run('tester-0', { type: TESTER, startedAt: 9000, testOf: { agentId: 'worker', title: 'task worker' } })])
+    await clock.advance(10_000)
+    expect(asked).toBe(tries)
+  })
+}
+
+test('a tester gone without a word lets the report through', async ($, on) => {
+  const { clock, comes, ends, testers, delivered } = await testedWorker($, on)
+  let isOver = false
+  const held = byTool($).finally(() => { isOver = true })
+  await comes(() => testers.length > 0)
+  ends('tester-1')
+  await clock.advance(MINUTE)
+  expect(isOver).toBe(true)
+  expect(await held).toBeUndefined()
+  expect(await delivered()).toBe('Report.\nTester: no verdict (it ended with no answer)')
+})
+
+test('a state that breaks while the tester is at work lets the report through, and its line does not call the work passed', async ($, on) => {
+  const { state, clock, comes, testers, delivered } = await testedWorker($, on)
+  let isOver = false
+  const held = byTool($).finally(() => { isOver = true })
+  await comes(() => testers.length > 0)
+  const rows = state.agents()
+  state.seed(AGENTS, 'invalid')
+  await clock.advance(MINUTE)
+  expect(isOver).toBe(true)
+  state.seed(AGENTS, rows)
+  expect(await held.catch(() => undefined)).toBeUndefined()
+  expect(await delivered()).toBe('Report.\nTester: no verdict (it ended with no answer)')
+})
+
+test('the last wait of the panel for a tester ends with its 15 minutes, not with a whole slice', async ($, on) => {
+  const { clock, skip, comes, testers, stopped } = await testedWorker($, on)
+  const held = byTool($)
+  await comes(() => testers.length > 0)
+  skip(14 * MINUTE + 10_000)
+  await clock.advance(49_000)
+  expect(stopped).toEqual([])
+  await clock.advance(1000)
+  expect(stopped).toEqual(['tester-1'])
+  await held
+})
+
+test('a tester that cannot be stopped holds the report no longer than one that can', async ($, on) => {
+  on('tool.call', { tool: 'TaskStop', task_id: 'tester-1' } as never, () => { throw new Error('no such task') })
+  const { clock, skip, comes, testers, delivered } = await testedWorker($, on)
+  let isOver = false
+  const held = byTool($).finally(() => { isOver = true })
+  await comes(() => testers.length > 0)
+  skip(14 * MINUTE)
+  await clock.advance(MINUTE + 20_000)
+  expect(isOver).toBe(true)
+  expect(await held).toBeUndefined()
+  expect(await delivered()).toContain('it was not over in 15 minutes')
+})
+
+test('at the narrowest the row says whole that the work is with the tester, and the figures give way', { options: { theme: 'classic' } }, async ($, on) => {
+  const { state } = await testedWorker($, on)
+  const row = run('worker', { signAt: 10_000, startedAt: 10_000, stepDone: 3, stepTotal: 7, costUsd: 2.5, tokens: 1_234_000, steps: 40 })
+  const drawnAt = async (columns: number, rows: AgentRun[]): Promise<string> => {
+    state.seed(AGENTS, rows)
+    state.seed('shown', null)
+    const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: columns }, surface: 'desktop' })
+    const drawings = (await ui.findAll({ type: 'Svg' })).map(e => String(e.props.source))
+    await ui.unmount()
+    return drawings.find(source => source.includes('>task worker<')) ?? ''
+  }
+  const tried: AgentRun = { ...row, trial: { rounds: 1, run: { round: 2, startedAt: 10_000, testerId: 'tester-0' } } }
+  expect(await drawnAt(30, [tried])).toContain('>3/7 · with the tester, round 2<')
+  expect(await drawnAt(30, [tried])).not.toContain('$2.50')
+  expect(await drawnAt(30, [row])).toContain('$2.50')
+  expect(await drawnAt(80, [tried])).toContain('$2.50')
 })

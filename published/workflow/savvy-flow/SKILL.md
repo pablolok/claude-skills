@@ -13,7 +13,7 @@ Task from the user: $ARGUMENTS
 ## 0. Preconditions
 
 - **You are the session's model.** The orchestrator runs on the model and effort the user selected for the session. Never switch the session's model or effort, and never propose another.
-- Worker agents must exist: `savvy-fable`, `savvy-heavy`, `savvy-careful`, `savvy-medium`, `savvy-light`, the Codex relays `savvy-codex-luna`, `-terra`, `-sol`, `-astra` (in `~/.claude/agents/`, or shipped with the savvy-flow plugin: then listed as `savvy-flow:savvy-careful` and so on). If the Agent tool does not list them, stop and tell the user.
+- Worker agents must exist: `savvy-fable`, `savvy-heavy`, `savvy-careful`, `savvy-medium`, `savvy-light`, `savvy-tester`, the Codex relays `savvy-codex-luna`, `-terra`, `-sol`, `-astra` (in `~/.claude/agents/`, or shipped with the savvy-flow plugin: then listed as `savvy-flow:savvy-careful` and so on). If the Agent tool does not list them, stop and tell the user.
 - **Codex** (OpenAI models through the Codex CLI): one shell call at the start, `codex login status; codex --version; npm view @openai/codex version`. An installed version behind the published one is told to the user in one line; `codex update` runs on their yes, never while a Codex job runs on the machine (no npm, no check). Signed in, the Codex tier (section 3) is available for the rest of the flow; missing or signed out, it does not exist and nothing else changes. A project instruction that keeps code away from other vendors removes it too.
 - **Unused connected tools** (Claude Code): in the same call, `node <this skill's folder>/scripts/unused-tools.mjs` from the
   project's root. When it lists servers, read `references/unused-tools.md`: its question joins the batch below.
@@ -69,6 +69,7 @@ Task from the user: $ARGUMENTS
 If the tool `mcp__savvy-progress__progress` is available, keep it current; skip silently if it is not. Call it:
 - after presenting the plan: `title` (a few words), `total` (number of worker tasks), `tasks` (`[{ title, tier, size, after }]` in plan order; `tier` without the `savvy-` prefix (`tools` included), `after` the numbers of the tasks it waits for; plus `effort`, `model` and `agent` where section "Models" says so, and `check`, all repeated every time the task is sent again), `phase: "delegate"` (or `"design"` while in section 2);
 - `check`: on a task that changes code, the one command that proves it, exactly as its brief gives it, a few minutes long at most. The panel sends the worker's report back until it has passed after the last change, and the report ends with the outcome. One that has not passed yet in this flow you first run yourself on the unchanged tree: if its setup fails, the command is wrong. Leave it out when no command proves the task;
+- `tester`, only if the schema offers it: the path of the task's test brief, sent again as `check` is; what the panel then adds to the report is in `references/tester.md`;
 - `asks: true`, if the schema offers it, on a task whose result the user must approve, by their words or the project's instructions: accept it on their yes;
 - each time a task is accepted in review: `done` (accepted so far); switch `phase` to `"review"` while reviewing;
 - in that same call, drop the accepted task from `tasks` and pass `total` and `done` again (`tasks` alone resets `total` to its length): left in, it reads as "Planned". `tasks` holds only the open tasks, numbered again from 1, with `after` renumbered to match;
@@ -148,7 +149,9 @@ none installed, this section does nothing** and the flow runs as the other secti
      stated order;
    - a **topic**: the area the task works in (the files, the subsystem, the knowledge it must load);
    - a **tier** per task (section 3);
-   - the **quality skills** it must load, when the session has any (section "Quality skills"), which may raise its tier.
+   - the **quality skills** it must load, when the session has any (section "Quality skills"), which may raise its tier;
+   - a **tester**, where a wrong result under a green check would go unnoticed or cost much: read
+     `references/tester.md` once, when planning.
 
    Then group by topic before delegating. Small tasks that share a topic and a tier become one brief for one worker:
    every fresh worker pays its fixed context again and re-reads the same files, so two near-identical workers cost
@@ -212,8 +215,7 @@ Pick the cheapest tier that will get the task right the first time. Two axes: **
 tools, a third of the starting context. The full ones are for a brief that needs a connected tool, and for doubt. In the
 bar both are `heavy` or `careful`. Light and Medium carry files, the shell and progress reporting only: a task that
 needs a skill or the web goes to Careful or above, or its brief states the rule in a few lines; one that needs a
-connected tool follows section "Connected tools". With quality skills in the session, only purely mechanical code stays
-on Light and Medium (section "Quality skills").
+connected tool follows section "Connected tools".
 
 Heuristics:
 - Uncertain between two tiers → take the higher one. Exception: never up to Fable or Codex Astra (section "Models").
@@ -318,7 +320,6 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
   continue; a 5-hour cap follows the user's start answer (below). The policy is the user's: set `full` or `within`
   with `/savvy-budget` only when they say so, never on your own. With the short window high (say, past half), run one costly worker per family at a time and keep the cheaper
   tiers beside it. If the summary is unavailable, use the host's plan usage or the last relay report.
-  Fable and Codex Astra have their own gate, whatever the verdict: see section "Models".
 - **Under `pace`, the default, the budget is yours to keep, never to ask about** beyond the start questions (section
   0). A family the user never set is on `pace`; `within` is what a user sets (`/savvy-budget <family> within`) to be
   asked. If they set `within` and later
@@ -383,9 +384,7 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
 - **A piece that reuses another piece's scripts works on copies.** The brief tells the worker to copy them into its
   own work folder, repoint every output there, and make its runner refuse to run when a module loads from outside
   that folder: a script run from where it lives writes to its own output paths, over the other piece's results.
-- Workers report their own progress: their definitions call the step tool at the start of each step and before
-  each command expected to run over a minute, and the panel shows the command a worker has been in for a while
-  with its elapsed time, so a brief does not repeat the step rule. A completion notice saying that a worker which
+- Workers report their own steps, as their definitions say, so a brief does not repeat the step rule. A completion notice saying that a worker which
   already reported "is waiting on its own background work" means it left commands running: before accepting the
   task, have it stop them (SendMessage), or stop them yourself with `TaskStop` when it names their ids. Left
   alone they hold the machine and the panel flags the worker.

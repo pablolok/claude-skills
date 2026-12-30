@@ -206,7 +206,8 @@ test('a failed intermediate write does not prevent the final snapshot', async t 
 
 test('every savvy worker definition asks for concrete action notes', async () => {
   const agents = join(root, '..', 'agents')
-  for (const name of (await readdir(agents)).filter(n => /^savvy-.*\.md$/.test(n))) {
+  // The tester is not a worker: it reports a verdict, never its steps.
+  for (const name of (await readdir(agents)).filter(n => /^savvy-.*\.md$/.test(n) && n !== 'savvy-tester.md')) {
     const text = await readFile(join(agents, name), 'utf8')
     assert.ok(text.includes('reading CreatureProbe.cs'), name)
     assert.ok(text.includes('running EditMode tests'), name)

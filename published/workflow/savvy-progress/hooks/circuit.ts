@@ -2,7 +2,9 @@
 // chip it works on. Pure: the panel hands it rows already put into words, colors and figures. It comes as two drawings,
 // one over the other: the board, drawn again whenever a word on it changes, and the actors, all that moves. A drawing
 // that is replaced starts its movements again, so the actors change only with the flow's events, never with the time.
-import type { RunStep, Size } from '../types'
+import type { RunStep, Size, TesterResult } from '../types'
+import { dockMarkup, docksOf } from './circuit-dock'
+import type { Dock } from './circuit-dock'
 import { HATCH_SECONDS, ROLL_SECONDS, rollEasing, rollTimeAt, SHELL_CSS, SHELL_STILL_CSS, SHELL_W, shellHalves, shellMarkup, shellTiming } from './egg'
 import type { Shell } from './egg'
 import { currentOf, inOrder } from './run-order'
@@ -12,6 +14,8 @@ import type { FlowLines } from './round-lines'
 import { BOARD_COLOR as COLOR, cut, joinPixels, num, rect, SOURCE_LIMIT, text as write, widthOf } from './sketch'
 import type { TextLook } from './sketch'
 import { FONT } from './text'
+import { TEST_TAG_COLORS, TEST_TAG_WORDS, TESTER_WORDS } from './tester'
+import type { TestTag, TestTagWords, TrialTag } from './tester'
 import { GANTT_LABEL } from './zones'
 import type { Zone } from './zones'
 
@@ -41,12 +45,21 @@ export type CircuitRun = Face & {
   isLive: boolean
   /** A past row whose title was a task of the plan. */
   isTask?: boolean
+  /** For a tester's run, the key of the task it tries. */
+  testOf?: string
+  testWorker?: string
+  testRound?: number
+  testResult?: TesterResult
+  trialTag?: TrialTag
+  previousTest?: TrialTag
   state: RunState
   startedAt: number
   endedAt?: number
   /** The attempt at its task, from 1; the flow's rounds are in `rounds.ts`. */
   round: number
   note: string
+  /** At work, and silent for too long: `note` says for how long, and is drawn as a warning. */
+  isStill?: true
   count: string
   /** Optional detail for the worker's card. */
   stepLog?: readonly RunStep[]
@@ -69,6 +82,7 @@ export type CircuitWords = {
   again: string
   delivered: string
   failed: string
+  tester?: TestTagWords
 }
 
 /** How the board is dressed: the orchestrator's model, the words, and the figures with the CSS that moves them. */
@@ -87,6 +101,8 @@ export type Chip = Face & {
   title: string
   state: RunState | 'planned'
   note: string
+  /** As in `CircuitRun`. */
+  isStill?: true
   count: string
   progress: number | null
   /** As in `CircuitRun`. */
@@ -100,12 +116,15 @@ export type Chip = Face & {
   isSeated: boolean
   /** Outside the plan. */
   isOutside: boolean
+  tester?: { worker?: string; label: string; color: string }
   /** The key of the line it is under; none in a flow with no rounds. */
   line?: string
 }
 
-export type Mail = { worker: string; isReply: boolean; text: string }
-export type Trip = { kind: 'letter' | 'walk'; worker: string; from: string | null; to: string | null; at: number; state?: 'done' | 'failed' }
+type TestLetter = { tester: string; color: string }
+export type Mail = { worker: string; isReply: boolean; text: string; test?: TestLetter }
+export type Trip = { kind: 'letter' | 'walk'; worker: string; from: string | null; to: string | null; at: number; state?: 'done' | 'failed';
+  dock?: { isReply: boolean; color: string } }
 /** `workers` and `reuses` are the flow's own; `tally` is what its rounds make the orchestrator say. */
 export type Board = { chips: Chip[]; mail: Mail[]; trips: Trip[]; workers: number; reuses: number; words: CircuitWords } & FlowLines
 
@@ -134,9 +153,27 @@ const dependencies = (tasks: CircuitTask[]): number[][] => {
   return kept
 }
 
+const dockTag = (run: CircuitRun, attempts: readonly CircuitRun[], words: TestTagWords): Chip['tester'] => {
+  const last = attempts.at(-1)
+  const isTrying = last?.state === 'running' || last?.state === 'waiting'
+  const tag: TestTag | undefined = run.trialTag?.tag ?? (last && (last.testResult ?? { kind: isTrying ? 'trying' : 'noVerdict' }))
+  if (!tag) return undefined
+  const testerId = run.trialTag?.testerId
+  const isLastRound = last?.testRound === undefined || run.trialTag?.round === undefined || last.testRound === run.trialTag.round
+  const tester = testerId !== undefined ? attempts.find(t => t.worker === testerId)
+    : isLastRound && (tag.kind !== 'trying' || isTrying) ? last : undefined
+  return { worker: tester?.worker, label: words.tag(tag), color: TEST_TAG_COLORS[tag.kind] }
+}
+
 /** `flow` holds the lines the chips are under, made of these same tasks and runs: a row is told by what it is, not by its title. */
 export const boardOf = (tasks: CircuitTask[], runs: CircuitRun[], words: CircuitWords, flow: FlowLines = NO_LINES): Board => {
-  const rows = inOrder(runs)
+  const rows = inOrder(runs.filter(r => r.testOf === undefined))
+  const tests = new Map<CircuitRun, CircuitRun[]>()
+  for (const tester of inOrder(runs.filter(r => r.testOf !== undefined))) {
+    const developer = rows.findLast(r => r.worker === tester.testWorker && r.key === tester.testOf && r.startedAt <= tester.startedAt
+      && (r.endedAt === undefined || r.endedAt >= tester.startedAt))
+    if (developer) tests.set(developer, [...(tests.get(developer) ?? []), tester])
+  }
   const letters = new Map<string, string>()
   for (const r of rows) if (!letters.has(r.worker)) letters.set(r.worker, letterOf(letters.size))
   const letter = (r: CircuitRun): string => letters.get(r.worker) ?? ''
@@ -147,12 +184,17 @@ export const boardOf = (tasks: CircuitTask[], runs: CircuitRun[], words: Circuit
   }
 
   const seated = new Set<string>()
+  const shownOn = new Map<CircuitRun, string>()
+  const testWords = words.tester ?? TEST_TAG_WORDS.en
   const started = (id: string, own: CircuitRun[], rest: Pick<Chip, 'after' | 'isOutside' | 'line'> & { n?: number }): Chip => {
     const r = currentOf(own)!
+    shownOn.set(r, id)
     const isSeated = r.isLive && !seated.has(r.worker)
     if (isSeated) seated.add(r.worker)
-    return { id, ...rest, tag: r.tag, color: r.color, model: r.model, figure: r.figure, title: r.title, state: r.state, note: r.note, count: r.count,
-      progress: r.progress, round: Math.max(r.round, own.length), worker: letter(r), workerId: r.worker, isSeated }
+    const tester = dockTag(r, tests.get(r) ?? [], testWords)
+    return { id, ...rest, tag: r.tag, color: r.color, model: r.model, figure: r.figure, title: r.title, state: r.state, note: r.note, ...(r.isStill ? { isStill: true } : {}), count: r.count,
+      progress: r.progress, round: Math.max(r.round, own.length), worker: letter(r), workerId: r.worker, isSeated,
+      ...(tester ? { tester } : {}) }
   }
 
   const after = dependencies(tasks)
@@ -189,13 +231,13 @@ export const boardOf = (tasks: CircuitTask[], runs: CircuitRun[], words: Circuit
   const seen = new Set<string>()
   const previous = new Map<string, string>()
   const trips: Trip[] = []
-  const mail = rows.flatMap(r => {
+  const mail: (Mail & { at: number })[] = rows.flatMap(r => {
     const worker = letter(r)
     const to = inPlan.get(r.key) ?? (r.isTask && loose.has(goneChip(r)) ? goneChip(r) : workerChip(r))
     const from = previous.get(r.worker) ?? null
     if (from !== to) trips.push({ kind: 'walk', worker, from, to, at: r.startedAt })
-    if (from !== null) trips.push({ kind: 'letter', worker, from: null, to, at: r.startedAt })
     previous.set(r.worker, to)
+    if (from !== null) trips.push({ kind: 'letter', worker, from: null, to, at: r.startedAt })
 
     const isAgain = r.round > 1 || seen.has(`${r.worker} ${r.key}`)
     seen.add(`${r.worker} ${r.key}`)
@@ -204,11 +246,35 @@ export const boardOf = (tasks: CircuitTask[], runs: CircuitRun[], words: Circuit
     const at = r.endedAt ?? r.startedAt
     trips.push({ kind: 'letter', worker, from: to, to: null, at, state: r.state })
     return [sent, { at, worker, isReply: true, text: `${r.state === 'done' ? words.delivered : words.failed}: ${r.title}` }]
-  }).sort((a, b) => a.at - b.at || Number(b.isReply) - Number(a.isReply))
+  })
+
+  for (const [developer, attempts] of tests) {
+    const id = shownOn.get(developer)
+    if (!id) continue
+    const worker = letter(developer)
+    const current = developer.trialTag?.tag.kind === 'trying' ? developer.previousTest : developer.trialTag
+    for (const [i, tester] of attempts.entries()) {
+      const round = tester.testRound ?? (tester.worker === developer.trialTag?.testerId ? developer.trialTag.round : undefined) ?? i + 1
+      const send = (at: number, tag: TestTag, isReply: boolean): void => {
+        const color = TEST_TAG_COLORS[tag.kind]
+        mail.push({ at, worker, isReply, text: testWords.letter(tag, round), test: { tester: TESTER_WORDS.en.tester, color } })
+        trips.push({ kind: 'letter', worker, from: id, to: id, at, dock: { isReply, color } })
+      }
+      send(tester.startedAt, { kind: 'trying' }, false)
+      if (tester.endedAt === undefined) continue
+      const tag = current?.round === round && !attempts.slice(i + 1).some(later => later.testRound === round) ? current.tag : undefined
+      const saved = tester.testResult
+      const result = saved?.kind === 'defects' && saved.highCount === undefined && tag?.kind === 'defects' ? tag
+        : saved ?? (tag?.kind === 'disputed' ? { kind: 'defects' } : tag)
+      send(tester.endedAt, result ?? { kind: 'noVerdict' }, true)
+    }
+  }
+  mail.sort((a, b) => a.at - b.at || Number(b.isReply) - Number(a.isReply))
 
   const inFlow = rows.filter(r => lineOf.get(r) !== OUTSIDE)
   const workers = new Set(inFlow.map(r => r.worker)).size
-  return { ...flow, chips: [...planned, ...outside], trips, workers, reuses: inFlow.length - workers, words,
+  const lines = flow.lines.filter(line => !line.isOutside || !line.runs.length || line.runs.some(run => run.testOf === undefined))
+  return { ...flow, lines, chips: [...planned, ...outside], trips, workers, reuses: inFlow.length - workers, words,
     mail: mail.slice(-MAIL_SHOWN).reverse().map(({ at: _, ...m }) => m) }
 }
 
@@ -221,6 +287,7 @@ type Point = readonly [number, number]
 type LinePlace = { y: number; isOpen: boolean }
 export type Layout = {
   boxes: Map<string, Box>
+  docks: Map<string, Dock>
   /** `halo` is the width of the dark edge that cuts what a wire crosses, 0 where the wires are too close for one. */
   wires: { from: string; to: string; points: Point[]; halo: number }[]
   /** Where the orchestrator's line leaves the gutter above each row. */
@@ -278,7 +345,7 @@ const lineWidth = (W: number): number => W - LEFT - RIGHT
 // The orchestrator's line down the board, then the short one to `line`.
 const busToLine = ({ y }: LinePlace): [Point, Point] => [[BUS_X, y + LINE_H / 2], [LEFT, y + LINE_H / 2]]
 
-const busTo = (layout: Layout, b: Box): [Point, Point, Point] => {
+const busTo = (layout: Pick<Layout, 'gutters'>, b: Box): [Point, Point, Point] => {
   const x = b.x + 16
   const y = (layout.gutters[b.row] ?? 0) + BUS_GUTTER
   return [[BUS_X, y], [x, y], [x, b.y]]
@@ -450,7 +517,17 @@ export const layoutOf = (board: Board, W: number, isFolded: boolean, open: Reado
     const halo = Math.max(0, Math.min(HALO, 2 * spacing - WIRE_BUSY))
     return { from, to, halo, points: [...start, [gap, y0], [gap, y1], [x1, y1], [x1, q.y]] as Point[] }
   })
-  return { boxes, wires, gutters, labels, folds, folded: folds.reduce((sum, f) => sum + f.count, 0), lines, homes, isLong, height: y + 12 }
+  const height = y + 12
+  const tags = board.chips.flatMap(c => c.tester ? [[c.id, c.tester] as const] : [])
+  const docks = docksOf(tags, boxes, W, height, tags.length ? [
+    ...wires,
+    ...[...boxes.values()].map(b => ({ points: busTo({ gutters }, b), halo: 0, isBus: true as const })),
+  ] : [], [
+    ...[...lines.values()].map(line => ({ x: LEFT, y: line.y, w: lineWidth(W), h: LINE_H })),
+    ...folds.map(fold => ({ x: LEFT, y: fold.y, w: lineWidth(W), h: FOLD_H })),
+    ...labels.map(y => ({ x: LEFT, y: y - LABEL_H, w: lineWidth(W), h: LABEL_H })),
+  ])
+  return { boxes, docks, wires, gutters, labels, folds, folded: folds.reduce((sum, f) => sum + f.count, 0), lines, homes, isLong, height }
 }
 
 // ---------------------------------------------------------------------------
@@ -535,6 +612,13 @@ const wayTo = (layout: Layout, id: string): Point[] | undefined => {
 const tripWay = (trip: Trip, layout: Layout, W: number): Point[] => {
   const lead: Point = [BUS_X, LEAD_TOP + leadHeight(W)]
   if (trip.kind === 'letter') {
+    if (trip.dock && trip.to !== null) {
+      const box = layout.boxes.get(trip.to)
+      const dock = layout.docks.get(trip.to)
+      if (!box || !dock) return []
+      const way: Point[] = [shellPoint(layout, box), [dock.x + dock.w / 2, dock.y + dock.h / 2]]
+      return trip.dock.isReply ? way.reverse() : way
+    }
     const way = wayTo(layout, trip.to ?? trip.from ?? '')
     if (!way) return []
     return trip.to === null ? [lead, ...way].reverse() : [lead, ...way]
@@ -603,8 +687,13 @@ const svgOf = (W: number, height: number, body: string): string =>
 
 const drawBoard = (board: Board, W: number, look: CircuitLook, layout: Layout): string => {
   const { words } = board
-  const toneOf = (c: Chip): string => (c.state === 'running' ? lighten(c.color) : COLOR[c.state])
+  const toneOf = (c: Chip): string => (c.isStill ? COLOR.waiting : c.state === 'running' ? lighten(c.color) : COLOR[c.state])
   const byId = new Map(board.chips.map(c => [c.id, c]))
+  // Cut, these words would lose the time they are there for: where they do not fit they are written a size smaller.
+  const stillWords = (note: string, x: number, y: number, room: number): string => {
+    const look = widthOf(note) > room ? { size: 10 } : {}
+    return text(x, y, cut(note, room, look), { ...look, fill: COLOR.waiting })
+  }
 
   // The place of a figure is left empty: the actors fill it.
   const seat = (c: Chip, b: Box): string => {
@@ -627,7 +716,7 @@ const drawBoard = (board: Board, W: number, look: CircuitLook, layout: Layout): 
       const isTicked = c.state === 'done' && c.isSeated
       const title = [c.n ? `${c.n}.` : '', c.title].filter(Boolean).join(' ')
       g += seat(c, b) + text(44, 15, cut(title, b.w - 44 - (isTicked ? 26 : 6), { size: TITLE_PX }), { size: TITLE_PX, fill: strong })
-        + text(44, 29, cut([c.model, attempt].filter(Boolean).join(' · '), b.w - 50), { fill: model }) + (isTicked ? tick(b.w - 14, 14) : '')
+        + (c.isStill ? stillWords(c.note, 44, 29, b.w - 50) : text(44, 29, cut([c.model, attempt].filter(Boolean).join(' · '), b.w - 50), { fill: model })) + (isTicked ? tick(b.w - 14, 14) : '')
     } else {
       const down = layout.isLong ? 16 : 0
       const room = b.w - SIDE_X - 6
@@ -640,7 +729,10 @@ const drawBoard = (board: Board, W: number, look: CircuitLook, layout: Layout): 
         g += text(PAD, 34, first, title) + (second ? text(PAD, 49, second, title) : '')
       } else g += text(SIDE_X, 35, cut(c.title, room, TITLE), title)
       g += seat(c, b)
-      g += text(SIDE_X, 51 + down, cut([attempt, c.note].filter(Boolean).join(' · '), room), { fill: c.state === 'failed' ? COLOR.failed : isPlanned ? COLOR.quiet : COLOR.text })
+      const doing = [attempt, c.note].filter(Boolean).join(' · ')
+      // Where only one has room, that the worker is still comes before which attempt it is.
+      g += c.isStill ? stillWords(widthOf(doing) > room ? c.note : doing, SIDE_X, 51 + down, room)
+        : text(SIDE_X, 51 + down, cut(doing, room), { fill: c.state === 'failed' ? COLOR.failed : isPlanned ? COLOR.quiet : COLOR.text })
       if (!isPlanned) g += rect(SIDE_X, 60 + down, room, 5, COLOR.track, ' rx="2"') + (c.progress ? rect(SIDE_X, 60 + down, room * c.progress, 5, tone, ' rx="2"') : '')
       g += text(SIDE_X, 82 + down, cut(c.model, room), { fill: model })
     }
@@ -687,13 +779,18 @@ const drawBoard = (board: Board, W: number, look: CircuitLook, layout: Layout): 
     const b = layout.boxes.get(c.id)
     if (b) body += chip(c, b)
   }
+  for (const dock of layout.docks.values()) body += dockMarkup(dock, look.figure)
   if (board.mail.length) {
     body += rect(0, mailY, W, height - mailY, '#0a0e14') + text(12, mailY + 18, words.messages, { fill: COLOR.strong, isBold: true })
+    const mailStart = (from: string, to: string): number => 12 + widthOf(`${from} → ${to}`, BOLD) + 10
+    const sharedStart = board.mail.some(m => m.test) ? Math.max(...board.mail.map(m =>
+      Math.max(mailStart(words.lead, m.worker), m.test ? mailStart(m.worker, m.test.tester) : 0))) : undefined
     board.mail.forEach((m, i) => {
-      const [from, to] = m.isReply ? [m.worker, words.lead] : [words.lead, m.worker]
+      const [sender, recipient] = m.test ? [m.worker, m.test.tester] : [words.lead, m.worker]
+      const [from, to] = m.isReply ? [recipient, sender] : [sender, recipient]
       const [route, y] = [`${from} → ${to}`, mailY + 37 + i * 18]
-      const x = 12 + widthOf(`${words.lead} → ${m.worker}`, BOLD) + 10
-      body += text(12, y, route, { fill: m.isReply ? COLOR.pin : COLOR.model, isBold: true }) + text(x, y, cut(m.text, W - x - 10))
+      const x = sharedStart ?? mailStart(sender, recipient)
+      body += text(12, y, route, { fill: m.test?.color ?? (m.isReply ? COLOR.pin : COLOR.model), isBold: true }) + text(x, y, cut(m.text, W - x - 10))
     })
   }
   return svgOf(W, height, `<defs><clipPath id="sv-board"><rect width="${W}" height="${num(height)}" rx="8"/></clipPath></defs><g clip-path="url(#sv-board)">`
@@ -762,7 +859,7 @@ const drawActors = (board: Board, W: number, look: CircuitLook, layout: Layout, 
       `<g class="${cls}"${more} style="animation:${name} ${duration}s linear ${delay} ${fill}${style}">${body}</g>`
     if (trip.kind === 'letter') {
       // It is gone once it is delivered: no fill after the end.
-      travelling += placed(end.point, travels(envelope(trip.state ? COLOR[trip.state] : COLOR.badge), { fill: 'backwards', more: ' opacity="0"' }))
+      travelling += placed(end.point, travels(envelope(trip.dock?.color ?? (trip.state ? COLOR[trip.state] : COLOR.badge)), { fill: 'backwards', more: ' opacity="0"' }))
     } else {
       const b = trip.to === null ? undefined : layout.boxes.get(trip.to)
       const c = trip.to === null ? undefined : byId.get(trip.to)
@@ -797,6 +894,10 @@ const zonesOf = (board: Board, W: number, layout: Layout, words: CircuitWords): 
     const b = layout.boxes.get(c.id)
     return b && c.workerId !== undefined ? [{ key: c.id, opens: 'worker', worker: c.workerId, label: `${c.worker}: ${c.title}`, x: b.x, y: b.y, w: b.w, h: b.h }] : []
   }),
+  ...[...layout.docks].flatMap(([id, dock]): Zone[] => dock.worker === undefined ? [] : [{
+    key: `tester:${id}`, opens: 'worker', worker: dock.worker, label: `${TESTER_WORDS.en.tester}: ${dock.label}`,
+    x: dock.x, y: dock.chipBottom, w: dock.w, h: dock.y + dock.h - dock.chipBottom,
+  }]),
   ...board.lines.flatMap((line): Zone[] => {
     const place = layout.lines.get(line.key)
     return place ? [lineZone(line, place.isOpen, { x: LEFT, y: place.y, w: lineWidth(W) })] : []

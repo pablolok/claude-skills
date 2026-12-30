@@ -11,8 +11,37 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 - **Flow**: [[BKLG-013]] P3 (savvy-flow 2.13.0) — in a project whose instructions name work the owner approves, see a plan mark it `asks` by itself
 - **Panel**: [[BKLG-014]] (savvy-progress 1.45.0) — see the share beside the dollars in the header, under the Gantt and on a worker's card, near the true
   value while other sessions are at work
+- **Panel**: [[BKLG-015]] (savvy-progress 1.46.0) — with a worker silent for 20 minutes, see it turn amber and the notice wake an idle session, once
+- **Panel**: [[BKLG-002]] P2 and P3 (savvy-progress 1.46.0, savvy-flow 2.14.0) — in a real flow of the desktop app, see a tester start by itself, its
+  defects go back to the worker, the tag and the letters move, and a click on the tag open the tester's card
 
 ## Open
+
+## BKLG-016 — savvy-flow: asked for once, it stays on for the session's next work
+
+- **Status**: open — the case is measured and the design proposed; nothing is built
+- **Priority**: high
+- **Size**: M — the rule in the skill, then a reminder in the panel
+- **Added**: 2026-12-30
+- **Manual**: no
+- **Architecture**: —
+- **Doc**: [spec.md](features/standing-flow/spec.md)
+- **Summary**: the owner asks for savvy flow in a chat and expects it for every later piece of work there. The skill says "never on your own
+  initiative", so once a flow closes the next work starts without one: five hours in a real project with the panel on the old work. The request must
+  hold until the owner stops it, and savvy-progress reminds the orchestrator when work goes on with no flow open.
+
+## BKLG-015 — savvy-progress and savvy-flow: a stuck worker is seen
+
+- **Status**: in-progress — P1 is published on 2026-12-30 (savvy-progress 1.46.0, savvy-flow 2.14.0); to see live that the notice wakes an idle session
+- **Priority**: high
+- **Size**: M — the sign of life, the message, a line in the answers
+- **Added**: 2026-12-30
+- **Manual**: no
+- **Architecture**: —
+- **Doc**: [spec.md](features/stuck-worker/spec.md)
+- **Summary**: a worker waited five hours and a half for a command that would never end, and nobody was told. A worker with no sign of life for
+  20 minutes turns amber in the panel and wakes the orchestrator once; the `progress` and `budget` answers say how each running worker stands.
+- **Spent**: 29 min · $7.79
 
 ## BKLG-014 — savvy-progress: the cost as a share of the plan
 
@@ -59,7 +88,7 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 ## BKLG-002 — savvy-flow: a check before a worker's report, and an optional tester
 
-- **Status**: in-progress — P1, the check, is shipped (savvy-progress 1.35.0, savvy-flow 2.6.0) and proven in real flows on 2026-12-30; P2, the tester, is next: on by default, the orchestrator decides which tasks get one (owner's call)
+- **Status**: in-progress — P1, the check, is shipped (savvy-progress 1.35.0, savvy-flow 2.6.0) and proven in real flows on 2026-12-30; P2, the tester that the panel starts when a worker hands in, and P3, its drawing beside the developer, are published on 2026-12-30 (savvy-progress 1.46.0, savvy-flow 2.14.0) and tried live in command-line sessions, to see in the real panel; P4, the measured trial, is left
 - **Priority**: medium
 - **Size**: L — a check, a tester and a trial
 - **Added**: 2026-12-28
@@ -68,6 +97,7 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 - **Doc**: [spec.md](features/check-before-report/spec.md)
 - **Summary**: a report is sent back to the worker until the task's test command has passed after its last change, so a red
   test no longer wakes the orchestrator. A tester worker, sent where the orchestrator judges it worth it, tries the change before the final review.
+- **Spent**: 1 h 57 min · $40.9
 
 ## BKLG-001 — savvy-progress: a Circuit view beside the list
 

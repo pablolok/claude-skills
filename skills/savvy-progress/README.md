@@ -134,6 +134,17 @@ the mod needs.
   (`2/6 · Bash: Run the full test suite · 3:05`); the note comes back when the call returns. A worker parked on its
   own background work (a command it started there, or one the host moved there) reads `waiting on background work`
   with the time it has waited, until a model step shows it at work again.
+- **A worker with no sign of life**: a sign is a model step, a tool call begun or ended, a reported step, a change in what
+  the status file of a relay's Codex session says (not in its time alone, which the writer renews every second), or any of
+  these from an agent the worker started. After 20 minutes without one a running savvy worker turns amber and reads
+  `no sign for 34 min` (`5 h`, whole hours, from an hour on) in the list, the circuit, the Gantt and its card, in place of what it was doing: a command in the
+  foreground and a wait on background work are silence too. The panel then tells the main session, once for each
+  silence and in one message for all the workers it finds still at that moment: which task and tier, the agent id, how long,
+  the last command and note, and to read the command's output, stop it if it waits for input or hangs, and leave it if it is a long job.
+  The message wakes an idle session, enters a turn under way without interrupting it, says it is the panel's, and never
+  counts as the user's words for the gates. One the session refuses is offered again after 20 minutes. No message is sent for a
+  worker that has ended or handed back, one of an earlier session, an agent of a workflow or one that is no savvy worker,
+  nor with no flow under way. A worker whose report is with its tester is not silent.
 - **Panel header**: plan usage appears at the top, with Claude and Codex side by side. Claude comes from the
   engine's `$.session.usage().rateLimits` (`five_hour`, `seven_day`), follows `session.measure`, and is polled
   at most once a minute while the panel runs. The engine reports the last API response, not a fresh server fetch;
@@ -198,6 +209,58 @@ the mod needs.
   prompt, `why-not-tools: <reason>`, with a reason in words, lets the launch through. The refusal starts nothing, moves
   no bar and spends no yes; missing text or an error opens the gate; resumes (SendMessage) are not checked. The top-tier,
   budget and plan gates answer first, and the line opens none of them.
+- **Tester**: a task whose plan names a test brief (`tester`, the path of a file) has its work tried by a fresh agent before
+  the orchestrator reads the report. When the worker hands in, with `SubagentHandback` or, where a session has no such tool,
+  with its last message, and once the task's check lets the report through, the panel starts a `savvy-flow:savvy-tester` under
+  that worker, gives it the path and nothing else, and holds the report until it answers. The answer wakes nobody: the panel
+  takes it and acts on it.
+
+  | The answer | What happens |
+  | :--- | :--- |
+  | `VERDICT: PASS`, or a `FAIL` with no high defect | the report is delivered with a line added: passed, and at which round; then the slight defects |
+  | `VERDICT: FAIL`, or a `PASS` over a high defect, at the first or second round | the report goes back to the worker with the answer: mend what is real, say what is not, hand in again |
+  | the same at the third round | the report is delivered with the defects still open under it |
+  | none: stopped, failed, no verdict line, over 15 minutes | the report is delivered, saying so |
+  | not asked yet: the worker waits on a command of its own in the background | the message is delivered, saying so; the work is tried when the worker reports again |
+
+  **The grades.** `high` is wrong or impossible, and it alone fails the work. `medium` is right in substance with something slight off,
+  `low` is finish: both pass. They are listed under the passing line, one each with its grade, five at most and cut short, then
+  how many more there are. A `FAIL` is taken for such a pass only when every defect in it has a grade and no piece failed.
+
+  **What counts as a change.** Each hand-in has one tester, and each round a new one, unless nothing has changed. For the tester every
+  call of the worker may have changed something, a script or a connected tool included. Only these surely have not: reading and
+  searching files or the web, loading a skill or a tool, the panel's own tools, the task's check, and a command made only of plain readers
+  (`cat`, `grep`, `git diff`…) that writes to no file. A command in the background is a change until its end is seen, and that end is one too.
+
+  - A worker that hands in again having changed nothing disputes the defects: no new tester, and the report arrives with them under it.
+  - One that ran something only to prove its point writes `DISPUTED:` and the reason on a line of the report: with no edit seen since, that disputes them too.
+  - A verdict delivered as passed, not passed or disputed stands while nothing changes: a question to the worker starts no tester.
+  - Work that may have changed after it passed, also while the tester was at it, is no longer called passed, and is tried at the next hand-in.
+  - A pass beside a command of the worker that is still running, such as a server, stays one until that command ends: its line names the
+    command and says to try the work again if the command writes to it.
+
+  A further attempt with something changed has its three rounds again. The report also goes through, saying why, when the test
+  brief cannot be read, when the tester is refused, and when Claude's budget is held (a window used up, or a wait for the
+  5-hour reset). A stop with a command or an agent of the worker's own still in the background may be a pause, so no tester starts
+  there; what others left running does not count. The panel stops a
+  tester that nobody waits for any more, as when its worker was stopped.
+
+  Meanwhile the worker's row reads `with the tester, round 1`, then `mending, round 1`, and the wait is no silence. The tester's
+  cost goes to the task it tried and to the entry's `Spent`; it is no task of the plan, and is in no count of tasks or workers and in no tier's record. The plan, budget and
+  fit gates do not apply to the panel's own launch of it, and do to one that a model makes.
+  The circuit docks its latest verdict to the developer's chip, counts only high defects, and shows their letters in Messages.
+
+  **The key.** Beside the test brief may stand a file of the same name ending in `.key`, with a line for each known piece mixed in
+  with the new work: `p04 fault`, `p13 good`. The tester is never told of it and is asked to list every piece (`p04 FAIL`, the verdict last, then a remark if any). A
+  tester that passes a fault, fails a good piece or leaves one out is set aside: the worker does not hear of it and another one starts,
+  once in each hand-in and with no round used up; after two the report says that no tester could be trusted. With a key the
+  verdict line decides nothing: the round passes when every piece the key does not name passes, and defects sent back
+  say which pieces are known ones. With no such file there is no key. One that cannot be read, or that holds no line in this form, starts no
+  tester: the report says that there is no verdict, and why. Where only some lines are not understood the others
+  are the key, and the report says how many were left out.
+
+  `/savvy-tester <auto|off|always>` says which tasks get one, and alone it says the value: `auto`, those the plan names; `off`, none;
+  `always`, the orchestrator is asked for one on every task that changes something (the panel cannot write a test brief itself).
 - **Routing card**: a `progress` call that sets `tasks` on an open flow answers, after the budget and estimates lines,
   with a card of at most eight lines: which tier takes what, and the Codex intensity that matches each
   Claude tier, to share by budget headroom when the user asked to balance the families. The same card is added to the main session's context after
@@ -314,6 +377,9 @@ the mod needs.
   verified, and a background run is reported as an unseen outcome. A check whose command itself cannot start (no such
   command, no such package script) is not asked for again: the report arrives at once with the reason, for the
   orchestrator to correct the command. The panel never runs the command itself.
+  A task may name `tester`, the absolute path of its test brief: a fresh agent tries the work by that file alone at the hand-in
+  (see Tester above). The answer to a call that sets tasks has the line `tester: off` or `tester: always` when the option is
+  not `auto`.
   A long flow works in rounds: `round` names the one its `tasks` belong to, without a number. A new name closes the round
   before and opens this one; the name under way, in any case and spacing, is the same round, and the name of a closed one
   opens another. The tasks a flow had before its first opening are round 1, with no name. A call that opens a round with
@@ -389,6 +455,9 @@ the mod needs.
   That is the finished tasks, the share finished in one round, the median cost and time, and for Claude's tiers the share
   of each window that cost takes. What is not known is left out, and `stopped` is there only when a run was. Where the line would be longer,
   the tiers that cost least give up their shares first, then the tiers with the fewest tasks go.
+  While savvy workers run, both also add a line that says where each one is, the still ones first, six at most and then `+N`:
+  `workers: Fix the import · 4/7 · running the suite · no sign for 34 min | Totals · 1/3 · reading the model`.
+  A note is cut to 60 characters, and the silence is said from 2 minutes on.
 - `mcp__savvy-progress__decide`: records the user's yes (`family`, `answer` quoting their words) to costly work on a
   family whose verdict is `ask`, opening the budget gate until that family's next reset. Ignored from a worker.
   The words must come from a user message after the gate's refusal: their own text, or an option they picked or wrote
@@ -446,6 +515,8 @@ work is covered by its subscription; the displayed API-equivalent estimate is no
   does; `classic` keeps the tiers' everyday costumes (astronaut, detective, engineer, chef, racer, pirate).
 - `view`: `list` (default) or `circuit`, what the open panel shows on the desktop app. The panel's button sets it as
   well, and the option keeps the pick across sessions.
+- `tester`: `auto` (default), `off` or `always`, which tasks have their work tried at the hand-in. `/savvy-tester` sets it as well, and
+  a change holds from the next hand-in.
 
 Set them with `/plugin configure savvy-progress@pablolok-skills`, or
 `claude plugin install savvy-progress@pablolok-skills --config language=en --config theme=classic`.
@@ -496,10 +567,10 @@ payload and timing are unconfirmed, and that transition order is a tested race s
 
 | File | Role |
 | :--- | :--- |
-| `.claude-plugin/plugin.json` | The mod's own manifest: name, version (the publish keeps it equal to `metadata.json`), the `language`, `theme` and `view` options, the types. |
+| `.claude-plugin/plugin.json` | The mod's own manifest: name, version (the publish keeps it equal to `metadata.json`), the `language`, `theme`, `view` and `tester` options, the types. |
 | `.claude-plugin/icon.png` | The mod's icon: the crab over a progress bar, a 512 px square. |
 | `hooks/hooks.json` | Names the hooks module. |
-| `hooks/register.tsx` | The module: the four tools, the gates on Agent calls, `/agents-info`, `/savvy-theme`, `/savvy-budget`, usage projections, the bar and the panel with its theme picker. |
+| `hooks/register.tsx` | The module: the four tools the models have and the panel's own wait, which no model is offered, the gates on Agent calls, the hand-in, `/agents-info`, `/savvy-theme`, `/savvy-budget`, `/savvy-tester`, usage projections, the bar and the panel with its theme picker. |
 | `hooks/circuit.ts` | The circuit view: rows to chips, wires and messages, their layout, the drawing; its tests are in `circuit.test.ts`. |
 | `hooks/card.ts`, `gantt.ts` | A worker's card and the plan over time, each with its tests beside it. |
 | `hooks/backlog.ts` | The pure reader for an entry, its linked phases, and what comes next in the register. |
@@ -520,6 +591,10 @@ payload and timing are unconfirmed, and that transition order is a tested race s
 | `hooks/zones.ts` | The pressable parts of a drawing, and the grid that lays a button over each. |
 | `hooks/sketch.ts` | What the drawings share: shapes, measured text, the two layers, the entrance. |
 | `hooks/size.ts` | The sizes: how a planned task, an entry's field and a phase's name give one. |
+| `hooks/silence.ts` | What a sign of life is, when a worker is still, the message to the main session and the `workers:` line; its tests are in `silence.test.ts`. |
+| `hooks/changes.ts` | Whether a worker may have changed something, which the tester goes by; its tests are in `changes.test.ts`. |
+| `hooks/tester.ts` | The tester's rules: how its answer and the key are read, what a hand-in does, and the words; its tests are in `tester.test.ts`. |
+| `hooks/tester-run.ts` | The wait for a tester, from the hand-in to what comes of it; its tests are in `tester-run.test.ts`. |
 | `hooks/crew.ts`, `forecast.ts` | Who worked on what, and when the rest should end. |
 | `hooks/egg.ts` | The shell a new worker arrives in on the circuit: an egg, or a tree ball at Christmas; its tests are in `egg.test.ts`. |
 | `hooks/text.ts` | Text in the drawings: the font, its rough measure, cutting to a width, escaping, and how costs and shares are written. |
