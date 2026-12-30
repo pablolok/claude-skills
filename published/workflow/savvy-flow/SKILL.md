@@ -1,6 +1,6 @@
 ---
 name: savvy-flow
-description: Orchestrated delivery flow. The session model plans, owns design, delegates every task to tiered worker subagents pinned to their own models (savvy-fable / heavy / careful / medium / light; savvy-codex-* for OpenAI models through the Codex CLI, when signed in) and adversarially reviews their output. Use when the user asks for savvy flow by name or runs /savvy-flow — never on your own initiative.
+description: Orchestrated delivery flow. The session model plans, owns design, delegates every task to tiered worker subagents pinned to their own models (savvy-fable / heavy / careful / medium / light; savvy-codex-* for OpenAI models through the Codex CLI, when signed in) and adversarially reviews their output. Use when the user asks for savvy flow by name or runs /savvy-flow, never on your own initiative; asked for once, it holds for the later work of the session too, until the user stops it.
 argument-hint: <task description>
 ---
 
@@ -9,6 +9,12 @@ argument-hint: <task description>
 You are the **orchestrator**. You think, plan, decide, and review. Workers execute. Never do a worker's job yourself, and never let a worker do yours.
 
 Task from the user: $ARGUMENTS
+
+**It stays on.** One request holds for the session: each later piece of work opens a flow of its own, unasked, until
+the user says to stop (then `progress` with `standing: false`, if its schema offers it). Open it with a `progress` call
+(`title`, `phase: "plan"`, the `entry`) before the work's first command, and say it is on only after the answer. The
+theme and the start's answers hold, a yes to Codex only if it covers the new work. No flow for a quick question, a
+single command, a mend of a few lines, steps in the user's browser, a release already prepared.
 
 ## 0. Preconditions
 
@@ -87,9 +93,8 @@ When delegating, pass the task's `title` verbatim as the Agent tool's `descripti
 
 ## Host tools
 
-Some hosts add orchestration tools of their own: a task list shown to the user (`update_plan`), a summary box that
-closes each turn (`wrap_up`), separate sessions (`start_session`, `hand_off_to_session`). They run alongside this
-flow, never in place of it:
+Some hosts add tools of their own: a task list shown to the user (`update_plan`), a summary box that closes each turn
+(`wrap_up`), separate sessions (`start_session`, `hand_off_to_session`). They never take this flow's place:
 
 - **The host's task list holds the plan.** Its steps are the worker tasks, in plan order, each led by its tier
   (`Careful — migrate the parser`); a step is done when its task is accepted in review (section 5), not when the
@@ -511,11 +516,10 @@ A finding beyond the returned task goes to the list, not to a new task (`referen
 ## 6. Close
 
 Before the report, leave the repository with only the branches it had before the flow, locally and on the remote:
-take what the workers' worktrees hold that is still needed, then remove every worker worktree
-(`git worktree remove --force`) and its branch (`git branch -D`), `git worktree prune`, and read `git worktree list`,
-`git branch -a` and the remote's heads to confirm. A worker's worktree is removed as soon as its diff is integrated,
-not left for the end: the user reads every leftover branch in their git client as work still open. Removing it also
-ends that worker — it can no longer be resumed — so give its topic's next task to a fresh worker from the start.
+take what the workers' worktrees still hold that is needed, then remove each (`git worktree remove --force`) and its
+branch (`git branch -D`), `git worktree prune`, and read `git worktree list`, `git branch -a` and the remote's heads to
+confirm. A worktree goes as soon as its diff is integrated: the user reads every leftover branch in their git client as
+work still open. Its worker cannot be resumed after that: the topic's next task goes to a fresh one.
 
 With quality skills in the session, the final tree goes through the verification gates first (section "Quality
 skills"); the report says which skills the workers and you applied.
@@ -532,26 +536,21 @@ applies winning:
 1. **The user asks for one** (by name, or for none) → that one for the rest of the session, until they ask again.
 2. **The agents panel's `theme` option** (savvy-progress) → the same theme as the panel, so the two never disagree.
    Read it with one shell call, `claude plugin configure savvy-progress@pablolok-skills --json`: its
-   `inputs.theme`. A theme's id pins that theme until it is set back to `auto`; `classic` means no theme in chat (the
-   panel's everyday costumes have no chat counterpart); `auto`, any other value, or no answer (the plugin missing, the
-   command failing) falls through to the calendar. The user sets the option in `/config`, with
-   `/savvy-theme <theme|auto>` or from the theme picker in the panel; a `/savvy-theme` run or the panel's note that
-   the theme changed, met during the flow, switches chat to that theme from your next message.
+   `inputs.theme`. A theme's id pins that theme; `classic` means no theme in chat; `auto`, any other value, or no
+   answer (the plugin missing, the command failing) falls through to the calendar. A `/savvy-theme` run or the panel's
+   note that the theme changed, met during the flow, switches chat to that theme from your next message.
 3. **The calendar**, by the session's current date, in the panel's own windows: a holiday while one is on,
    otherwise a period (the Christmas season, the sales, the school holidays, back to school), otherwise the season. A
    holiday wins over the period it falls in, a period over its season. With the date unknown, no theme.
 
 The themes are in `references/themes.md`, one section per month, each row a theme with its window (`When`), a mascot
-per tier, your own mark (`You`), the marks for accepted, returned and escalated, and the closing line. Read what the
-choice needs and nothing more, once, when the theme is chosen or changes:
-- by the calendar: the current month's section alone (`## November`), which holds every theme that can fall in that
-  month, and from it the row whose window holds the date;
+per tier, your own mark (`You`), the marks for accepted, returned and escalated, and the closing line. Read only what
+the choice needs:
+- by the calendar: the current month's section alone (`## November`), and from it the row whose window holds the date;
 - a theme named by the user or pinned by the panel: its row alone (the first line starting with its id between
   backticks, `` | `winter` | ``).
 
-- Each tier's mascot leads its tasks in the plan and its name in the close's tiers line; the Codex intensities keep their sky in every theme: 🌙 Luna, 🌍 Terra, ☀️ Sol, ✨ Astra. The mascots follow the
-  roles: Fable the rare one, Heavy who digs and finds, Careful the delicate work, Medium the everyday work, Light the
-  fast one.
+- Each tier's mascot leads its tasks in the plan and its name in the close's tiers line; the Codex intensities keep their sky in every theme: 🌙 Luna, 🌍 Terra, ☀️ Sol, ✨ Astra.
 - A review verdict carries its mark: accepted, returned (with its defects), escalated.
 - The progress bar's `title` starts with your mark, the same on every call.
 - The close report opens with your mark and ends with the theme's closing line, in the session's language.

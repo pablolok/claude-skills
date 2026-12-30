@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.15.0] - 2026-12-30
+- One request holds for the session: each later piece of work opens its own flow, unasked, until the user says to stop; a yes to Codex holds only for the work it covers.
+
+
 ## [2.14.0] - 2026-12-30
 - The savvy-tester agent and the rules for the tasks worth one: the test brief, known faults and goods, and what each outcome asks for. Workers no longer wait on a quick command that the host moved to the background.
 

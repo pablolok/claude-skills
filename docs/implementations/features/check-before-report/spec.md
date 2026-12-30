@@ -175,7 +175,7 @@ the plan" said nothing of whom it was testing, and one that had found defects re
 | **P1** Check | ✅ — shipped in savvy-progress 1.35.0 and savvy-flow 2.6.0; proven in a command-line session, proven on 2026-12-30 | section 2, and the defect of section 1 |
 | **P2** Tester | 🔎 — built and reviewed on 2026-12-30; the whole round (failed, mended, passed) seen live on both roads in command-line sessions; to see in the real panel | section 3 |
 | **P3** The tester beside its developer, and their letters | 🔎 — built and looked at in pictures on 2026-12-30; its movement and the click on the tag are to see in the real panel | section 4 |
-| **P4** Trial | 📋 | one real job done with the tester, measured against the previous one |
+| **P4** Trial | ⏳ — the first real job, on 2026-12-30 ([[BKLG-016]]): two real defects with every test green, both mended before the hand-in, none false; an independent review after it still found eight points, five worth a mend | one real job done with the tester, measured against the previous one |
 
 **The trial decides.** The tester stays only if, together: the Claude cost per accepted task is not higher; it found at
 least one real defect that had passed the check; fewer than a third of its findings were false; the time grew by at most

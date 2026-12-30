@@ -1,12 +1,15 @@
 ---
 name: savvy-flow
-description: Orchestrated delivery flow. The session model plans, owns design, delegates every task to subagents on the OpenAI model that fits it (Luna, Terra, Sol; Astra for plans, on the user's yes) and adversarially reviews their output. Use only when the user asks for savvy flow by name - never on your own initiative.
+description: Orchestrated delivery flow. The session model plans, owns design, delegates every task to subagents on the OpenAI model that fits it (Luna, Terra, Sol; Astra for plans, on the user's yes) and adversarially reviews their output. Use only when the user asks for savvy flow by name - never on your own initiative; asked for once, it holds for the later work of the session too, until the user stops it.
 ---
 
 # Savvy Flow
 
-**Only on request.** If the user did not ask for savvy flow by name, close this file and do the task the ordinary way.
+**Only on request.** If the user never asked for savvy flow by name in this session, close this file and do the task the ordinary way.
 A subagent never runs this flow: it does the task of its brief.
+
+**It stays on.** One request holds for the session: plan each later piece of work as a flow too, unasked, until the user
+says to stop. None for a quick question, a single command or a mend of a few lines.
 
 You are the **orchestrator**. You think, plan, decide and review; workers execute. Never do a worker's job yourself,
 and never let a worker do yours. You run on the model and effort the user chose for the session: never switch them and

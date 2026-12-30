@@ -150,8 +150,10 @@ class TestCodexVersion(unittest.TestCase):
         self.assertIn("<skill>/references/review.md", self.skill)
 
     def test_it_runs_only_on_request_and_pins_every_worker(self) -> None:
-        self.assertIn("never on your own initiative", frontmatter(_read(self.PACKAGE / "SKILL.md"))["description"])
-        self.assertIn("If the user did not ask for savvy flow by name, close this file", self.skill)
+        description = frontmatter(_read(self.PACKAGE / "SKILL.md"))["description"]
+        self.assertIn("never on your own initiative", description)
+        self.assertIn("it holds for the later work of the session too, until the user stops it", description)
+        self.assertIn("If the user never asked for savvy flow by name in this session, close this file", self.skill)
         self.assertIn("always pass both", self.skill)
         self.assertIn("each launch on the user's explicit yes", self.skill)
         self.assertIn("Never launch `agy`".lower(), self.skill.lower())
@@ -410,7 +412,14 @@ class TestSkill(unittest.TestCase):
         fields = frontmatter(_read(PUBLISHED / "SKILL.md"))
         self.assertNotIn("disable-model-invocation", fields)
         self.assertIn("never on your own initiative", fields.get("description", ""))
+        self.assertIn("it holds for the later work of the session too, until the user stops it", fields.get("description", ""))
         self.assertEqual(fields.get("argument-hint"), "<task description>")
+
+    def test_one_request_holds_until_the_user_stops_it(self) -> None:
+        text = _flat(_read(PUBLISHED / "SKILL.md"))
+        self.assertIn("each later piece of work opens a flow of its own, unasked, until the user says to stop", text)
+        self.assertIn("before the work's first command, and say it is on only after the answer", text)
+        self.assertIn("No flow for a quick question", text)
 
     def test_the_skill_names_every_worker_it_delegates_to(self) -> None:
         text = _read(PUBLISHED / "SKILL.md")
@@ -747,7 +756,7 @@ class TestThemes(unittest.TestCase):
         self.assertIn("falls through to the calendar", self.text)
 
     def test_a_theme_set_from_the_panel_switches_chat_from_the_next_message(self) -> None:
-        self.assertIn("`/savvy-theme <theme|auto>` or from the theme picker in the panel", self.text)
+        self.assertIn("A `/savvy-theme` run or the panel's note that the theme changed, met during the flow,", self.text)
         self.assertIn("switches chat to that theme from your next message", self.text)
 
     def test_the_calendar_puts_a_holiday_over_a_period_and_a_period_over_its_season(self) -> None:

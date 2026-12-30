@@ -189,10 +189,11 @@ test('session.start settles runs the engine no longer runs, by its agents list',
   expect(state.flow()?.running).toBe(1)
 })
 
-test('session.start drops a finished flow and keeps its runs', async ($, on) => {
+test('session.start drops a finished flow with savvy flow off, and keeps its runs', async ($, on) => {
   const { state } = engine(on, { infos: [] })
   state.seed(AGENTS, [run('old', { status: 'done', endedAt: 5 })])
   state.seed(FLOW, flowOf({ isFinished: true, phase: 'close', done: 2 }))
+  state.seed('standing', false)
 
   await start($)
 
@@ -912,7 +913,8 @@ test('the bar says an agent outside the plan is running, as the panel does, and 
   listed.infos = [info('Foundations', 'completed'), info('Review of the diff', 'completed')]
   await clock.advance(5000)
   expect(await bar($)).toBe('About: Review 1/1, 100%')
-  await progress({ finished: true })
+  // With savvy flow on, the bar says something else once the flow is closed.
+  await progress({ finished: true, standing: false })
   expect(await bar($)).toBe('About: Done, 100%')
 })
 
@@ -4182,7 +4184,7 @@ test('the routing card stays away at a fresh start, in a subagent, and while no 
   await plan($, [{ title: 'build', tier: 'careful' }])
   for (const source of ['startup', 'clear'] as const) expect((await $.classic.SessionStart({ source })).additionalContext).toBeUndefined()
   expect((await $.classic.SessionStart({ source: 'compact', agent_id: 'w1' })).additionalContext).toBeUndefined()
-  await send($, { finished: true })
+  await send($, { finished: true, standing: false })
   expect((await $.classic.SessionStart({ source: 'compact' })).additionalContext).toBeUndefined()
 })
 
@@ -5178,7 +5180,7 @@ test('the circuit keeps its chips and wires when the bar is dismissed, and when 
 
   state.seed(FLOW, { ...THREE_TASKS, isFinished: true })
   await start($)
-  expect(state.flow()).toBeNull()
+  expect(state.flow()?.isFinished).toBe(true)
   state.seed(AGENTS, CREW)
   state.seed('shown', null)
   expect((await paneOf($)).circuit).toBe(circuit)
@@ -5367,7 +5369,9 @@ for (const [name, { isFinished, leave }] of Object.entries(LEAVES)) test(`an old
   state.seed(AGENTS, CREW)
   await start($)
   await leave($)
-  expect(state.flow()).toBeNull()
+  // Finished, it is the last flow of a session that uses savvy flow.
+  if (isFinished) expect(state.flow()?.isFinished).toBe(true)
+  else expect(state.flow()).toBeNull()
   state.seed('shown', null)
   const { circuit } = await paneOf($)
   expect([chipsIn(circuit), wiresIn(circuit)]).toEqual([3, 2])
@@ -7584,13 +7588,14 @@ test('a new flow starts with no rounds, by a new title or by the same one after 
   expect(inRounds()).toEqual([['C', undefined]])
 })
 
+// With savvy flow on, a round with no work takes nothing up.
 test('a flow taken up after its end with no title keeps its tasks, no longer in the rounds it had', async ($, on) => {
   const { state, at, names, inRounds } = roundFlow(on)
   await progress($, { title: 'Orders', round: 'Forms', tasks: light('A') })
   await at(5, [ranOn('A', 0, 5)])
   await progress($, { round: 'Areas', tasks: light('B') })
   await at(9, [ranOn('A', 0, 5), ranOn('B', 5, 9)])
-  await progress($, { finished: true })
+  await progress($, { finished: true, standing: false })
   await progress($, { round: 'More' })
   expect(names()).toEqual([undefined, 'More'])
   expect(inRounds()).toEqual([['A', undefined], ['B', undefined]])
@@ -7616,7 +7621,7 @@ test('the rounds and the end outlive a reload', async ($, on) => {
   await progress($, { finished: true })
   const before = state.valueOf('course')
   await start($)
-  expect(state.flow()).toBeNull()
+  expect(state.flow()).toMatchObject({ title: 'Orders', isFinished: true })
   expect(state.valueOf('course')).toEqual(before)
   expect(before).toMatchObject({ rounds: [{ name: 'Forms' }], finishedAt: 10_000 })
 })
@@ -9462,4 +9467,543 @@ test('at the narrowest the row says whole that the work is with the tester, and 
   expect(await drawnAt(30, [tried])).not.toContain('$2.50')
   expect(await drawnAt(30, [row])).toContain('$2.50')
   expect(await drawnAt(80, [tried])).toContain('$2.50')
+})
+
+// ---------------------------------------------------------------------------
+// Savvy flow stays on for the session: the reminder to open a flow for the next work, and what the bar and the panel say.
+
+const REMINDER = 'savvy flow is on in this session and the panel has no flow open'
+const EDITED = '/work/shop/src/a.ts'
+
+// A session of the project /work/shop. What the model is given beside a message or a call is returned; `isRefusing` drops
+// the messages, `answer` is what the tools beneath give.
+const standingSession = async ($: Engine, on: On, before: Record<string, unknown> = {}) => {
+  const beneath = engine(on, { infos: [] })
+  const world = { isRefusing: false, answer: { result: 'ok' } as ToolCallResult }
+  const entered: (readonly string[] | undefined)[] = []
+  on('session.root', () => ({ value: '/work/shop' }))
+  on('prompt.submit', ($, e) => {
+    if (world.isRefusing) return { drop: 'refused' }
+    entered.push(e.context)
+    return { text: e.text }
+  })
+  on('tool.call', () => world.answer)
+  on('classic.SessionStart', () => ({}))
+  on('turn.complete', () => ({ text: '' }))
+  for (const [key, value] of Object.entries(before)) beneath.state.seed(key, value)
+  await start($)
+  const says = async (over: Record<string, unknown> = {}): Promise<readonly string[] | undefined> => {
+    const count = entered.length
+    await $.prompt.submit({ text: 'Now the release.', wait: false, origin: { kind: 'composer' }, ...over } as Parameters<Engine['prompt']['submit']>[0])
+    return entered.length > count ? entered.at(-1) : ['not entered']
+  }
+  const calls = async (tool: string, input: Record<string, unknown> = {}): Promise<readonly string[] | undefined> =>
+    (await $.tool.call({ tool, tool_use_id: 'toolu_1', ...input } as Parameters<Engine['tool']['call']>[0])).context
+  const edits = async (count: number, input: Record<string, unknown> = {}): Promise<(readonly string[] | undefined)[]> => {
+    const given: (readonly string[] | undefined)[] = []
+    for (let i = 0; i < count; i++) given.push(await calls('Edit', { file_path: EDITED, old_string: 'a', new_string: 'b', ...input }))
+    return given
+  }
+  const explores = (input: Record<string, unknown> = {}) => calls('Agent', { description: 'look', prompt: 'Look.', subagent_type: 'Explore', ...input })
+  const returns = async (source: 'compact' | 'resume' | 'startup' | 'clear'): Promise<string[] | undefined> => (await $.classic.SessionStart({ source })).additionalContext
+  const opensFlow = (title = 'Backups') => send($, { title, total: 1, phase: 'delegate', tasks: [{ title: 'build', tier: 'light' }] })
+  const closesFlow = () => send($, { finished: true })
+  return { ...beneath, world, says, calls, edits, explores, returns, opensFlow, closesFlow }
+}
+// As it stands once a flow was closed, the next message had its reminder and one more passed.
+const betweenWorks = async ($: Engine, on: On) => {
+  const session = await standingSession($, on)
+  await session.opensFlow()
+  await session.closesFlow()
+  await session.says()
+  await session.says()
+  return session
+}
+const wordsOf = (source: string): string[] => [...source.matchAll(/<text[^>]*>([^<]*)</g)].map(m => m[1] ?? '')
+const reminded = (given: (readonly string[] | undefined)[]): number[] => given.flatMap((context, i) => (context?.some(text => text.startsWith(REMINDER)) ? [i + 1] : []))
+const only = (context: readonly string[] | undefined): string | undefined => (context?.length === 1 ? context[0]?.slice(0, REMINDER.length) : JSON.stringify(context))
+const putsBarAway = async ($: Engine) => {
+  const ui = await $.ui.mount({ plugin: 'savvy-progress', component: 'AbovePrompt', surface: 'desktop', props: ABOVE_PROMPT })
+  await ui.press({ key: 'savvy-dismiss' })
+  await ui.unmount()
+}
+const standingBar = async ($: Engine, over: Record<string, unknown> = {}, surface: 'desktop' | 'terminal' = 'desktop') => {
+  const ui = await $.ui.mount({ plugin: 'savvy-progress', component: 'AbovePrompt', surface, props: { ...ABOVE_PROMPT, ...over } })
+  const [row] = surface === 'desktop' ? await ui.findAll({ type: 'Svg' }) : []
+  const tree = JSON.stringify(await ui.drawn())
+  await ui.unmount()
+  return { alt: row ? String(row.props.alt) : undefined, source: String(row?.props.source ?? ''), tree }
+}
+
+test('the first message after a flow is closed brings the reminder beside it, once for each close', async ($, on) => {
+  const { says, opensFlow, closesFlow } = await standingSession($, on)
+  expect(await says()).toBeUndefined()
+  for (const title of ['Backups', 'Release']) {
+    await opensFlow(title)
+    expect(await says()).toBeUndefined()
+    await closesFlow()
+    expect(only(await says())).toBe(REMINDER)
+    expect(await says()).toBeUndefined()
+  }
+  // Closed once more, it is no new close.
+  await closesFlow()
+  expect(await says()).toBeUndefined()
+})
+
+test('the reminder stands after what other hooks attached', async ($, on) => {
+  const { says, opensFlow, closesFlow } = await standingSession($, on)
+  await opensFlow()
+  await closesFlow()
+  const context = await says({ context: ['theirs'] })
+  expect(context?.[0]).toBe('theirs')
+  expect(context?.[1]).toContain(REMINDER)
+})
+
+const NOT_THEIRS: Record<string, Record<string, unknown>> = {
+  'a message the user does not see': { isMeta: true },
+  "a worker's notice": { origin: { kind: 'task-notification' } },
+  'a slash command': { command: { name: 'backlog', args: '' } },
+}
+for (const [name, over] of Object.entries(NOT_THEIRS)) test(`${name} has no reminder and does not use it up`, async ($, on) => {
+  const { says, opensFlow, closesFlow, edits } = await standingSession($, on)
+  await opensFlow()
+  await closesFlow()
+  expect(await says(over)).toBeUndefined()
+  expect(only(await says())).toBe(REMINDER)
+  await says()
+  // Nor does it start the count of the edits again.
+  await edits(3)
+  await says(over)
+  expect(reminded(await edits(1))).toEqual([1])
+})
+
+test('a message refused on its way in does not use the reminder up', async ($, on) => {
+  const { world, says, opensFlow, closesFlow } = await standingSession($, on)
+  await opensFlow()
+  await closesFlow()
+  world.isRefusing = true
+  await says()
+  world.isRefusing = false
+  expect(only(await says())).toBe(REMINDER)
+})
+
+test('after a compaction or a resume with no flow open the reminder comes where the routing card does', async ($, on) => {
+  const { returns, opensFlow, closesFlow } = await standingSession($, on)
+  expect(await returns('compact')).toBeUndefined()
+  await opensFlow()
+  expect((await returns('compact'))?.join()).toContain(CARD)
+  await closesFlow()
+  for (const source of ['compact', 'resume'] as const) expect(only(await returns(source))).toBe(REMINDER)
+  for (const source of ['startup', 'clear'] as const) expect(await returns(source)).toBeUndefined()
+  expect((await $.classic.SessionStart({ source: 'compact', agent_id: 'w1' })).additionalContext).toBeUndefined()
+})
+
+test('a session loaded twice hears a compaction once', async ($, on) => {
+  const { returns } = await betweenWorks($, on)
+  await start($)
+  expect(await returns('compact')).toHaveLength(1)
+})
+
+test('the fourth edit of a message brings the reminder beside its result, once', async ($, on) => {
+  const { says, edits, calls } = await betweenWorks($, on)
+  expect(reminded(await edits(6))).toEqual([4])
+  await says()
+  expect(reminded(await edits(3))).toEqual([])
+  expect(only(await calls('NotebookEdit', { notebook_path: '/work/shop/a.ipynb', new_source: 'x' }))).toBe(REMINDER)
+  await says()
+  await edits(2)
+  await calls('Write', { file_path: '/work/shop/b.ts', content: 'x' })
+  const { result, context } = await $.tool.call({ tool: 'Write', tool_use_id: 'toolu_2', file_path: '/work/shop/c.ts', content: 'x' })
+  expect(result as unknown).toBe('ok')
+  expect(only(context)).toBe(REMINDER)
+})
+
+test('the first worker of a message brings the reminder, and a launch that is refused does not', async ($, on) => {
+  const { world, says, explores, edits } = await betweenWorks($, on)
+  world.answer = { deny: 'no' }
+  expect(await explores()).toBeUndefined()
+  world.answer = { result: 'ok' }
+  expect(only(await explores())).toBe(REMINDER)
+  expect(await explores()).toBeUndefined()
+  expect(reminded(await edits(5))).toEqual([])
+  await says()
+  expect(only(await explores())).toBe(REMINDER)
+})
+
+test('a savvy worker launched with no plan opens no flow of its own: the next message has its reminder too', async ($, on) => {
+  const { says, explores, edits } = await betweenWorks($, on)
+  expect(only(await explores({ subagent_type: 'savvy-flow:savvy-light' }))).toBe(REMINDER)
+  expect((await standingBar($)).alt).toMatch(/^Savvy on · closed \d\d:\d\d: Backups$/)
+  await says()
+  expect(reminded(await edits(4))).toEqual([4])
+})
+
+test('closing the flow once more, reporting late or clearing the list leaves the bar on the last one', async ($, on) => {
+  const { opensFlow, closesFlow } = await standingSession($, on)
+  await opensFlow()
+  await closesFlow()
+  await closesFlow()
+  await send($, { done: 1, total: 1 })
+  await send($, { clearFinished: true })
+  expect((await standingBar($)).alt).toMatch(/^Savvy on · closed \d\d:\d\d: Backups$/)
+})
+
+test("a worker's own calls, other folders, failed edits, commands and reading never count", async ($, on) => {
+  const { world, edits, calls, explores } = await betweenWorks($, on)
+  expect(reminded(await edits(5, { agentId: 'w1' }))).toEqual([])
+  expect(await explores({ agentId: 'w1' })).toBeUndefined()
+  expect(reminded(await edits(5, { file_path: '/work/shop-notes/a.md' }))).toEqual([])
+  world.answer = { result: 'no such text', isError: true }
+  expect(reminded(await edits(5))).toEqual([])
+  world.answer = { result: 'ok' }
+  for (let i = 0; i < 5; i++) {
+    expect(await calls('Bash', { command: 'npm test' })).toBeUndefined()
+    expect(await calls('Read', { file_path: EDITED })).toBeUndefined()
+  }
+  expect(reminded(await edits(4))).toEqual([4])
+})
+
+test('with a flow open nothing counts, not even once it is closed', async ($, on) => {
+  const { edits, explores, opensFlow, closesFlow } = await betweenWorks($, on)
+  await opensFlow('Release')
+  expect(reminded(await edits(6))).toEqual([])
+  expect(await explores()).toBeUndefined()
+  await closesFlow()
+  expect(reminded(await edits(4))).toEqual([4])
+})
+
+test('one message has one reminder: none at its edits after the one it came with, or after a compaction meanwhile', async ($, on) => {
+  const { says, edits, explores, returns, opensFlow, closesFlow } = await betweenWorks($, on)
+  await opensFlow('Release')
+  await closesFlow()
+  expect(only(await says())).toBe(REMINDER)
+  expect(reminded(await edits(5))).toEqual([])
+  await says()
+  await returns('compact')
+  expect(reminded([...await edits(5), await explores()])).toEqual([])
+  await says()
+  expect(only(await explores())).toBe(REMINDER)
+  // Between two messages it goes with the next one.
+  await $.turn.complete({ turnId: 'main', reason: 'completed', answer: 'Done.', messages: [] } as unknown as Parameters<Engine['turn']['complete']>[0])
+  await returns('compact')
+  await says()
+  expect(reminded(await edits(5))).toEqual([])
+})
+
+test('a session that never opened a flow has no reminder, whatever it does', async ($, on) => {
+  const { says, edits, explores, returns } = await standingSession($, on)
+  expect([await says(), await says(), ...await edits(5), await explores(), await returns('compact'), await returns('resume')]).toEqual(Array(10).fill(undefined))
+})
+
+test('standing false alone ends the reminders and leaves the closed flow as it is; a new flow turns them on again', async ($, on) => {
+  const { state, says, edits, explores, returns, opensFlow, closesFlow } = await standingSession($, on)
+  await opensFlow()
+  await closesFlow()
+  const [flow, course] = [state.flow(), state.valueOf('course')]
+  const { result } = await send($, { standing: false })
+  expect(String(result)).toMatch(/^ok: Done\nbudget: /)
+  expect([state.flow(), state.valueOf('course')]).toEqual([flow, course])
+  expect([await says(), ...await edits(5), await explores(), await returns('compact')]).toEqual(Array(8).fill(undefined))
+  expect((await standingBar($)).alt).toBe('Backups: Done, 100%')
+  await opensFlow('Release')
+  await closesFlow()
+  expect(only(await says())).toBe(REMINDER)
+})
+
+test('standing false with a flow open leaves it open, and its later calls do not turn savvy flow on again', async ($, on) => {
+  const { state, says, opensFlow, closesFlow } = await standingSession($, on)
+  await opensFlow()
+  await send($, { standing: false })
+  expect(state.flow()).toMatchObject({ title: 'Backups', isFinished: false })
+  await send($, { done: 1 })
+  await closesFlow()
+  expect(state.valueOf('standing')).toBe(false)
+  expect(await says()).toBeUndefined()
+})
+
+test('standing true alone turns it on and opens no flow', async ($, on) => {
+  const { state, explores } = await standingSession($, on)
+  await send($, { standing: true })
+  expect(state.flow() ?? null).toBeNull()
+  expect((await standingBar($)).alt).toBe('Savvy on · no work open')
+  expect(only(await explores())).toBe(REMINDER)
+})
+
+test("a worker's call says nothing of the session's savvy flow", async ($, on) => {
+  const { state, opensFlow } = await standingSession($, on)
+  await opensFlow()
+  await send($, { standing: false, agentId: 'w1' })
+  expect(state.valueOf('standing')).toBe(true)
+})
+
+test('a state of an older version with a named flow closed is on: its bar, and the reminder at the work that follows', async ($, on) => {
+  const { state, says, edits } = await standingSession($, on, { [FLOW]: flowOf({ title: 'Backups', isFinished: true, phase: 'close' }), course: { rounds: [], finishedAt: 5 } })
+  expect(state.valueOf('standing')).toBe(true)
+  expect((await standingBar($)).alt).toMatch(/^Savvy on · closed \d\d:\d\d: Backups$/)
+  await says()
+  expect(reminded(await edits(4))).toEqual([4])
+})
+
+const CLOSED_AND_OFF: Record<string, Record<string, unknown>> = {
+  'a flow with no name closed by an older version': { [FLOW]: flowOf({ title: 'savvy-flow', isFinished: true, phase: 'close' }) },
+  'a named flow closed after the user said to stop': { [FLOW]: flowOf({ isFinished: true, phase: 'close' }), standing: false },
+}
+for (const [name, before] of Object.entries(CLOSED_AND_OFF)) test(`${name} leaves savvy flow off`, async ($, on) => {
+  const { state, says, edits } = await standingSession($, on, before)
+  expect(state.flow()).toBeNull()
+  expect([await says(), ...await edits(5)]).toEqual(Array(6).fill(undefined))
+  expect((await standingBar($)).alt).toBeUndefined()
+})
+
+test("an older version's open flow turns savvy flow on, and its close is followed by the reminder", async ($, on) => {
+  const { state, says, closesFlow } = await standingSession($, on, { [FLOW]: flowOf() })
+  expect(state.valueOf('standing')).toBe(true)
+  await closesFlow()
+  expect(only(await says())).toBe(REMINDER)
+})
+
+test('whether savvy flow is on is kept with the conversation, so that a resume in a new process finds it', async ($, on) => {
+  const kept: unknown[] = []
+  on('state.set', { plugin: 'savvy-progress', key: 'standing' }, ($, e, next) => {
+    kept.push([e.value, e.lasts])
+    return next(e)
+  })
+  const { opensFlow } = await standingSession($, on)
+  await opensFlow()
+  await send($, { standing: false })
+  expect(kept).toEqual([[true, 'transcript'], [false, 'transcript']])
+})
+
+test('resumed in a new process, only that savvy flow is on comes back: the reminder and the bar go by it', async ($, on) => {
+  const { returns, says, explores } = await standingSession($, on, { standing: true })
+  expect((await standingBar($)).alt).toBe('Savvy on · no work open')
+  expect(only(await returns('resume'))).toBe(REMINDER)
+  // It was read with the message that comes next.
+  await says()
+  expect(await explores()).toBeUndefined()
+})
+
+test('a fault of the reminder breaks no message, no call and no compaction', async ($, on) => {
+  let isBroken = false
+  on('state.get', { plugin: 'savvy-progress', key: 'reminders' }, ($, e, next) => {
+    if (isBroken) throw new Error('no state')
+    return next(e)
+  })
+  const { says, edits, explores, returns, opensFlow, closesFlow } = await standingSession($, on)
+  await opensFlow()
+  await closesFlow()
+  isBroken = true
+  expect(await says()).toBeUndefined()
+  expect(await edits(1)).toEqual([undefined])
+  expect(await explores()).toBeUndefined()
+  expect(await returns('compact')).toBeUndefined()
+})
+
+test('with savvy flow on and the flow closed the bar is one quiet line, cut from its end', { options: { theme: 'christmas' } }, async ($, on) => {
+  const { opensFlow, closesFlow } = await standingSession($, on)
+  await opensFlow('Backups & restores')
+  expect((await standingBar($)).alt).toBe('Backups & restores: Tasks 0/1, 0%')
+  await closesFlow()
+  const { alt, source } = await standingBar($)
+  expect(alt).toMatch(/^Savvy on · closed \d\d:\d\d: Backups & restores$/)
+  expect(source.match(/<text/g)).toHaveLength(1)
+  expect(source).toContain('class="m"')
+  expect(source).toContain(': Backups &amp; restores</text>')
+  // No figure, no sparkle, no bar.
+  expect(source).not.toMatch(/<rect|<circle|animation|dusk/)
+  expect((await standingBar($, { bodyColumns: 34 })).source).toMatch(/>Savvy on · closed \d\d:\d\d: B[^<]*…<\/text>/)
+  expect((await standingBar($, {}, 'terminal')).tree).toMatch(/Savvy on · closed \d\d:\d\d: Backups & restores/)
+  expect((await standingBar($, { hasSurvey: true })).alt).toBeUndefined()
+})
+
+test('the bar and the reminder speak the panel language', { options: { language: 'it' } }, async ($, on) => {
+  const { says, opensFlow, closesFlow } = await standingSession($, on)
+  await opensFlow('Copie')
+  await closesFlow()
+  expect((await standingBar($)).alt).toMatch(/^Savvy acceso · chiuso alle \d\d:\d\d: Copie$/)
+  expect((await says())?.[0]).toContain('savvy flow è acceso in questa sessione')
+})
+
+test('the bar put away stays away until a flow opens', async ($, on) => {
+  const { says, opensFlow, closesFlow } = await standingSession($, on)
+  await opensFlow()
+  await closesFlow()
+  await says()
+  await putsBarAway($)
+  expect((await standingBar($)).alt).toBeUndefined()
+  // The close said once more is no new one, and brings no bar back.
+  expect((await send($, { finished: true })).result).toMatch(/^ok: Done\n/)
+  expect((await standingBar($)).alt).toBeUndefined()
+  expect(await says()).toBeUndefined()
+  await opensFlow('Release')
+  await closesFlow()
+  expect((await standingBar($)).alt).toMatch(/: Release$/)
+})
+
+test("putting the quiet line away hides the line alone: the panel's header keeps the last flow", { options: { theme: 'classic' } }, async ($, on) => {
+  const { state, clock, opensFlow, closesFlow } = await standingSession($, on)
+  await opensFlow()
+  await closesFlow()
+  await putsBarAway($)
+  await clock.advance(1000)
+  expect((await standingBar($)).alt).toBeUndefined()
+  expect(state.flow()).toMatchObject({ title: 'Backups', isFinished: true })
+  expect(wordsOf((await headerOf($)).source)[1]).toMatch(/^last: Backups, closed/)
+  // Put away it stays, also once savvy flow is off.
+  await send($, { standing: false })
+  expect((await standingBar($)).alt).toBeUndefined()
+})
+
+const OPENS_NO_WORK: Record<string, Record<string, unknown>> = {
+  'a round alone': { round: 'Areas' }, 'the close said again': { finished: true }, 'the close said again with its title': { title: 'Backups', finished: true },
+  'a late count': { done: 1, total: 1 }, 'a clean list': { clearFinished: true },
+}
+for (const [name, input] of Object.entries(OPENS_NO_WORK)) test(`after a close ${name} leaves the flow and its course as they were`, async ($, on) => {
+  const { state, clock, closesFlow } = await standingSession($, on)
+  await send($, { title: 'Backups', round: 'Forms', tasks: [{ title: 'build', tier: 'light' }] })
+  await closesFlow()
+  const [flow, course] = [state.flow(), state.valueOf('course')]
+  expect(course).toMatchObject({ rounds: [{ name: 'Forms' }], finishedAt: 10_000 })
+  await clock.advance(60_000)
+  await send($, input)
+  expect([state.flow(), state.valueOf('course')]).toEqual([flow, course])
+})
+
+test('a round with work after a close opens a flow, with a course of its own', async ($, on) => {
+  const { state, opensFlow, closesFlow } = await standingSession($, on)
+  await opensFlow()
+  await closesFlow()
+  await send($, { round: 'Areas', tasks: [{ title: 'draw', tier: 'light' }] })
+  expect(state.flow()?.isFinished).toBe(false)
+  expect((state.valueOf('course') as FlowCourse).rounds.at(-1)).toMatchObject({ name: 'Areas' })
+  expect(state.valueOf('course')).not.toHaveProperty('finishedAt')
+})
+
+test('a stop that lands during another call stands', async ($, on) => {
+  // The stop lands right after the call has read whether savvy flow is on for the nth time.
+  let readsLeft = 0
+  let stops = (): void => undefined
+  on('state.get', { plugin: 'savvy-progress', key: 'standing' }, async ($, e, next) => {
+    const held = await next(e)
+    if (readsLeft > 0 && --readsLeft === 0) stops()
+    return held
+  })
+  const { state, opensFlow } = await standingSession($, on)
+  await opensFlow()
+  let landed = 0
+  stops = () => {
+    landed++
+    state.seed('standing', false)
+  }
+  for (let nth = 1; nth <= 6; nth++) {
+    state.seed('standing', true)
+    readsLeft = nth
+    const before = landed
+    await send($, { done: 1 })
+    readsLeft = 0
+    expect(state.valueOf('standing')).toBe(landed === before)
+  }
+  expect(landed).toBeGreaterThan(0)
+})
+
+test('putting the bar away does not close the flow: no reminder and no line until it is closed', async ($, on) => {
+  const { says, edits, explores, returns, opensFlow, closesFlow } = await standingSession($, on)
+  await opensFlow()
+  await putsBarAway($)
+  expect((await standingBar($)).alt).toBeUndefined()
+  expect([await says(), ...await edits(5), await explores(), await returns('compact')]).toEqual(Array(8).fill(undefined))
+  // The bar comes back with the flow's next call, as it does with savvy flow off, and can be put away again.
+  await send($, { done: 1, phase: 'review' })
+  expect((await standingBar($)).alt).toContain('Review')
+  await putsBarAway($)
+  await says()
+  expect(reminded(await edits(5))).toEqual([])
+  await closesFlow()
+  expect((await standingBar($)).alt).toMatch(/^Savvy on · closed \d\d:\d\d: Backups$/)
+  expect(only(await says())).toBe(REMINDER)
+})
+
+test('a flow whose bar was put away is the same one when its title is sent again: standing false still holds', async ($, on) => {
+  const { state, opensFlow } = await standingSession($, on)
+  await opensFlow()
+  await send($, { standing: false })
+  await putsBarAway($)
+  await opensFlow()
+  expect(state.valueOf('standing')).toBe(false)
+})
+
+test('a reminder given between two messages is the one of the next, a close before it included', async ($, on) => {
+  const { says, edits, returns, opensFlow, closesFlow } = await standingSession($, on)
+  const endsTurn = () => $.turn.complete({ turnId: 'main', reason: 'completed', answer: 'Done.', messages: [] } as unknown as Parameters<Engine['turn']['complete']>[0])
+  await says()
+  await opensFlow()
+  await closesFlow()
+  await endsTurn()
+  expect(only(await returns('compact'))).toBe(REMINDER)
+  expect([await says(), ...await edits(5), await says()]).toEqual(Array(7).fill(undefined))
+  // Another flow closed after it was given has its own.
+  await endsTurn()
+  await returns('compact')
+  await opensFlow('Release')
+  await closesFlow()
+  expect(only(await says())).toBe(REMINDER)
+})
+
+test('a reload keeps the closed flow in the bar while savvy flow is on', async ($, on) => {
+  const { opensFlow, closesFlow } = await standingSession($, on)
+  await opensFlow()
+  await closesFlow()
+  await start($)
+  expect((await standingBar($)).alt).toMatch(/: Backups$/)
+})
+
+test("the panel's header says it in two lines, over the closed flow's figures and runs", { options: { theme: 'classic' } }, async ($, on) => {
+  const { state, clock, opensFlow, closesFlow } = await standingSession($, on)
+  await opensFlow()
+  state.seed(AGENTS, [run('w1', { description: 'build', status: 'done', endedAt: 9000 })])
+  await clock.advance(1000)
+  const open = await headerOf($)
+  expect(wordsOf(open.source)[0]).toBe('Backups')
+  await closesFlow()
+  await clock.advance(1000)
+  const closed = await headerOf($)
+  const [first, second] = wordsOf(closed.source)
+  expect(first).toBe('Savvy on · the next work opens a new flow')
+  expect(second).toMatch(/^last: Backups, closed \d\d:\d\d$/)
+  // The figures begin under the two lines, and the drawing makes room for them.
+  const tileAt = (source: string): number => Number(/class="tile" x="0" y="([\d.]+)"/.exec(source)?.[1])
+  expect([tileAt(open.source), tileAt(closed.source)]).toEqual([28, 44])
+  expect(closed.height - open.height).toBe(16)
+  const { rows, terminal } = await panelOf($)
+  expect(rows.some(source => source.includes('>build<'))).toBe(true)
+  expect(terminal).toContain('Savvy on · the next work opens a new flow')
+  expect(terminal).toContain('last: Backups, closed')
+})
+
+test("a long title is cut before its time in the panel's header", { options: { theme: 'classic' } }, async ($, on) => {
+  const { clock, opensFlow, closesFlow } = await standingSession($, on)
+  await opensFlow('The nightly backups of the shop and of its three warehouses')
+  await closesFlow()
+  await clock.advance(1000)
+  expect(wordsOf((await headerOf($, 30)).source)[1]).toMatch(/^last: The nightly.*…, closed \d\d:\d\d$/)
+})
+
+test('with savvy flow off the header of a closed flow is as it was', { options: { theme: 'classic' } }, async ($, on) => {
+  const { clock, opensFlow, closesFlow } = await standingSession($, on)
+  await opensFlow()
+  await closesFlow()
+  await send($, { standing: false })
+  await clock.advance(1000)
+  const { source, height } = await headerOf($)
+  expect(source).not.toContain('Savvy')
+  expect(height).toBe(60)
+})
+
+test('the standing field costs every session little', async ($, on) => {
+  const { registered } = engine(on, { infos: [] })
+  await start($)
+  const { standing } = (registered.find(t => t.name === 'progress')?.inputSchema as { properties: Record<string, { type: string; description: string }> }).properties
+  expect(standing?.type).toBe('boolean')
+  expect(standing?.description).toContain('False when the user says to stop')
+  expect(standing?.description.length).toBeLessThanOrEqual(80)
 })

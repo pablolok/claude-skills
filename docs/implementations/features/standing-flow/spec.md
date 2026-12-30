@@ -23,20 +23,51 @@ A real project, 2026-12-30, savvy-flow 2.13.0 and savvy-progress 1.45.0, times l
 - Section 6 closes a flow and says nothing about the work that comes after it.
 - Nothing in the panel notices work done with no flow open. A rule kept only in the text is lost most easily after a long pause or a compaction.
 
-## What to change
+## Measured
 
-| Part | What it delivers |
+On 2026-12-30, over 99 past sessions that used the panel (counts only, copies of a session taken once). After a flow was closed the owner wrote 1306
+messages:
+
+| What the message led to | Messages |
 |---|---|
-| **P1** The rule | The description and the skill say that one request holds for the session: "never on your own initiative" is about the first time only. Section 6 says that the next piece of work opens a new flow by itself. The first `progress` call carries title, entry and tasks together, and "it is on" is said only after its answer |
-| **P2** The reminder | savvy-progress remembers that the session asked for the flow, also after a compaction, and tells the orchestrator once when work goes on for a while with no flow open |
+| a new flow | 204 |
+| an answer, or up to 3 commands | 501 |
+| 4 commands or more, no edit | 314 |
+| 1 to 3 edits, no worker | 167 |
+| **4 edits or more, or a worker launched, and no flow** | **120**, in 18 of the 30 sessions that had closed one |
 
-Left out of a flow, as today: a quick question, a single command, steps in the owner's browser, a release already prepared.
+The last row is the work that should have had a flow. So the sign is the edits and the workers, not the commands: a study, a release or a question runs
+many commands too.
 
-## Open points
+## The design
 
-- What counts as work with no flow for P2. A first idea: a number of commands or edits by the main session since the last flow closed. The number is to be
-  measured on real sessions, so that a short answer never triggers it.
-- Whether the owner may also want it on in every new chat of a project. Not asked for: today's request is for the chat where it was said.
+Approved by the owner on 2026-12-30.
+
+| Part | State | What it delivers |
+|---|---|---|
+| **P1** The rule | 🔎 — published on 2026-12-30 (savvy-progress 1.47.0, savvy-flow 2.15.0), to see in a real session | One request holds for the session, until the owner says to stop. "Never on your own initiative" is about the first time only. Each later piece of work opens a flow by itself: the first `progress` call carries title and entry, before the first command, and the tasks follow once they are planned (they cannot be known before a look at the code); "it is on" is said only after its answer |
+| **P2** The memory and the reminder | 🔎 — built on 2026-12-30 (2400 tests) and tried in a live conversation, published on 2026-12-30 (savvy-progress 1.47.0, savvy-flow 2.15.0), to see in a real session | The panel remembers that the session uses savvy flow, from its first plan, also after a compaction or a resume, and reminds the orchestrator as below |
+| **P3** What the owner sees | 🔎 — built on 2026-12-30, seen in pictures, published on 2026-12-30 (savvy-progress 1.47.0, savvy-flow 2.15.0), to see in the real panel | With no flow open the panel says that savvy flow is still on and shows the last one as closed, not as the work under way |
+
+**The reminder**, one line of about 60 tokens, with no flow open and savvy flow on:
+- with the first message of the owner after a flow is closed, and after a compaction or a resume: before the work starts;
+- at the fourth edit, or at the first worker launched, that one message leads to: once for a message. On the sessions measured, 120 times in all, and never
+  for an answer or a few commands.
+
+It refuses nothing and stops nothing. Given between two messages, it counts for the next one, so that two never come for one message.
+
+**Tried live** on 2026-12-30, one conversation of nine messages: the reminder came with the first message after a close, at the fourth file of a message, after
+a resume in a new process and after a compaction; it did not come with the second message, with three files, or after the stop.
+
+**Known limits.** After a resume in a new process the panel no longer knows whether a flow was open: the words cover work still under way too. ✕ on the bar of an
+open flow does not close it: no reminder comes until it is closed or another opens.
+
+**Stopping.** The owner says it in words; the orchestrator tells the panel with `progress({ standing: false })`, and the reminders end. Asking for savvy flow again, or a new
+plan, turns it on again.
+
+**Left out of a flow**, as today: a quick question, a single command, a mend of a few lines, steps in the owner's browser, a release already prepared.
+
+**Only the chat where it was asked for.** A new chat starts without it, as today. For a project that always wants it, its own instructions can say so.
 
 ## Acceptance
 

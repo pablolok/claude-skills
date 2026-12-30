@@ -14,7 +14,7 @@ claude plugin install savvy-flow@pablolok-skills --scope user
 ```
 
 Restart the session afterwards. Inside it the skill is `/savvy-flow:savvy-flow` (the user names it, or asks for savvy flow and Claude invokes it;
-never on Claude's own initiative), the agents `savvy-flow:savvy-light` … `savvy-flow:savvy-fable` and the tester, `savvy-flow:savvy-tester`. The agents come with the
+never on Claude's own initiative; asked for once, it holds for the session's later work until the user says stop), the agents `savvy-flow:savvy-light` … `savvy-flow:savvy-fable` and the tester, `savvy-flow:savvy-tester`. The agents come with the
 plugin (its `agents/` folder): a managed copy under `.claude/skills/savvy-flow/` carries the skill alone.
 
 ## What it holds

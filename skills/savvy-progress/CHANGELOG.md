@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.47.0] - 2026-12-30
+- Savvy flow asked for once stays on for the session: the panel remembers it, also after a compaction or a resume, reminds the orchestrator to open a flow for new work, and says in the bar and the header that savvy is on with the last flow closed; progress takes standing: false to stop.
+
+
 ## [1.46.0] - 2026-12-30
 - A tester tries a finished task before the report goes through: started by the panel, its defects go back to the worker, up to three rounds. It is drawn beside its worker, with their letters. A worker silent for 20 minutes turns amber and the orchestrator is told once.
 

@@ -265,6 +265,13 @@ the mod needs.
   with a card of at most eight lines: which tier takes what, and the Codex intensity that matches each
   Claude tier, to share by budget headroom when the user asked to balance the families. The same card is added to the main session's context after
   a compaction or a resume (`classic.SessionStart`), while a plan is open.
+- **Savvy flow stays on**: once a flow has been opened, the panel remembers that the session uses savvy flow, also over a
+  compaction, a resume and a reload; a `/clear` starts without it. With no flow open, the bar says `Savvy on`
+  with the last flow and when it closed, and the panel's header says that the next work opens a new one. The orchestrator is
+  reminded of it in one line that the user does not see: with the user's first message after a flow closes, after a
+  compaction or a resume, and at the fourth edit of the project's files, or the first worker launched, that one message
+  leads to, once for a message. The reminder refuses and delays nothing. `progress` with `standing: false` ends it, when
+  the user asks to stop; a new flow, or `standing: true`, turns it on again.
 - **Each tier's record**: every task that ends leaves a sample in the plugin's store, one for all the sessions and projects on
   the machine: its tier, model, time, cost, rounds and size, with no title, path or project name. The last twenty of a
   tier are kept. On the model the tier used last they give its finished tasks, the share of them finished in one round (a
@@ -362,7 +369,7 @@ the mod needs.
   since, or held by the picker), the panel draws the live values instead, and a run starting or ending redraws it.
 - **Housekeeping**: every few seconds while a run is shown as running, the mod checks it against the engine's own list
   of agent loops, so a worker that was killed, or lost to a reload or a resume, ends as failed instead of running
-  forever. A flow already finished when a session starts or the mod reloads leaves no bar; ✕ dismisses one by hand.
+  forever. A flow already finished when a session starts or the mod reloads leaves no bar, unless savvy flow is on; ✕ dismisses one by hand.
 
 ## Tools it adds
 
@@ -592,6 +599,7 @@ payload and timing are unconfirmed, and that transition order is a tested race s
 | `hooks/sketch.ts` | What the drawings share: shapes, measured text, the two layers, the entrance. |
 | `hooks/size.ts` | The sizes: how a planned task, an entry's field and a phase's name give one. |
 | `hooks/silence.ts` | What a sign of life is, when a worker is still, the message to the main session and the `workers:` line; its tests are in `silence.test.ts`. |
+| `hooks/standing.ts` | Whether the session uses savvy flow, when the orchestrator is reminded to open a flow, and the words of both; its tests are in `standing.test.ts`. |
 | `hooks/changes.ts` | Whether a worker may have changed something, which the tester goes by; its tests are in `changes.test.ts`. |
 | `hooks/tester.ts` | The tester's rules: how its answer and the key are read, what a hand-in does, and the words; its tests are in `tester.test.ts`. |
 | `hooks/tester-run.ts` | The wait for a tester, from the hand-in to what comes of it; its tests are in `tester-run.test.ts`. |

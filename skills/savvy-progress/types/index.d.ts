@@ -114,6 +114,18 @@ export type Flow = {
   tasks: PlannedTask[]
 }
 
+/** What the reminder to open a flow goes by, with savvy flow on and no flow open. */
+export type Reminders = {
+  /** The project's files edited since the user's last message, counted while no flow is open. */
+  edits: number
+  /** Given with the message under way: there is one for a message at most. */
+  isTold: boolean
+  /** Given between two messages: it counts for the next. */
+  isToldAhead: boolean
+  /** A flow was closed, and no message of the user has come since. */
+  isCloseUntold: boolean
+}
+
 /** Time with at least one worker running, and estimated dollars. */
 export type Spent = { ms: number; usd: number }
 /** Where the counters stood; `codexUsd` is by Codex session. */
@@ -469,6 +481,8 @@ export type PaneView = {
   usage?: UsageReadings
   /** How much of each plan a dollar takes; absent until it is measured, and in a copy an earlier version saved. */
   rates?: PlanRates
+  /** Savvy flow is on and no flow is open; absent otherwise. */
+  isStanding?: true
   /** Only while something is open. */
   opened?: { what: Opened; data: OpenedData }
 }
@@ -483,6 +497,13 @@ declare module 'claude-code' {
       /** The store's rates of all sessions, as this one last read or wrote them. */
       planRates: KeptRates
       flow: Flow | null
+      /** Whether the session uses savvy flow; null until something says so. Kept with the conversation, so that a resume finds it. */
+      standing: boolean | null
+      reminders: Reminders
+      /** The user put away the bar with no flow open. */
+      isBarHidden: boolean
+      /** The flow whose bar the user put away while it was open: it is, until it is closed or another opens. */
+      putAway: Flow | null
       agents: AgentRun[]
       /** What resumed workers did before, oldest first; no gate, estimate or running count reads it. */
       past: PastRun[]

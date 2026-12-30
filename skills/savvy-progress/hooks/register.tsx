@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
-import type { AgentInfo, CommandRunInput, EngineInterface, Register, SessionMessage, SessionRateLimit } from 'claude-code'
+import type { AgentInfo, CommandRunInput, EngineInterface, Register, SessionMessage, SessionRateLimit, ToolCallResult } from 'claude-code'
 
-import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, EntryLog, EntryPanel, Flow, FlowCourse, KeptRates, Lead, LedgerReading, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PhasePress, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanRates, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RecordedTask, Runs, Size, TesterAnswer, TesterRun, Trail, TrialOutcome, UsageReadings, WindowHistory, RunStep } from '../types'
+import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, EntryLog, EntryPanel, Flow, FlowCourse, KeptRates, Lead, LedgerReading, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PhasePress, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanRates, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RecordedTask, Reminders, Runs, Size, TesterAnswer, TesterRun, Trail, TrialOutcome, UsageReadings, WindowHistory, RunStep } from '../types'
 import { boardOf, circuit, isDrawable } from './circuit'
 import { CARD_WORDS, workerCard } from './card'
 import type { WorkerCard } from './card'
@@ -39,6 +39,8 @@ import type { EntryReading } from './spent'
 import { isSilent, isTold, noticeOf, silenceOf, STILL_AFTER_MS, withCodexSigns, withoutNotices, withSign, workersLine } from './silence'
 import type { StillWorker } from './silence'
 import { sizeFrom } from './size'
+import { afterMessage, afterProgress, afterRefusal, afterReturn, afterWork, barLine, closedFlowOf, flowAfterUntitled, headerLines, isInFolder, isStanding, isUserMessage, isWorkOpen, NOTHING_TOLD, STANDING_WORDS, standingSaid, staysClosed, UNNAMED_FLOW } from './standing'
+import type { ReminderStep } from './standing'
 import { recordStep } from './step-log'
 import { CLAY, INK, codexBadge, codexBody, crabBody, pixels, stamp, testerCostume, TESTER_FIGURE, withBody } from './sprite'
 import type { Costume, Fill } from './sprite'
@@ -55,6 +57,10 @@ import type { Zone } from './zones'
 export { textWidth } from './text'
 
 const flow = atom({ plugin: 'savvy-progress', key: 'flow' } as const, null)
+const standing = atom({ plugin: 'savvy-progress', key: 'standing' } as const, null)
+const reminders = atom({ plugin: 'savvy-progress', key: 'reminders' } as const, NOTHING_TOLD)
+const isBarHidden = atom({ plugin: 'savvy-progress', key: 'isBarHidden' } as const, false)
+const putAway = atom({ plugin: 'savvy-progress', key: 'putAway' } as const, null)
 const agents = atom({ plugin: 'savvy-progress', key: 'agents' } as const, [])
 const trails = atom({ plugin: 'savvy-progress', key: 'trails' } as const, {})
 const runs = atom({ plugin: 'savvy-progress', key: 'runs' } as const, {})
@@ -114,6 +120,7 @@ type ProgressInput = {
   clearFinished?: boolean
   round?: unknown
   entry?: unknown
+  standing?: unknown
 }
 
 // ---------------------------------------------------------------------------
@@ -130,6 +137,7 @@ const LANG_NAME: Record<Lang, string> = { en: 'English', it: 'Italiano' }
 // Dates and times written in the panel's language, whatever the system locale.
 const LOCALE: Record<Lang, string> = { en: 'en-GB', it: 'it-IT' }
 const LANG_OPTION = 'savvy-progress.language'
+const clockTime = (time: number): string => new Date(time).toLocaleTimeString(LOCALE[lang], { hour: '2-digit', minute: '2-digit', hour12: false })
 
 // The 5-hour cap as the user chose it: written out, or as a symbol where the full words do not fit.
 type CapLabels = Readonly<Record<FiveHourCap, { readonly full: string; readonly short: string }>>
@@ -634,13 +642,20 @@ const ratesShown = (kept: KeptRates, at: number): Pick<PaneView, 'rates'> => {
   return Object.keys(rates).length ? { rates } : {}
 }
 
+// Savvy flow is on and no flow is open; ✕ on the bar of an open one does not close it.
+async function isBetweenFlows($: EngineInterface): Promise<boolean> {
+  const f = await read($, flow)
+  return !isWorkOpen(f) && !(await read($, putAway)) && isStanding(await read($, standing), f)
+}
+const standingShown = async ($: EngineInterface): Promise<Pick<PaneView, 'isStanding'>> => (await isBetweenFlows($) ? { isStanding: true } : {})
+
 async function showPanel($: EngineInterface, isForced = false, isCurrent: () => boolean = () => true): Promise<void> {
   const since = await read($, picking)
   if (!isForced && since && (await $.clock.now()) - since < PICK_HOLD_MS) return
   const { cacheReadAt: _, statusMtimes: __, claudeCacheReadAt: ___, ...usage } = await read($, usageReadings)
   const rows = { agents: await read($, agents), past: await read($, past) }
   const what = await read($, opened)
-  const view: PaneView = { flow: await read($, flow), ...rows, plan: await read($, lastPlan), course: await read($, course), lead: await read($, leadModel), now: hasPlans(usage) ? await $.clock.now() : await read($, now), models: shownModels(await read($, models)), usage,
+  const view: PaneView = { flow: await read($, flow), ...await standingShown($), ...rows, plan: await read($, lastPlan), course: await read($, course), lead: await read($, leadModel), now: hasPlans(usage) ? await $.clock.now() : await read($, now), models: shownModels(await read($, models)), usage,
     ...ratesShown(await read($, planRates), await $.clock.now()),
     ...(what ? { opened: { what, data: await openedData($, what, [...rows.past, ...rows.agents]) } } : {}) }
   const last = await read($, shown)
@@ -652,7 +667,7 @@ const dressOf = (): Dress | undefined => (theme === 'classic' ? undefined : DRES
 const accent = (): string => dressOf()?.accent ?? ACCENT
 
 const blank = (): Flow => ({
-  title: 'savvy-flow',
+  title: UNNAMED_FLOW,
   total: 0,
   done: 0,
   running: 0,
@@ -757,6 +772,12 @@ const CELL = 3
 
 const clip = (s: string, max: number): string => (s.length > max ? s.slice(0, Math.max(1, max - 1)) + '…' : s)
 
+// About 8 CSS px per reported column: the width the row is drawn at. The
+// guess can run wider than the slot, so the Svg takes no size of its own:
+// its box shrinks to what the count and the dismiss leave, and the drawing
+// scales down to it by its viewBox.
+const barWidth = (columns: number): number => Math.max(180, Math.min(1600, (columns || 100) * 8 - 96))
+
 const rowSvg = (f: Flow, W: number, active: number): string => {
   // The title takes what it needs, up to 40% of the row; the bar takes the rest.
   const title = fitText(f.title, 13, Math.max(60, W * 0.4))
@@ -825,6 +846,13 @@ ${sparkle ? `.dusk .t1{fill:${sparkle[0]}}.dusk .t3{fill:${sparkle[1]}}` : ''}
 ${crabCss()}${crab(W - CRAB_W + 1, 0, 'other', false, active > 0, 0.8)}
 </svg>`
 }
+
+// Savvy flow on with no flow open: a line of words, as quiet as the percent of the bar it takes the place of.
+const STANDING_SIZE = 12.5
+const standingRowSvg = (line: string, W: number): string => `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+<style>.m{fill:#8a8a8a}@media (prefers-color-scheme: dark){.m{fill:#9a9a9a}}</style>
+<text class="m" x="0" y="${H / 2 + 4.5}" font-family="${FONT}" font-size="${STANDING_SIZE}">${xml(fitText(line, STANDING_SIZE, W))}</text>
+</svg>`
 
 const barText = (f: Flow, width: number, active: number): string => {
   const filled = Math.round(width * ratio(f, active))
@@ -2048,7 +2076,18 @@ const headerCosts = (W: number, t: ReturnType<typeof totals>, rates: PlanRates =
   return widest <= metricWidth(W) - PLAN_TEXT_INSET * 2 ? shared : alone
 }
 
-const headerSvg = (W: number, title: string, t: ReturnType<typeof totals>, costs: HeaderCosts, at: number, usage: UsageReadings): string => {
+const STANDING_LINE_H = 18
+const STANDING_HEADER_SIZE = 12
+const NO_LINES_SAID: readonly string[] = []
+
+// With savvy flow on and no flow open the header has no title: `said` stands there, a line or two.
+const standingText = (W: number, said: readonly string[]): string => said.map((line, i) =>
+  `<text class="${i ? 'm' : 's'}" x="0" y="${14 + i * STANDING_LINE_H}" font-family="${FONT}" font-size="${STANDING_HEADER_SIZE}">${xml(fitText(line, STANDING_HEADER_SIZE, W))}</text>`).join('')
+
+const headerTop = (title: string, said: readonly string[]): number =>
+  title ? 28 : said.length ? said.length * STANDING_LINE_H + 8 : 0
+
+const headerSvg = (W: number, title: string, t: ReturnType<typeof totals>, costs: HeaderCosts, at: number, usage: UsageReadings, said = NO_LINES_SAID): string => {
   const s = tr()
   const dress = dressOf()
   const fitted = fitText(title, 14, dress ? W - 64 : W)
@@ -2056,7 +2095,7 @@ const headerSvg = (W: number, title: string, t: ReturnType<typeof totals>, costs
   const weather = title ? (dress?.weather?.(Math.ceil(textWidth(fitted, 14)) + 12, W - 30, at) ?? '') : ''
   const gap = METRIC_GAP
   const tw = metricWidth(W)
-  const top = title ? 28 : 0
+  const top = headerTop(title, said)
   const metricTile = (i: number, k: string, v: string, second = '', measure?: TextMeasure) => {
     const x = i * (tw + gap)
     return tile(x, top, tw, 56, k, tileValue(x, top + 33, tw, v, true, '', undefined, measure) + (second ? tileValue(x, top + 48, tw, second, false, '', undefined, measure) : ''))
@@ -2074,8 +2113,8 @@ const headerSvg = (W: number, title: string, t: ReturnType<typeof totals>, costs
   }).join('')
   return svg(
     W,
-    headerHeight(title, W, usage),
-    `${weather}${title ? `<text class="t" x="0" y="15" font-family="${FONT}" font-size="14" font-weight="600">${xml(fitted)}</text>` : ''}
+    headerHeight(title, W, usage, said),
+    `${weather}${standingText(W, said)}${title ? `<text class="t" x="0" y="15" font-family="${FONT}" font-size="14" font-weight="600">${xml(fitted)}</text>` : ''}
 ${title ? (dress?.ornament(W) ?? '') : ''}
 ${metricTile(0, costs.label, costs.first, costs.second, costs.measure)}${metricTile(1, s.tokens, `Claude ${knownTokens(t.claude.tokens)}`, relayTokens(t))}${metricTile(2, s.time, fmtTime(t.time))}${plans}`,
   )
@@ -2087,9 +2126,9 @@ const planFamilies = (usage: UsageReadings): PlanRow[] =>
   ([['Claude', usage.claude, CLAY, usage.claudeReadAt, 'claude'], ['Codex', usage.codex, colorOf('codex-sol'), usage.codexReadAt, 'codex']] as PlanRow[])
     .filter(([, plan]) => hasPlan(plan))
 
-const headerHeight = (title: string, W: number, usage: UsageReadings): number => {
+const headerHeight = (title: string, W: number, usage: UsageReadings, said = NO_LINES_SAID): number => {
   const tiles = planFamilies(usage).length
-  return (title ? 88 : 60) + (tiles === 0 ? 0 : 88 * (W < 360 ? tiles : Math.ceil(tiles / 2)))
+  return 60 + headerTop(title, said) + (tiles === 0 ? 0 : 88 * (W < 360 ? tiles : Math.ceil(tiles / 2)))
 }
 
 const skippedSteps = (count: number): string => `${count} ${count === 1 ? tr().skippedOne : tr().skipped}`
@@ -2429,7 +2468,7 @@ const openedOf = (what: Opened, data: OpenedData, view: PaneView, W: number, at:
     if (!isDrawable(tasks)) return null
     const shared = { tasks, runs: circuitRuns(view, at), durations: data.durations, ...(data.ownDurations ? { ownDurations: data.ownDurations } : {}),
       ...(data.sizeDurations ? { sizeDurations: data.sizeDurations } : {}) }
-    const look = { ...figures(), clock: (time: number) => new Date(time).toLocaleTimeString(LOCALE[lang], { hour: '2-digit', minute: '2-digit', hour12: false }),
+    const look = { ...figures(), clock: clockTime,
       day: (time: number) => new Date(time).toLocaleDateString(LOCALE[lang], { weekday: 'short' }) }
     const rows = [...(view.past ?? []), ...view.agents]
     if (what.kind === 'gantt') {
@@ -3274,6 +3313,53 @@ async function recordFinished($: EngineInterface, recorder: Recorder, replaced?:
   return recorder.writing
 }
 
+// ---------------------------------------------------------------------------
+// The reminder to open a flow for the next work, while savvy flow is on. It is worth less than what it comes with: a fault
+// here leaves that as it was.
+
+async function reminderAt($: EngineInterface, stepOf: (held: Reminders, isIdle: boolean) => ReminderStep): Promise<string | undefined> {
+  try {
+    const isIdle = await isBetweenFlows($)
+    const held = await read($, reminders)
+    if (stepOf(held, isIdle).reminders === held) return undefined
+    // Set on every run of the updater, which may run again on a conflict.
+    let isDue = false
+    await update($, reminders, current => {
+      const step = stepOf(current, isIdle)
+      isDue = step.isDue
+      return step.reminders
+    })
+    return isDue ? STANDING_WORDS[lang].reminder : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// The answer of a call that was work, with the reminder beside it when it is due.
+async function withReminder<Answer extends ToolCallResult>($: EngineInterface, answer: Answer, work: 'edit' | 'worker'): Promise<Answer> {
+  const reminder = await reminderAt($, (held, isIdle) => afterWork(held, isIdle, work))
+  return reminder === undefined ? answer : { ...answer, context: [...(answer.context ?? []), reminder] }
+}
+
+// `stepOf` decides from what is kept as it writes: a stop may have landed meanwhile.
+async function setStanding($: EngineInterface, stepOf: (kept: boolean | null) => boolean): Promise<void> {
+  const kept = await read($, standing)
+  if (stepOf(kept) !== kept) await update($, standing, stepOf, { lasts: 'transcript' })
+}
+
+// What a `progress` call says of the session's savvy flow, by itself or by the flow it opens and closes.
+async function followStanding($: EngineInterface, asked: unknown, change: Parameters<typeof standingSaid>[1]): Promise<void> {
+  const said = standingSaid(asked, change)
+  if (said !== undefined) await setStanding($, () => said)
+  if (asked === true || (change.isNew && isWorkOpen(change.after))) await update($, isBarHidden, () => false)
+  if (change.after?.isFinished || isWorkOpen(change.after)) await update($, putAway, () => null)
+  await update($, reminders, held => afterProgress(held, change))
+}
+
+// A call that says only whether savvy flow is on: no flow opens or changes.
+const isStandingAlone = ({ standing: asked, title, total, done, phase, finished, tasks, clearFinished, round, entry }: ProgressInput): boolean =>
+  typeof asked === 'boolean' && [title, total, done, phase, finished, tasks, clearFinished, round, entry].every(value => value === undefined)
+
 export const register: Register = (on, options) => {
   // An observer failure must not turn a later hand-back into a refusal.
   const checkErrors = new Map<string, number>()
@@ -3291,11 +3377,27 @@ export const register: Register = (on, options) => {
   const watcher = backlogWatcher()
   // A notice the session refused (a Stop stands) is tried again, but not at every tick.
   let tellFrom = 0
+  // Lost at a reload, after which a compaction in the middle of a turn counts for the next message.
+  let isMessageUnderWay = false
+  let hearsReturns = false
   on('ui.close', async ($, e, next) => {
     if (e.id === PANE) watcher.cancel()
     return next(e)
   })
   on('session.start', async ($, e, next) => {
+    // The main session read again after a compaction or a resume: the skill's routing rules may be gone from it, the open
+    // plan is not; with none open, neither is what the user asked for. Not beside the other hooks: a session resumed in a
+    // new process has its kept state only from here on, and a hook that starts now still hears that resume.
+    if (!hearsReturns) {
+      hearsReturns = true
+      on('classic.SessionStart', async ($, e, next) => {
+        const result = await next(e)
+        if (e.agent_id || (e.source !== 'compact' && e.source !== 'resume')) return result
+        const said = routingCard(await read($, flow))
+          ?? await reminderAt($, (held, isIdle) => afterReturn(held, isIdle, e.source === 'compact' && isMessageUnderWay))
+        return said ? { ...result, additionalContext: [...(result.additionalContext ?? []), said] } : result
+      })
+    }
     const started = await next(e)
     try {
       const stored = runsFrom((await $.store.get('runs', { isVersioned: true })).value)
@@ -3330,6 +3432,7 @@ export const register: Register = (on, options) => {
           done: { type: 'integer', minimum: 0, description: 'Number of tasks accepted after review.' },
           phase: { type: 'string', enum: [...PHASES] },
           finished: { type: 'boolean', description: 'True once the flow is closed.' },
+          standing: { type: 'boolean', description: 'False when the user says to stop using savvy flow in this session.' },
           entry: {
             type: 'object',
             description: 'The backlog entry worked on; the answer gives its `Spent` (a spent: line) when the phase changes, when it is left and at the end.',
@@ -3475,7 +3578,7 @@ export const register: Register = (on, options) => {
       inputSchema: { type: 'object', properties: { tester: { type: 'string' }, ms: { type: 'integer', minimum: 0 } }, required: [] },
     })
 
-    // A flow that closed before this (re)load leaves no bar; its runs stay in the panel.
+    // A flow that closed before this (re)load leaves no bar, but with savvy flow on; its runs stay in the panel.
     await refreshCodexModels($)
     await refreshClaudeUsage($, true)
     await refreshCodexUsage($, true)
@@ -3483,7 +3586,11 @@ export const register: Register = (on, options) => {
     // An earlier version kept the tasks in the flow alone: the board takes them before the flow goes, here or dismissed.
     const saved = await read($, flow)
     if (saved && !(await read($, lastPlan)).length) await update($, lastPlan, kept => boardTasks(kept, saved))
-    await update($, flow, f => (f?.isFinished ? null : f))
+    const isOn = isStanding(await read($, standing), saved)
+    // An earlier version kept no word of it: its flow says it for later.
+    if (isOn) await setStanding($, kept => kept ?? true)
+    // With savvy flow on, it stays as the last one closed.
+    await update($, flow, f => (f?.isFinished && !isOn ? null : f))
     try {
       await reconcile($)
     } catch {
@@ -3579,7 +3686,16 @@ export const register: Register = (on, options) => {
     if (e.agentId) return { result: tr().ignoredFlow }
     const input = e as unknown as ProgressInput
     const prev = await read($, flow)
-    const isAnotherFlow = isNewFlow(prev, input) && input.title !== undefined
+    const away = await read($, putAway)
+    if (isStandingAlone(input)) {
+      await followStanding($, input.standing, { before: prev, after: prev, isNew: false })
+      await showPanel($)
+      return { result: [`ok: ${label(prev ?? blank(), runningOf(await read($, agents)))}`, await budgetLines($)].join('\n') }
+    }
+    const isOn = isStanding(await read($, standing), prev)
+    // With savvy flow on the last flow stays under the bar, its course with it, until a call opens another.
+    const isLeftClosed = isOn && staysClosed(prev, merge(prev, input, false), input)
+    const isAnotherFlow = isNewFlow(prev, input) && input.title !== undefined && !isLeftClosed
     const sent = cleanTasks(input.tasks) ?? []
     const rows = [...await read($, agents), ...await read($, past)]
     const log = await read($, entryLog)
@@ -3596,7 +3712,7 @@ export const register: Register = (on, options) => {
       await update($, recordedRuns, prev => ({ ...prev, tasks: {} }))
     }
     const { step, previous, started } = await advanceCourse($, {
-      round: input.round, at: await $.clock.now(), isNewFlow: isAnotherFlow, isFinished: input.finished === true,
+      round: isLeftClosed ? undefined : input.round, at: await $.clock.now(), isNewFlow: isAnotherFlow, isFinished: input.finished === true,
     }, sent)
     let moved: MovedTask[] = []
     // Keep the writes together so overlapping calls apply the course to the flow and the board plan.
@@ -3604,7 +3720,11 @@ export const register: Register = (on, options) => {
       await update($, linePresses, () => [])
       await update($, phasePress, () => null)
     }
-    await update($, flow, p => merge(p, input, step.opensRound))
+    await update($, flow, p => {
+      if (isLeftClosed) return p
+      const merged = merge(p, input, step.opensRound)
+      return isOn && input.title === undefined ? flowAfterUntitled(p, merged, away) : merged
+    })
     // With the flow over, or an empty list sent, every task was accepted: nothing waits for the user any more.
     const isAllAccepted = input.finished === true || input.tasks?.length === 0
     if (step.isAfresh || sent.length || isAllAccepted) await update($, lastPlan, stored => {
@@ -3618,6 +3738,8 @@ export const register: Register = (on, options) => {
     if (input.clearFinished === true) await clearDone($)
     await syncRunning($)
     const next = await read($, flow)
+    const before = prev ?? away
+    await followStanding($, input.standing, { before, after: next, isNew: isNewFlow(before, input) })
     if (next && input.tasks?.length) await autoOpen($, next.title)
     let spent: string[] = []
     if (reading) {
@@ -3631,7 +3753,7 @@ export const register: Register = (on, options) => {
     const card = input.tasks ? routingCard(next) : undefined
     const roundLine = step.fullRound ? tr().roundFull(step.fullRound.number, step.fullRound.accepted) : moved.length ? tr().movedTasks(moved) : undefined
     const testerLine = input.tasks && testerMode !== 'auto' ? [`tester: ${testerMode}`] : []
-    return { result: [`ok: ${label(next ?? blank(), runningOf(await read($, agents)))}`, await budgetLines($), ...spent, ...testerLine, ...(roundLine ? [roundLine] : []), ...(card ? [card] : [])].join('\n') }
+    return { result: [`ok: ${label(next ?? merge(prev, input, step.opensRound), runningOf(await read($, agents)))}`, await budgetLines($), ...spent, ...testerLine, ...(roundLine ? [roundLine] : []), ...(card ? [card] : [])].join('\n') }
   })
 
   // A worker's own progress: the call runs in the worker's loop, so agentId names it.
@@ -3672,6 +3794,35 @@ export const register: Register = (on, options) => {
       }), agentId, at)
     })
     return { result: isMatched ? 'ok' : tr().noRow(agentId) }
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    if (!isUserMessage(e)) return next(e)
+    isMessageUnderWay = true
+    let before = NOTHING_TOLD
+    const reminder = await reminderAt($, (held, isIdle) => {
+      before = held
+      return afterMessage(held, isIdle)
+    })
+    const entered = await next(reminder === undefined ? e : { ...e, context: [...(e.context ?? []), reminder] })
+    if (entered.drop !== undefined) await update($, reminders, held => afterRefusal(held, before)).catch(() => undefined)
+    return entered
+  })
+
+  // The main session's own work: a file of the project it edited, a worker it launched. A call of a plugin's is none of it,
+  // and its answer takes no context.
+  on('tool.call', { tool: ['Edit', 'Write', 'NotebookEdit'] }, async ($, e, next) => {
+    const result = await next(e)
+    if (e.agentId || next.origin.plugin !== 'engine' || result.deny !== undefined || result.isError) return result
+    const file: unknown = e.tool === 'NotebookEdit' ? e.notebook_path : e.file_path
+    if (typeof file !== 'string') return result
+    const isProjects = await $.session.root().then(root => isInFolder(root, file), () => false)
+    return isProjects ? withReminder($, result, 'edit') : result
+  })
+  on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
+    const result = await next(e)
+    if (e.agentId || next.origin.plugin !== 'engine' || result.deny !== undefined || result.isError) return result
+    return withReminder($, result, 'worker')
   })
 
   on('tool.offer', { tool: WAIT_TOOL }, () => ({ isOffered: false }))
@@ -3960,7 +4111,10 @@ export const register: Register = (on, options) => {
     await update($, usageReadings, prev => spendTopTier(prev, subagent, e.model))
     if (isSavvy(String(e.subagent_type ?? ''))) {
       // `running` is not counted here: agent.spawn and the reconcile derive it from the runs.
+      const isBetween = await isBetweenFlows($)
       await update($, flow, prev => {
+        // With savvy flow on, a worker launched with no plan does not take the place of the last flow.
+        if (isBetween && prev?.isFinished) return prev
         const base = prev && !prev.isFinished ? { ...blank(), ...prev } : blank()
         return { ...base, phase: base.phase === 'plan' ? 'delegate' : base.phase }
       })
@@ -4164,17 +4318,9 @@ export const register: Register = (on, options) => {
     return defects === undefined ? result : { ...result, block: defects }
   })
 
-  // The main session read again after a compaction or a resume: the skill's routing rules may be gone from it, the open
-  // plan is not.
-  on('classic.SessionStart', async ($, e, next) => {
-    const result = await next(e)
-    if (e.agent_id || (e.source !== 'compact' && e.source !== 'resume')) return result
-    const card = routingCard(await read($, flow))
-    return card ? { ...result, additionalContext: [...(result.additionalContext ?? []), card] } : result
-  })
-
   on('turn.complete', async ($, e, next) => {
     const agentId = e.agentId
+    if (!agentId) isMessageUnderWay = false
     if (agentId) {
       await debugResume($, 'turn.complete', e)
       const at = await $.clock.now()
@@ -4291,7 +4437,7 @@ export const register: Register = (on, options) => {
     // started and not refreshed since, or held by the picker): the live values then.
     const copy = await read($, shown)
     const isBehind = copy !== null && (await read($, runningIds)).some(id => !copy.agents.some(a => a.id === id && a.status === 'running'))
-    const view: PaneView = copy && !isBehind ? copy : { flow: await read($, flow), agents: await read($, agents), past: await read($, past), plan: await read($, lastPlan), course: await read($, course), lead: await read($, leadModel), now: await $.clock.now(), models: await read($, models), usage: await read($, usageReadings), ...ratesShown(await read($, planRates), await $.clock.now()) }
+    const view: PaneView = copy && !isBehind ? copy : { flow: await read($, flow), ...await standingShown($), agents: await read($, agents), past: await read($, past), plan: await read($, lastPlan), course: await read($, course), lead: await read($, leadModel), now: await $.clock.now(), models: await read($, models), usage: await read($, usageReadings), ...ratesShown(await read($, planRates), await $.clock.now()) }
     const hints = view.models ?? EMPTY_MODELS
     const usage = view.usage ?? EMPTY_USAGE
     const history = view.past ?? []
@@ -4314,7 +4460,9 @@ export const register: Register = (on, options) => {
     })
     const t = flowTotals(view, everyRun, at)
     // The pane's title says "Agents"; inside, only the flow's own name.
-    const title = f && !f.isFinished ? f.title : ''
+    const title = f && !f.isFinished && !view.isStanding ? f.title : ''
+    const standingLines = (cut?: (title: string, rest: string) => string): string[] =>
+      view.isStanding ? headerLines(STANDING_WORDS[lang], closedFlowOf(f, view.course), clockTime, cut) : []
 
     const toggleCompact = (
       <Button
@@ -4391,7 +4539,9 @@ export const register: Register = (on, options) => {
         )
       }
       const costs = headerCosts(W, t, view.rates)
-      const header = <Svg source={headerSvg(W, title, t, costs, at, usage)} alt={title ? `${title}: ${summaryOf(costs.said)}` : summaryOf(costs.said)} width={W} height={headerHeight(title, W, usage)} />
+      const drawnLines = standingLines((name, rest) => fitText(name, STANDING_HEADER_SIZE, W - textWidth(rest, STANDING_HEADER_SIZE)))
+      const alt = [title ? `${title}: ${summaryOf(costs.said)}` : '', ...standingLines(), title ? '' : summaryOf(costs.said)].filter(Boolean).join('. ')
+      const header = <Svg source={headerSvg(W, title, t, costs, at, usage, drawnLines)} alt={alt} width={W} height={headerHeight(title, W, usage, drawnLines)} />
       const openGantt = async () => openInPane($, { kind: 'gantt', at: await $.clock.now() }, watcher)
       const ganttButton = <Button key="gantt" label={GANTT_LABEL} plain onPress={openGantt} />
       const openWorker = async (worker: string, from: null | 'gantt', origin?: { x: number; y: number }) =>
@@ -4596,6 +4746,7 @@ export const register: Register = (on, options) => {
           </Text>
           {toggleCompact}
         </Box>
+        {standingLines().map((line, i) => <Text key={`standing-${i}`} dimColor wrap="truncate-end">{line}</Text>)}
         <Text dimColor>
           {summary}
         </Text>
@@ -4636,7 +4787,10 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const f = await read($, flow)
-    if (f === null || e.props.hasSurvey) return next(e)
+    const isBetween = await isBetweenFlows($)
+    // Put away with savvy flow on, the line of a closed flow does not come back as its bar once savvy flow is off.
+    const isPutAway = (isBetween || f?.isFinished) && await read($, isBarHidden)
+    if (e.props.hasSurvey || isPutAway || (f === null && !isBetween)) return next(e)
     await applyTheme($)
 
     const ui = $.ui.resolve(e)
@@ -4649,24 +4803,38 @@ export const register: Register = (on, options) => {
     const crewButton = (
       <Button key="savvy-agents" label={`×${crew}`} plain onPress={() => void togglePane($, watcher)} />
     )
-    const percent = `${Math.round(ratio(f, active) * 100)}%`
     const dismiss = (
       <Button
         key="savvy-dismiss"
         label="✕"
         plain
         role="dismiss"
-        onPress={() => update($, flow, () => null)}
+        onPress={async () => {
+          // With no flow open the line alone goes: the panel's header still says which was the last.
+          if (await isBetweenFlows($)) return update($, isBarHidden, () => true)
+          const dismissed = await read($, flow)
+          if (isWorkOpen(dismissed)) await update($, putAway, () => dismissed)
+          await update($, flow, () => null)
+        }}
       />
     )
+    if (f === null || isBetween) {
+      const line = barLine(STANDING_WORDS[lang], closedFlowOf(f, await read($, course)), clockTime)
+      return (
+        <Box flexDirection="row" alignItems="center" gap={1}>
+          <Box flexGrow={1} flexShrink={1} minWidth={0}>
+            {e.surface !== 'terminal' && 'Svg' in ui ? <ui.Svg source={standingRowSvg(line, barWidth(e.props.bodyColumns))} alt={line} /> : <Text dimColor wrap="truncate-end">{line}</Text>}
+          </Box>
+          {crewButton}
+          {dismiss}
+        </Box>
+      )
+    }
+    const percent = `${Math.round(ratio(f, active) * 100)}%`
 
     if ('Svg' in ui) {
       const { Svg } = ui
-      // About 8 CSS px per reported column: the width the row is drawn at. The
-      // guess can run wider than the slot, so the Svg takes no size of its own:
-      // its box shrinks to what the count and the dismiss leave, and the drawing
-      // scales down to it by its viewBox.
-      const width = Math.max(180, Math.min(1600, (e.props.bodyColumns || 100) * 8 - 96))
+      const width = barWidth(e.props.bodyColumns)
       return (
         <Box flexDirection="row" alignItems="center" gap={1}>
           <Box flexGrow={1} flexShrink={1} minWidth={0}>
