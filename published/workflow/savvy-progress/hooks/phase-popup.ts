@@ -3,8 +3,8 @@
 import type { EntryPhase, EntrySize, PhasePress } from '../types'
 import { nameOf, pathOf } from './phases'
 import type { EntryWords, PhaseLine, Stand, Stopping } from './phases'
-import { COLOR, cut, num, rect, text, widthOf, wrapped } from './sketch'
-import type { TextLook, TimeWords } from './sketch'
+import { COLOR, cut, POPUP_POINTER as POINTER, popupFrame, rect, text, widthOf, wrapped } from './sketch'
+import type { PopupBox, TextLook, TimeWords } from './sketch'
 import { plainText } from './text'
 import type { Zone } from './zones'
 
@@ -40,8 +40,6 @@ export type PhaseWork = { atWork: number; delivered: number; tasks: number }
 const TONE: Readonly<Record<Stopping['state'], string>> = { done: COLOR.done, verify: COLOR.verify, active: COLOR.model, planned: COLOR.planned }
 
 const SIDE = 24
-const CORNER = 8
-const POINTER = 8
 const PAD = 14
 /** From the line of the names to the box; its pointer takes most of it. */
 const DROP = 13
@@ -103,18 +101,7 @@ export const hasPressed = (phases: EntryPhase[], press: PhasePress): boolean => 
   return 'phase' in press ? stops.some(p => p.name === press.phase) : stops.length > 0
 }
 
-type Box = { x: number; y: number; w: number; h: number }
-
-/** The box, its pointer above it at `at`; near a corner, where the pointer cannot stand, it leans to reach. */
-const boxMarkup = ({ x, y, w, h }: Box, at: number, tone: string): string => {
-  const [right, bottom] = [x + w, y + h]
-  const foot = Math.max(x + CORNER + POINTER, Math.min(right - CORNER - POINTER, at))
-  const corner = (dx: number, dy: number): string => `a${CORNER} ${CORNER} 0 0 1 ${dx} ${dy}`
-  return `<path d="M${x + CORNER} ${num(y)}H${num(foot - POINTER)}L${num(at)} ${num(y - POINTER)}L${num(foot + POINTER)} ${num(y)}H${right - CORNER}${corner(CORNER, CORNER)}`
-    + `V${num(bottom - CORNER)}${corner(-CORNER, CORNER)}H${x + CORNER}${corner(-CORNER, -CORNER)}V${num(y + CORNER)}${corner(CORNER, -CORNER)}z" fill="${COLOR.panel}" stroke="${tone}" stroke-width="1.300"/>`
-}
-
-export type PhasePopup = { markup: string; box: Box; alt: string }
+export type PhasePopup = { markup: string; box: PopupBox; alt: string }
 
 /** The popup of what was pressed, under its stop; none when that has no stop on the line. */
 export const phasePopup = ({ stands, bottom, currentX }: PhaseLine, pressed: PhasePress, work: PhaseWork, W: number, words: Words): PhasePopup | undefined => {
@@ -134,7 +121,7 @@ export const phasePopup = ({ stands, bottom, currentX }: PhaseLine, pressed: Pha
   const box = { x: SIDE, y: top, w: W - 2 * SIDE, h: y + LAST_LINE - top }
   // The frame below has a pointer of its own, which would stand beside this one.
   const cover = currentX === undefined ? '' : rect(currentX - POINTER - 1, top - POINTER, 2 * POINTER + 2, POINTER, COLOR.board)
-  return { markup: cover + boxMarkup(box, stand.x, tone) + written, box, alt }
+  return { markup: cover + popupFrame(box, stand.x, tone) + written, box, alt }
 }
 
 const labelOf = ({ press, held }: Stand, isOpen: boolean, words: PopupWords): string => {

@@ -44,6 +44,19 @@ export const num = (v: number): string => String(Math.round(v * 10) / 10)
 export const rect = (x: number, y: number, w: number, h: number, fill: string, more = ''): string =>
   `<rect x="${num(x)}" y="${num(y)}" width="${num(Math.max(0, w))}" height="${num(h)}" fill="${xml(fill)}"${more}/>`
 
+export type PopupBox = { x: number; y: number; w: number; h: number }
+export const POPUP_POINTER = 8
+const POPUP_CORNER = 8
+
+/** The pointer leans towards its mark when it cannot stand straight beside a corner. */
+export const popupFrame = ({ x, y, w, h }: PopupBox, at: number, tone: string): string => {
+  const [right, bottom] = [x + w, y + h]
+  const foot = Math.max(x + POPUP_CORNER + POPUP_POINTER, Math.min(right - POPUP_CORNER - POPUP_POINTER, at))
+  const corner = (dx: number, dy: number): string => `a${POPUP_CORNER} ${POPUP_CORNER} 0 0 1 ${dx} ${dy}`
+  return `<path d="M${x + POPUP_CORNER} ${num(y)}H${num(foot - POPUP_POINTER)}L${num(at)} ${num(y - POPUP_POINTER)}L${num(foot + POPUP_POINTER)} ${num(y)}H${right - POPUP_CORNER}${corner(POPUP_CORNER, POPUP_CORNER)}`
+    + `V${num(bottom - POPUP_CORNER)}${corner(-POPUP_CORNER, POPUP_CORNER)}H${x + POPUP_CORNER}${corner(-POPUP_CORNER, -POPUP_CORNER)}V${num(y + POPUP_CORNER)}${corner(POPUP_CORNER, -POPUP_CORNER)}z" fill="${COLOR.panel}" stroke="${tone}" stroke-width="1.300"/>`
+}
+
 /** The dashed box of what has not happened yet. */
 export const dashedBar = (x: number, y: number, w: number, h: number, color: string): string =>
   rect(x, y, w, h, color, ` rx="3" fill-opacity=".16" stroke="${xml(color)}" stroke-dasharray="4 3"`)

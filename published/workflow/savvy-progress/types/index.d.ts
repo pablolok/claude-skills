@@ -3,7 +3,10 @@
 export type ActionKind = 'read' | 'edit' | 'cmd'
 
 /** A stretch of actions of one kind; no `to` while it is still going. */
-export type TrailSpan = { kind: ActionKind; from: number; to?: number }
+export type TrailSpan = { kind: ActionKind; from: number; to?: number; items?: TrailItem[]; otherItems?: number }
+
+/** A shortened path or a command name, with the outcome of the calls in this span. */
+export type TrailItem = { name: string; count: number; outcome?: Exclude<CommandOutcome, 'open'> }
 
 export type TrailFile = { path: string; reads: number; edits: number }
 
@@ -28,7 +31,7 @@ export type Trail = {
 }
 
 /** An action still going, as its end finds it in the trail. */
-export type OpenAction = { span: TrailSpan; kind: ActionKind; what: string; outcomeIndex?: number }
+export type OpenAction = { span: Pick<TrailSpan, 'kind' | 'from'>; kind: ActionKind; what: string; outcomeIndex?: number }
 
 export type RelayMark = { seq: number; open: { seq: number; action: OpenAction }[] }
 
@@ -41,10 +44,29 @@ export type Size = 'S' | 'M' | 'L' | 'XL'
 export type EntrySize = Size | '?'
 
 /** How long a task took over all its attempts (`rounds` counts them), and what it cost. No title, path or project name is in it. */
-export type RunSample = { at: number; ms: number; usd: number; model: string; rounds: number; sentBack: number; size?: Size }
+export type RunSample = {
+  at: number
+  ms: number
+  usd: number
+  model: string
+  /** 0 for a task that was only ever stopped: it says nothing but that. */
+  rounds: number
+  sentBack: number
+  size?: Size
+  /** `usd` is the whole of what the task cost. Earlier versions recorded a cost too, with an old price list and no such mark. */
+  isPriced?: true
+  /** Its runs that failed or were stopped; none of their time or cost is in the sample. */
+  stopped?: number
+}
 export type Runs = Record<string, RunSample[]>
 /** A task already in the store: its sample there, to find it again, and the runs counted in it. */
-export type RecordedTask = { tier: string; sample: RunSample; runs: string[] }
+export type RecordedTask = {
+  tier: string
+  sample: RunSample
+  runs: string[]
+  /** Those of `runs` counted as stopped, with what Codex had cost in each: one that goes on after all is counted as finished. */
+  stops?: Record<string, number>
+}
 /** What the session has recorded, by task title; `codexUsd` is what was counted of each Codex session, whose total only grows. */
 export type Recorded = { tasks: Record<string, RecordedTask>; codexUsd: Record<string, number> }
 
@@ -69,8 +91,11 @@ export type PlannedTask = {
 
 /** One of a flow's rounds: a named group of tasks. A run's `round` is not this, but the attempt at its task. */
 export type FlowRound = { name?: string; openedAt: number }
-/** The flow's rounds in order, none until a call names one, and when it was finished. The last is under way until then. */
-export type FlowCourse = { rounds: FlowRound[]; finishedAt?: number }
+/** Where the money stood at a moment: the session's Claude spend, and the cost of the rows on the board. */
+export type FlowSpend = { sessionUsd: number; workersUsd: number }
+/** The flow's rounds in order, none until a call names one, and when it was finished. The last is under way until then.
+ * `spentBefore` is the money as it started and `spentAtEnd` as it was finished, absent where Claude Code keeps no ledger. */
+export type FlowCourse = { rounds: FlowRound[]; finishedAt?: number; spentBefore?: FlowSpend; spentAtEnd?: FlowSpend }
 
 /** A line of the circuit as a press left it: a round's (`round:2`) or the one of what ran outside the flow (`outside`). */
 export type LinePress = { line: string; isOpen: boolean; at: number }
@@ -155,6 +180,9 @@ export type OverviewPanel = { project: string; snapshot: BacklogOverview | null;
 
 export type AgentStatus = 'running' | 'done' | 'failed'
 
+/** A total of Claude Code's cost ledger, and when it was asked for: readings are ordered by it. */
+export type LedgerReading = { usd: number; at: number }
+
 /** An observed step. Its zero-based index is the worker's done count while it was under way. */
 export type RunStep = Readonly<{
   index: number
@@ -203,6 +231,8 @@ export type AgentRun = {
   codexModel?: string
   codexEffort?: string
   codexStatus?: string
+  /** The status names the relay declared before that one, in this same run. */
+  codexBefore?: string[]
   codexState?: AgentStatus
   /** The relay's own state, while an independently running Codex keeps the row live. */
   relayStatus?: AgentStatus
@@ -213,7 +243,11 @@ export type AgentRun = {
   contextTokens: number
   contextMax: number
   tokens: number
+  /** What this row's work cost: by Claude Code's ledger once it answers (`isBilled`), by the price list until then. */
   costUsd: number
+  isBilled?: boolean
+  /** The agent's total as last read, over all its rows; before the row's first reading, as the row began. */
+  ledger?: LedgerReading
   steps: number
   /** The attempt at its task, from 1: a task given back is at its second. The flow's rounds are `FlowRound`. */
   round: number
@@ -298,9 +332,8 @@ export type TopTierPermit = { at: number; words: string; uses: number | 'session
 /** The gate's latest refusal: when, and how many user messages the transcript held, so a yes must come after them. */
 export type GateRefusal = { at: number; userMessages: number }
 export type BudgetDecision = { until: string; at: number; by: 'user' | 'orchestrator'; words?: string }
-/** A tier's finished runs: their mean estimated cost, and that cost as a share of each window when observed. */
-export type TierEstimate = { runs: number; usd: number; fiveHour: number | null; week: number | null }
-export type TierEstimates = Record<string, TierEstimate>
+/** How much of each window a dollar moves, in percent, where it was observed. */
+export type WindowRates = Partial<Record<PlanWindowKey, number>>
 export type CodexTokens = {
   input_tokens: number
   cached_input_tokens: number
@@ -331,6 +364,8 @@ export type UsageReadings = {
   refusals?: { families?: Partial<Record<PlanFamily, GateRefusal>>; tiers?: Record<string, GateRefusal> }
   /** Cumulative estimated spend per family, every model step of the session included. */
   spentUsd?: Partial<Record<PlanFamily, number>>
+  /** The session's total as last read, which Claude's spend follows; absent where Claude Code keeps no ledger. */
+  ledger?: LedgerReading
   claude?: PlanUsage
   claudeReadAt?: number
   claudeCacheReadAt?: number

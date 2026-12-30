@@ -2,10 +2,12 @@ import type { AgentInfo, CommandRunInput, ConfigSetInput, EngineInterface, On, S
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import type { AgentRun, Flow, FlowCourse, PastRun, PlannedTask, PlanUsage, Trail, UsageReadings } from '../types'
-import { budgetGate, budgetSummary, fitGate, planGate, clearFinished, decideBudget, projectPlanWindow, recordPlanUsage, tierEstimates, topTierGate, userWordsOf } from './register'
+import type { AgentRun, Flow, FlowCourse, PaneView, PastRun, PlannedTask, PlanUsage, RunSample, Trail, UsageReadings } from '../types'
+import { budgetGate, budgetSummary, fitGate, planGate, clearFinished, decideBudget, projectPlanWindow, recordPlanUsage, claudeRates, topTierGate, userWordsOf } from './register'
 import { textsOf } from './drawings.fixture'
-import { activityOf, isCountLeftOpen, textWidth, planTile, formatPlanReset, claudePlanUsage, codexCostOf, codexPlanFrom, codexRun, codexStatusFrom, codexModelName, codexModelsFrom, costOf, figureSvg, fmtTokens, learnClaudeModels, plannedModel, planUsageText, progressOf, runModel, themeNamed, totals, windowOf } from './register'
+import { activityOf, flowMoney, flowTotals, isCountLeftOpen, textWidth, planTile, formatPlanReset, claudePlanUsage, codexCostOf, codexPlanFrom, codexRun, codexStatusFrom, codexModelName, codexModelsFrom, figureSvg, fmtTokens, learnClaudeModels, plannedModel, planUsageText, progressOf, runModel, themeNamed, totals, windowOf } from './register'
+import { orchestratorCost } from './ledger'
+import { costOf } from './prices'
 import { codexBody, crabBody, pixels, withBody } from './sprite'
 import { DRESSES, FLURRY_MS, THEMES, THEME_CSS, easter, themeOf, themeOn } from './themes'
 
@@ -318,7 +320,8 @@ test('token counts show the unit they round to', () => {
 
 test('Haiku 5.5 is priced and sized as itself, not as Haiku 4.5', () => {
   const million = { input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens: 1e6, cache_creation_input_tokens: 1e6 }
-  expect(Math.round(costOf('claude-haiku-5-5', million) * 1000)).toBe(735)
+  // A prompt of three million tokens is a long one, at five times the base price.
+  expect(Math.round(costOf('claude-haiku-5-5', million) * 1000)).toBe(3675)
   expect(Math.round(costOf('claude-haiku-4-5', million) * 1000)).toBe(7350)
   expect(windowOf('claude-haiku-5-5')).toBe(1_000_000)
   expect(windowOf('claude-haiku-4-5')).toBe(200_000)
@@ -3137,37 +3140,18 @@ test('history samples carry the family spend when it is known and nothing when i
   expect(Object.keys(unknown.history?.claude?.fiveHour?.samples[0] ?? {})).toEqual(['at', 'percentUsed'])
 })
 
-test('a tier estimate averages its finished Claude runs and converts them with the observed percent per dollar', () => {
-  const usage = spending(40, 50, 10, 30)
-  const runs = [
-    run('h1', { type: 'savvy-flow:savvy-heavy', status: 'done', costUsd: 4 }),
-    run('h2', { type: 'savvy-heavy', status: 'done', costUsd: 6 }),
-    run('h3', { type: 'savvy-flow:savvy-heavy', status: 'running', costUsd: 50 }),
-    run('h4', { type: 'savvy-flow:savvy-heavy', status: 'failed', costUsd: 50 }),
-    run('m1', { type: 'savvy-flow:savvy-medium', status: 'done', costUsd: 1 }),
-    run('x1', { type: 'Explore', status: 'done', costUsd: 9 }),
-    run('c1', { type: 'savvy-flow:savvy-codex-sol', status: 'done', costUsd: 9 }),
-  ]
-  expect(tierEstimates(runs, usage, BUDGET_AT)).toEqual({
-    heavy: { runs: 2, usd: 5, fiveHour: 2.5, week: 0.3 },
-    medium: { runs: 1, usd: 1, fiveHour: 0.5, week: 0.1 },
-  })
-})
-
-test('a tier estimate leaves the window percent null on thin or stale evidence', () => {
-  const runs = [run('h1', { type: 'savvy-heavy', status: 'done', costUsd: 4 })]
-  const nullWindows = { heavy: { runs: 1, usd: 4, fiveHour: null, week: null } }
+test('a window has a rate once it has moved with spend, and none on thin or stale evidence', () => {
+  expect(claudeRates(spending(40, 50, 10, 30), BUDGET_AT)).toEqual({ fiveHour: 0.5, week: 0.05 })
   // Under half a dollar spent, no percent moved, or no spend recorded at all.
-  expect(tierEstimates(runs, spending(40, 50, 10, 10.4), BUDGET_AT)).toEqual(nullWindows)
-  expect(tierEstimates(runs, { ...spending(40, 40, 10, 30), claude: { fiveHour: budgetWindow(40) } }, BUDGET_AT).heavy?.fiveHour).toBeNull()
-  expect(tierEstimates(runs, askUsage(), BUDGET_AT)).toEqual(nullWindows)
+  expect(claudeRates(spending(40, 50, 10, 10.4), BUDGET_AT)).toEqual({})
+  expect(claudeRates(spending(40, 40, 10, 30), BUDGET_AT)).toEqual({ week: 0.05 })
+  expect(claudeRates(askUsage(), BUDGET_AT)).toEqual({})
   // A window that has reset since its history was taken.
-  expect(tierEstimates(runs, { ...spending(40, 50, 10, 30), claude: { fiveHour: budgetWindow(50, 'fiveHour', 149) } }, BUDGET_AT).heavy?.fiveHour).toBeNull()
-  expect(tierEstimates([], spending(40, 50, 10, 30), BUDGET_AT)).toEqual({})
+  expect(claudeRates({ ...spending(40, 50, 10, 30), claude: { fiveHour: budgetWindow(50, 'fiveHour', 149) } }, BUDGET_AT)).toEqual({})
 })
 
 test('the gate refuses a costly tier of a family whose verdict is ask, and names the way out', () => {
-  const refusal = budgetGate('savvy-flow:savvy-heavy', askUsage(), [], BUDGET_AT)
+  const refusal = budgetGate('savvy-flow:savvy-heavy', askUsage(), {}, BUDGET_AT)
   expect(refusal).toContain('Claude')
   expect(refusal).toContain('ask')
   expect(refusal).toContain('savvy-heavy')
@@ -3175,27 +3159,30 @@ test('the gate refuses a costly tier of a family whose verdict is ask, and names
   expect(refusal).toContain(budgetWindow().resetsAt)
   expect(refusal).toContain('/savvy-budget claude once')
   expect(refusal).toContain('decide')
-  for (const tier of ['savvy-fable', 'savvy-careful', 'savvy-careful-lean', 'savvy-flow:savvy-heavy-lean']) expect(budgetGate(tier, askUsage(), [], BUDGET_AT)).toBeDefined()
+  for (const tier of ['savvy-fable', 'savvy-careful', 'savvy-careful-lean', 'savvy-flow:savvy-heavy-lean']) expect(budgetGate(tier, askUsage(), {}, BUDGET_AT)).toBeDefined()
 })
 
 test('the gate passes cheap tiers, other agents, the other family and windows without an ask', () => {
   for (const type of ['savvy-flow:savvy-medium', 'savvy-light', 'savvy-codex-luna', 'savvy-codex-terra', 'Explore', 'general-purpose']) {
-    expect(budgetGate(type, askUsage(), [], BUDGET_AT)).toBeUndefined()
+    expect(budgetGate(type, askUsage(), {}, BUDGET_AT)).toBeUndefined()
   }
   // A Claude ask does not hold Codex back, and a Codex ask holds its costly relays alone.
-  expect(budgetGate('savvy-codex-sol', askUsage(), [], BUDGET_AT)).toBeUndefined()
+  expect(budgetGate('savvy-codex-sol', askUsage(), {}, BUDGET_AT)).toBeUndefined()
   const codexAsks: UsageReadings = { statuses: {}, codex: { fiveHour: budgetWindow() }, policies: { codex: 'within' } }
-  expect(budgetGate('savvy-flow:savvy-codex-astra', codexAsks, [], BUDGET_AT)).toContain('/savvy-budget codex once')
-  expect(budgetGate('savvy-heavy', codexAsks, [], BUDGET_AT)).toBeUndefined()
+  expect(budgetGate('savvy-flow:savvy-codex-astra', codexAsks, {}, BUDGET_AT)).toContain('/savvy-budget codex once')
+  expect(budgetGate('savvy-heavy', codexAsks, {}, BUDGET_AT)).toBeUndefined()
   // over (a full policy), no projection yet, and a fitting projection all pass.
-  expect(budgetGate('savvy-heavy', askUsage({ policies: { claude: 'full' } }), [], BUDGET_AT)).toBeUndefined()
-  expect(budgetGate('savvy-heavy', { statuses: {}, claude: { fiveHour: budgetWindow(10, 'fiveHour', 3) } }, [], BUDGET_AT)).toBeUndefined()
-  expect(budgetGate('savvy-heavy', { statuses: {}, claude: { fiveHour: budgetWindow(30) } }, [], BUDGET_AT)).toBeUndefined()
+  expect(budgetGate('savvy-heavy', askUsage({ policies: { claude: 'full' } }), {}, BUDGET_AT)).toBeUndefined()
+  expect(budgetGate('savvy-heavy', { statuses: {}, claude: { fiveHour: budgetWindow(10, 'fiveHour', 3) } }, {}, BUDGET_AT)).toBeUndefined()
+  expect(budgetGate('savvy-heavy', { statuses: {}, claude: { fiveHour: budgetWindow(30) } }, {}, BUDGET_AT)).toBeUndefined()
 })
+
+// A finished task as the store has it, its cost known.
+const priced = (over: Partial<RunSample> = {}): RunSample => ({ at: 1, ms: 14 * MINUTE, usd: 4, model: 'claude-opus-5-5', rounds: 1, sentBack: 0, isPriced: true, ...over })
 
 test("the gate's refusal gives the tier's estimated share of each window when there is one", () => {
   const usage = { ...spending(40, 60, 10, 30), policies: { claude: 'within' } as const, claude: { fiveHour: budgetWindow(), week: budgetWindow(21, 'week') } }
-  const refusal = budgetGate('savvy-heavy', usage, [run('h1', { type: 'savvy-heavy', status: 'done', costUsd: 5 })], BUDGET_AT)
+  const refusal = budgetGate('savvy-heavy', usage, { heavy: [priced({ usd: 90 }), priced({ usd: 5 }), priced({ usd: 4 })] }, BUDGET_AT)
   expect(refusal).toContain('≈ 5% of 5h')
   expect(refusal).not.toContain('≈ null')
 })
@@ -3203,15 +3190,15 @@ test("the gate's refusal gives the tier's estimated share of each window when th
 test('a decision holds until the soonest reset of its family and then the gate asks again', () => {
   const decided = decideBudget(askUsage(), 'claude', BUDGET_AT, 'user')
   expect(decided.decisions?.claude).toEqual({ until: budgetWindow().resetsAt, at: BUDGET_AT, by: 'user' })
-  expect(budgetGate('savvy-heavy', decided, [], BUDGET_AT)).toBeUndefined()
+  expect(budgetGate('savvy-heavy', decided, {}, BUDGET_AT)).toBeUndefined()
   // The week still asks once the five-hour window that bounded the decision has reset.
   const weekAsks: UsageReadings = { statuses: {}, claude: { fiveHour: budgetWindow(30), week: budgetWindow(60, 'week') }, policies: { claude: 'within' } }
   const weekDecided = decideBudget(weekAsks, 'claude', BUDGET_AT, 'user')
   expect(weekDecided.decisions?.claude?.until).toBe(budgetWindow().resetsAt)
-  expect(budgetGate('savvy-heavy', weekDecided, [], BUDGET_AT)).toBeUndefined()
-  expect(budgetGate('savvy-heavy', weekDecided, [], Date.parse(budgetWindow().resetsAt))).toContain('week')
+  expect(budgetGate('savvy-heavy', weekDecided, {}, BUDGET_AT)).toBeUndefined()
+  expect(budgetGate('savvy-heavy', weekDecided, {}, Date.parse(budgetWindow().resetsAt))).toContain('week')
   // The other family's decision does not open this one.
-  expect(budgetGate('savvy-heavy', decideBudget(askUsage(), 'codex', BUDGET_AT, 'user'), [], BUDGET_AT)).toBeDefined()
+  expect(budgetGate('savvy-heavy', decideBudget(askUsage(), 'codex', BUDGET_AT, 'user'), {}, BUDGET_AT)).toBeDefined()
   // With the week's reset alone, a yes still lasts one five-hour window at most.
   const weekOnly = decideBudget({ statuses: {}, claude: { week: budgetWindow(60, 'week') } }, 'claude', BUDGET_AT, 'user')
   expect(weekOnly.decisions?.claude?.until).toBe(new Date(BUDGET_AT + 300 * MINUTE).toISOString())
@@ -3352,21 +3339,20 @@ test('every Claude model step, the main session and the workers alike, adds to t
   expect(Math.abs((state.usage().spentUsd?.claude ?? 0) - 2 * costOf('claude-opus-5-5', USAGE))).toBeLessThan(1e-9)
 })
 
-test('progress and budget add an estimates line once a tier has finished runs, and none before', async ($, on) => {
+test('progress and budget add the record of each tier that has finished a task, of whatever session, and nothing before', async ($, on) => {
   const { state } = budgetEngine(on)
   await start($)
   const usage = spending(40, 50, 10, 30)
   await report($)
   state.seed('usage', usage)
   expect((await readBudget($)).result).toBe(`budget: ${JSON.stringify(budgetSummary(usage, BUDGET_AT))}`)
-  state.seed(AGENTS, [run('h1', { type: 'savvy-heavy', status: 'done', costUsd: 4 })])
+  state.seed('runs', { heavy: [priced({ usd: 3 }), priced({ usd: 5, rounds: 2 })], 'codex-sol': [priced({ model: 'gpt-6.2-sol', usd: 6.1 })] })
   const lines = ((await readBudget($)).result as string).split('\n')
-  expect(lines).toHaveLength(2)
-  expect(JSON.parse(lines[1]!.slice('estimates: '.length))).toEqual({ heavy: { runs: 1, usd: 4, fiveHour: 2, week: 0.2 } })
+  expect(lines.slice(1)).toEqual(['estimates: heavy 2 tasks 50% first $4 14m 5h 2% week 0.2%; codex-sol 1 task 100% first $6.1 14m'])
   // A new flow keeps only the running rows, so the flow is already under way here.
   const reported = ((await $.tool.call({ tool: 'mcp__savvy-progress__progress', done: 0 })).result as string).split('\n')
   expect(reported[0]).toMatch(/^ok: /)
-  expect(reported[2]).toMatch(/^estimates: /)
+  expect(reported[2]).toBe(lines[1])
 })
 
 // ---------------------------------------------------------------------------
@@ -3607,12 +3593,12 @@ const paceUsage = (over: Partial<UsageReadings> = {}): UsageReadings => askUsage
 
 test('under pace the gate never refuses a costly tier for the budget, whatever the projection', () => {
   for (const tier of ['savvy-heavy', 'savvy-careful', 'savvy-flow:savvy-heavy']) {
-    expect(budgetGate(tier, paceUsage(), [], BUDGET_AT)).toBeUndefined()
+    expect(budgetGate(tier, paceUsage(), {}, BUDGET_AT)).toBeUndefined()
   }
   const codexPace: UsageReadings = { statuses: {}, codex: { fiveHour: budgetWindow() }, policies: { codex: 'pace' } }
-  expect(budgetGate('savvy-codex-sol', codexPace, [], BUDGET_AT)).toBeUndefined()
+  expect(budgetGate('savvy-codex-sol', codexPace, {}, BUDGET_AT)).toBeUndefined()
   // The same projection under within is still refused.
-  expect(budgetGate('savvy-heavy', askUsage(), [], BUDGET_AT)).toBeDefined()
+  expect(budgetGate('savvy-heavy', askUsage(), {}, BUDGET_AT)).toBeDefined()
 })
 
 test('under pace a projection over 100 is retier with advice, a weekly one under 90 near its reset is spend, the rest ok', () => {
@@ -3859,14 +3845,14 @@ test('a family with no stored policy is on pace: the gate lets a costly tier thr
   expect(unset.policies).toBeUndefined()
   expect(budgetSummary(unset, BUDGET_AT).claude.fiveHour).toMatchObject({ policy: 'pace', verdict: 'retier' })
   for (const tier of ['savvy-heavy', 'savvy-careful', 'savvy-flow:savvy-heavy']) {
-    expect(budgetGate(tier, unset, [], BUDGET_AT)).toBeUndefined()
+    expect(budgetGate(tier, unset, {}, BUDGET_AT)).toBeUndefined()
   }
 })
 
 test('a policy the user stored as within still refuses, and /savvy-budget within opts back into asking', async ($, on) => {
   const within = askUsage({ policies: { claude: 'within' } })
   expect(budgetSummary(within, BUDGET_AT).claude.fiveHour).toMatchObject({ policy: 'within', verdict: 'ask' })
-  expect(budgetGate('savvy-heavy', within, [], BUDGET_AT)).toContain('/savvy-budget claude once')
+  expect(budgetGate('savvy-heavy', within, {}, BUDGET_AT)).toContain('/savvy-budget claude once')
   const { state } = budgetEngine(on)
   await start($)
   expect(await budgetCommand($)).toMatchObject({ text: 'Budget: Claude pace · Codex pace.' })
@@ -3910,13 +3896,15 @@ test('a planned Tools task learns the version of its model alias', () => {
   expect(plannedModel({ title: 'capture', tier: 'tools', after: [] }, { codex: {}, claude: { sonnet: 'Sonnet 5.5' } })).toBe('Sonnet 5.5 · medium')
 })
 
-test('the Tools tier has an estimate of its own', () => {
-  const runs = [run('t1', { type: 'savvy-flow:savvy-tools', status: 'done', costUsd: 1 }), run('t2', { type: 'savvy-tools', status: 'done', costUsd: 3 })]
-  expect(tierEstimates(runs, spending(40, 50, 10, 30), BUDGET_AT)).toEqual({ tools: { runs: 2, usd: 2, fiveHour: 1, week: 0.1 } })
+test('the Tools tier has a record of its own on the estimates line', async ($, on) => {
+  const { state } = budgetEngine(on)
+  await start($)
+  state.seed('runs', { tools: [priced({ usd: 2 })] })
+  expect((await readBudget($)).result).toContain('estimates: tools 1 task 100% first $2 14m')
 })
 
 test('the Tools tier is held by neither the budget gate nor the top-tier gate', () => {
-  expect(budgetGate('savvy-flow:savvy-tools', askUsage(), [], BUDGET_AT)).toBeUndefined()
+  expect(budgetGate('savvy-flow:savvy-tools', askUsage(), {}, BUDGET_AT)).toBeUndefined()
   expect(topTierGate('savvy-flow:savvy-tools', { statuses: {} })).toBeUndefined()
 })
 
@@ -4310,7 +4298,7 @@ test('case 2: windows eight minutes old project the pace of an hour and a day, s
   expectNear(summary.fiveHour?.projectedAtReset, 10 + 10 / 60 * 292)
   expect(summary.week).toMatchObject({ used: 3, verdict: 'ok', exhaustsAt: null })
   expectNear(summary.week?.projectedAtReset, 3 + 3 / 1440 * 10072)
-  for (const type of ['savvy-flow:savvy-codex-sol', 'savvy-codex-sol']) expect(budgetGate(type, usage, [], BUDGET_AT)).toBeUndefined()
+  for (const type of ['savvy-flow:savvy-codex-sol', 'savvy-codex-sol']) expect(budgetGate(type, usage, {}, BUDGET_AT)).toBeUndefined()
 })
 
 test('case 3: Claude at 2% of a week begun 105 minutes ago projects 16%, not 240%', () => {
@@ -4321,7 +4309,7 @@ test('case 3: Claude at 2% of a week begun 105 minutes ago projects 16%, not 240
   expect(summary.week).toMatchObject({ verdict: 'ok', exhaustsAt: null, pace: 'average' })
   // The short window keeps its own pace once it is an hour old: 14% in 63 minutes is 67% at reset, as before.
   expectNear(summary.fiveHour?.projectedAtReset, 14 * 300 / 63)
-  expect(budgetGate('savvy-flow:savvy-heavy', usage, [], BUDGET_AT)).toBeUndefined()
+  expect(budgetGate('savvy-flow:savvy-heavy', usage, {}, BUDGET_AT)).toBeUndefined()
 })
 
 test('case 3: a six-hour session of parallel workers early in the week is not run on through the nights', () => {
@@ -4338,7 +4326,7 @@ test('case 3: a six-hour session of parallel workers early in the week is not ru
 test('a real overrun still asks: 40% in the first ten hours, and a day of faster spending three days in', () => {
   const early: UsageReadings = { statuses: {}, policies: { claude: 'within' }, claude: { week: freshWindow(40, 'week', 600) } }
   expect(budgetSummary(early, BUDGET_AT).claude.week).toMatchObject({ verdict: 'ask', pace: 'average' })
-  expect(budgetGate('savvy-flow:savvy-heavy', early, [], BUDGET_AT)).toContain('Budget gate')
+  expect(budgetGate('savvy-flow:savvy-heavy', early, {}, BUDGET_AT)).toContain('Budget gate')
   let usage: UsageReadings = { statuses: {}, policies: { claude: 'within' } }
   for (let hours = 22; hours >= 0; hours--) {
     usage = recordPlanUsage(usage, 'claude', { week: freshWindow(30 - 20 * hours / 22, 'week', 4320) }, BUDGET_AT - hours * HOUR)
@@ -4360,7 +4348,7 @@ test('case 1: a two-day-old reading shows its age and decides nothing; a passed 
   expect(summary.week).toMatchObject({ used: 98, stale: true, projectedAtReset: null, verdict: 'ok',
     readAt: new Date(BUDGET_AT - 2 * 1440 * MINUTE).toISOString() })
   expect(summary.fiveHour).toMatchObject({ used: 0, resetsAt: null, stale: true, verdict: 'ok' })
-  expect(budgetGate('savvy-flow:savvy-codex-sol', STALE_CODEX, [], BUDGET_AT)).toBeUndefined()
+  expect(budgetGate('savvy-flow:savvy-codex-sol', STALE_CODEX, {}, BUDGET_AT)).toBeUndefined()
   const tile = planTile(0, 0, 600, 'Codex', STALE_CODEX.codex, '#000', BUDGET_AT, STALE_CODEX.codexReadAt, BUDGET_FORMAT)
   expect(tile).toContain('2d ago')
   expect(tile).not.toContain('↯')
@@ -4402,7 +4390,210 @@ test('case 4: decide records a yes picked in AskUserQuestion after the gate refu
 test('a stale window already at its limit still asks: within a window usage only grows', () => {
   const full: UsageReadings = { ...STALE_CODEX, codex: { ...STALE_CODEX.codex, week: { ...STALE_CODEX.codex!.week!, percentUsed: 100 } } }
   expect(budgetSummary(full, BUDGET_AT).codex.week).toMatchObject({ stale: true, verdict: 'ask' })
-  expect(budgetGate('savvy-flow:savvy-codex-sol', full, [], BUDGET_AT)).toContain('Budget gate')
+  expect(budgetGate('savvy-flow:savvy-codex-sol', full, {}, BUDGET_AT)).toContain('Budget gate')
+})
+
+// ---------------------------------------------------------------------------
+// Costs from Claude Code's own ledger: an agent's total goes on over its resumes, the session's holds its agents'.
+
+const rounded = (usd: number | undefined): number => Math.round((usd ?? Number.NaN) * 1e7) / 1e7
+
+// The engine with a ledger: `bill` adds to an agent's total, or to the main session's own, and so to the session's.
+const onLedger = ($: Engine, on: On, session = 0) => {
+  const totals: Record<string, number> = {}
+  const held: { session: number | undefined; isDown: boolean } = { session, isDown: false }
+  const { state, clock, asks } = engine(on, { get infos() {
+    if (held.isDown) throw new Error('no roster')
+    return Object.entries(totals).map(([id, usd]) => ({ ...info(id, 'running'), cost: { usd } }))
+  } })
+  on('session.usage', () => {
+    if (held.isDown) throw new Error('no usage')
+    return { value: { startedAt: 0, context: { window: 1_000_000 }, rateLimits: [], ...(held.session === undefined ? {} : { cost: { usd: held.session } }) } }
+  })
+  const bill = (id: string | undefined, usd: number): void => {
+    if (!usd) return
+    if (id !== undefined) totals[id] = (totals[id] ?? 0) + usd
+    if (held.session !== undefined) held.session += usd
+  }
+  // What the ledger is credited during the step under way.
+  let due = 0
+  on('turn.step', async function* (_, e) {
+    bill(e.agentId, due)
+    return { turnId: e.turnId, index: e.index, answer: 'said', toolUses: [], stopReason: 'end_turn' as const, usage: USAGE }
+  })
+  on('tool.call', { tool: 'SendMessage' }, () => ({ result: { success: true } }))
+  const step = async (agentId: string | undefined, usd: number, index = 0, turnId = 't1') => {
+    due = usd
+    const stream = $.turn.step({ turnId, index, model: 'claude-opus-5-5', messageCount: 1, ...(agentId ? { agentId } : {}) })
+    let part = await stream.next()
+    while (!part.done) part = await stream.next()
+    return part.value
+  }
+  const costs = () => [...state.past(), ...state.agents()].map(a => [a.description, rounded(a.costUsd)])
+  // The tick reads the roster again every five seconds.
+  const tick = () => clock.advance(6000)
+  return { state, asks, totals, held, bill, step, costs, tick }
+}
+
+test("a worker's cost is its total in the ledger at each step, not a price of the list, with one more roster a step", async ($, on) => {
+  const { step, costs, asks } = onLedger($, on)
+  await start($)
+  await spawn($, 'worker')
+  const before = asks()
+  await step('worker', 0.0411365)
+  expect(costs()).toEqual([['worker', 0.0411365]])
+  await step('worker', 0.0398764, 1)
+  expect(costs()).toEqual([['worker', 0.0810129]])
+  expect(asks() - before).toBe(2)
+})
+
+test('a resumed worker starts a row from the total it had, and what was billed until then is the row before', async ($, on) => {
+  const { step, bill, costs } = onLedger($, on)
+  await start($)
+  await spawn($, 'worker')
+  await step('worker', 0.0411365)
+  await step('worker', 0.0398764, 1)
+  bill('worker', 0.01)
+  await resume($, 'Export')
+  expect(costs()).toEqual([['worker', 0.0910129], ['Export', 0]])
+  await step('worker', 0.02, 0, 't2')
+  expect(costs()).toEqual([['worker', 0.0910129], ['Export', 0.02]])
+})
+
+test('a queued title starts its row the same way, reading the roster once in that step', async ($, on) => {
+  const { step, bill, costs, asks, tick } = onLedger($, on)
+  await start($)
+  await spawn($, 'worker')
+  await step('worker', 0.0411365)
+  await $.tool.call({ tool: 'SendMessage', tool_use_id: 'send-next', to: 'worker', summary: 'Export', message: 'Next.' })
+  bill('worker', 0.01)
+  const before = asks()
+  await step('worker', 0.02, 0, 't2')
+  expect(asks() - before).toBe(1)
+  await tick()
+  expect(costs()).toEqual([['worker', 0.0511365], ['Export', 0.02]])
+  await step('worker', 0.03, 1, 't2')
+  expect(costs()).toEqual([['worker', 0.0511365], ['Export', 0.05]])
+})
+
+test("an advisor's call billed between two steps is in the worker's cost, before the next step too", async ($, on) => {
+  const { step, bill, costs, tick } = onLedger($, on)
+  await start($)
+  await spawn($, 'worker')
+  await step('worker', 0.04)
+  bill('worker', 1.5)
+  await tick()
+  expect(costs()).toEqual([['worker', 1.54]])
+  await step('worker', 0.06, 1)
+  expect(costs()).toEqual([['worker', 1.6]])
+})
+
+test("a worker's cost goes on from what it was when the ledger begins again", async ($, on) => {
+  const { step, costs, totals } = onLedger($, on)
+  await start($)
+  await spawn($, 'worker')
+  await step('worker', 2)
+  totals.worker = 0
+  await step('worker', 0.5, 1)
+  expect(costs()).toEqual([['worker', 2.5]])
+})
+
+test('a worker that left the list keeps its last reading, and its next row starts from it', async ($, on) => {
+  const { step, costs, totals } = onLedger($, on)
+  await start($)
+  await spawn($, 'worker')
+  await step('worker', 2)
+  delete totals.worker
+  await step('worker', 0, 1)
+  await resume($, 'Export')
+  expect(costs()).toEqual([['worker', 2], ['Export', 0]])
+  totals.worker = 2
+  await step('worker', 0.5, 0, 't2')
+  expect(costs()).toEqual([['worker', 2], ['Export', 0.5]])
+})
+
+test('a worker the ledger does not hold goes by the list, and wholly by the ledger from its first answer', async ($, on) => {
+  const { step, costs, totals } = onLedger($, on)
+  await start($)
+  await spawn($, 'worker')
+  await step('worker', 0)
+  await step('worker', 0, 1)
+  expect(costs()).toEqual([['worker', rounded(2 * costOf('claude-opus-5-5', USAGE))]])
+  totals.worker = 0.7
+  await step('worker', 0.1, 2)
+  expect(costs()).toEqual([['worker', 0.8]])
+})
+
+test("the session's spend follows its ledger: the main session once, its workers in it, an advisor's call with the next step", async ($, on) => {
+  const { state, step, bill } = onLedger($, on, 192.9115142)
+  await start($)
+  await spawn($, 'worker')
+  await step(undefined, 0.1713128)
+  expect(rounded(state.usage().spentUsd?.claude)).toBe(0.1713128)
+  await step('worker', 0.0398764)
+  expect(rounded(state.usage().spentUsd?.claude)).toBe(0.2111892)
+  bill(undefined, 1.5)
+  await step(undefined, 0.0642736, 1)
+  expect(rounded(state.usage().spentUsd?.claude)).toBe(1.7754628)
+})
+
+test('a session ledger that begins again adds what it holds since', async ($, on) => {
+  const { state, step, held } = onLedger($, on, 50)
+  await start($)
+  await step(undefined, 1)
+  held.session = 0
+  await step(undefined, 0.5, 1)
+  expect(state.usage().spentUsd?.claude).toBe(1.5)
+})
+
+test("an entry's cost holds the orchestrator, its advisor and the workers, each once", async ($, on) => {
+  const { step, bill } = onLedger($, on, 20)
+  disk(on, { [`${ROOT}/${REGISTER}`]: cardOf('BKLG-012', '1 h · $3') })
+  await start($)
+  await progress($, { title: 'Orders', total: 1, entry: { id: 'BKLG-012', phase: 'P1' } })
+  await step(undefined, 1)
+  await spawn($, 'worker')
+  await step('worker', 2)
+  // Billed after the last step: the call that closes the flow reads the ledger itself.
+  bill(undefined, 4)
+  expect(spentLines(await progress($, { finished: true })).join()).toContain('$10"')
+})
+
+test("a flow keeps the money as it stood at its start and at its end, from which the orchestrator's part is told", async ($, on) => {
+  const { state, step } = onLedger($, on, 20)
+  await start($)
+  await spawn($, 'worker')
+  await step('worker', 1)
+  await step(undefined, 5)
+  await progress($, { title: 'Orders', total: 1 })
+  expect((state.valueOf('course') as FlowCourse).spentBefore).toEqual({ sessionUsd: 6, workersUsd: 1 })
+
+  await step('worker', 2, 1)
+  await resume($, 'Export')
+  await step('worker', 0.5, 0, 't2')
+  await step(undefined, 3, 1)
+  await progress($, { done: 1, finished: true })
+  await step(undefined, 7, 2)
+  const { spentBefore, spentAtEnd } = state.valueOf('course') as FlowCourse
+  expect(orchestratorCost(spentBefore, spentAtEnd)).toBe(3)
+})
+
+test('a flow of a host with no ledger keeps no such start', async ($, on) => {
+  const { state, held } = onLedger($, on)
+  held.session = undefined
+  await start($)
+  await progress($, { title: 'Orders', total: 1 })
+  expect(state.valueOf('course')).toEqual({ rounds: [] })
+})
+
+test('a roster and a usage that fail leave the step its result and its price by the list', async ($, on) => {
+  const { state, held, step } = onLedger($, on)
+  await start($)
+  await spawn($, 'worker')
+  held.isDown = true
+  expect(await step('worker', 9)).toMatchObject({ answer: 'said', usage: USAGE })
+  expect(byId(state.agents(), 'worker')).toMatchObject({ costUsd: costOf('claude-opus-5-5', USAGE), steps: 1 })
+  expect((await progress($, { title: 'Orders', total: 1 }))).toMatch(/^ok: /)
 })
 
 // ---------------------------------------------------------------------------
@@ -5520,6 +5711,32 @@ test('a chip opens the card of its worker, an ended one too, and Back returns to
   expect((await screenOf($)).kind).toBe('circuit')
 })
 
+test('the opened desktop card places one interactive timeline band after the board and actors', { options: { view: 'circuit' } }, async ($, on) => {
+  const { state } = await working($, on, { now: 60_000 })
+  state.seed('trails', { w2: { ...trailWith('src/a.ts'), spans: [
+    { kind: 'read', from: 6_000, to: 25_000 }, { kind: 'cmd', from: 25_000, to: 60_000 },
+  ] } })
+  await pressLabel($, 'B: Export')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const images = await ui.findAll({ type: 'Svg' })
+  await ui.unmount()
+  const interactive = images.filter(image => image.props.isInteractive === true)
+  expect(interactive).toHaveLength(1)
+  const [band] = interactive
+  const board = images.find(image => String(image.props.source).includes('@keyframes wc-now'))
+  const actorsAt = images.findIndex(image => String(image.props.source).includes('@keyframes wc-bob'))
+  const bandAt = images.findIndex(image => image.props.isInteractive === true)
+  const above = images[bandAt - 1]
+  const firstBar = /<path d="M[\d.]+ ([\d.]+)h[\d.]+v12h-/.exec(String(board?.props.source))?.[1]
+  expect(actorsAt).toBeGreaterThan(images.findIndex(image => image === board))
+  expect(actorsAt).toBeLessThan(bandAt - 1)
+  expect(above?.props).toMatchObject({ alt: '', width: board?.props.width, height: Number(firstBar) - 1 })
+  expect(above?.props.source).toContain('fill-opacity="0"')
+  expect(band?.props).toMatchObject({ alt: 'Timeline details', width: board?.props.width })
+  expect(band?.props.source).toContain(`height="${band?.props.height}"`)
+  expect((await paneOf($, 'terminal')).tree).not.toContain('Timeline details')
+})
+
 test('the step tool names the new step and shows later activity under its first note', async ($, on) => {
   const { clock } = await working($, on, { now: 60_000 })
   expect(await stepped($, 'w2', { done: 0, total: 4, note: 'Read the orders' })).toMatchObject({ result: 'ok' })
@@ -5972,7 +6189,7 @@ for (const by of ['turn', 'spawn'] as const) {
     const held = runStore(on)
     const state = await reusing($, on, { by })
     expect(state.agents().map(a => a.description)).toEqual(['Export'])
-    expect(held.saved).toEqual({ careful: [{ at: 5000, ms: 4000, usd: 2.4, model: 'claude-opus-5-5', rounds: 1, sentBack: 0 }] })
+    expect(held.saved).toEqual({ careful: [{ at: 5000, ms: 4000, usd: 2.4, model: 'claude-opus-5-5', rounds: 1, sentBack: 0, isPriced: true }] })
   })
 }
 
@@ -6079,6 +6296,156 @@ test('a later round replaces its sample and preserves another session after a co
   conflict = true
   await $.turn.complete(WAITING_WORKER_STOP)
   expect(saved).toMatchObject({ careful: [{ ms: 2000, rounds: 2 }], other: [{ ms: 8 }] })
+})
+
+// A worker whose turn ends with a command of its own still in the background: the roster says `waiting`, and the host
+// wakes it with a resume when the command is over. `cost` is its total in the ledger.
+const parkedWorker = async ($: Engine, on: On, type: string) => {
+  const listed = { infos: [] as AgentInfo[] }
+  const { state, clock } = engine(on, listed, 0, { HOME: '/home/worker' })
+  const files = statusFiles(on, { ...STATUS_ONE, state: 'running' })
+  const held = runStore(on)
+  answering(on)
+  handingBack(on)
+  on('turn.complete', () => ({ text: '' }))
+  const says = (status: AgentInfo['status'], usd: number) => { listed.infos = [{ ...info('worker', status), cost: { usd } }] }
+  const answered = (turnId: string) => $.turn.complete({ ...WAITING_WORKER_STOP, turnId })
+  await start($)
+  says('running', 0)
+  await spawn($, 'worker', type)
+  await stepOf($, 'worker', 0)
+  return { state, clock, files, held, says, answered, wake: () => resume($, 'worker') }
+}
+
+test("a relay woken when its Codex job is over goes on with its run: one sample, with Codex's model, the whole time and both costs", async ($, on) => {
+  const { state, clock, files, held, says, answered, wake } = await parkedWorker($, on, 'savvy-codex-sol')
+  await stepped($, 'worker', { model: 'gpt-6.1-sol', codexStatus: 'run-one', done: 1, total: 4 })
+  says('waiting', 0.25)
+  await answered('t1')
+  await clock.advance(600_000)
+  files.files['run-one'] = { text: JSON.stringify(STATUS_ONE), mtimeMs: 300 }
+  await clock.advance(3000)
+  await wake()
+  says('running', 0.5)
+  await stepOf($, 'worker', 0)
+  await clock.advance(57_000)
+  says('completed', 0.5)
+  await answered('t2')
+  expect(state.agents().map(a => [a.round, a.stepTotal, a.costUsd])).toEqual([[1, 4, 0.5]])
+  expect(state.past()).toEqual([])
+  expect(held.saved).toMatchObject({ 'codex-sol': [{ model: 'gpt-6.1-sol', ms: 660_000, rounds: 1 }] })
+  expect(rounded((held.saved['codex-sol'] as RunSample[])[0]?.usd)).toBe(1.98)
+})
+
+test('a worker woken by its own background work is at its first attempt still', async ($, on) => {
+  const { state, clock, held, says, answered, wake } = await parkedWorker($, on, 'savvy-careful')
+  says('waiting', 1)
+  await answered('t1')
+  await clock.advance(60_000)
+  await wake()
+  await stepOf($, 'worker', 0)
+  says('completed', 3)
+  await answered('t2')
+  expect(state.agents().map(a => [a.status, a.round])).toEqual([['done', 1]])
+  expect(held.saved).toMatchObject({ careful: [{ ms: 60_000, usd: 3, rounds: 1 }] })
+})
+
+test('a worker woken after its report by work it left behind makes no further round', async ($, on) => {
+  const { state, clock, held, says, answered, wake } = await parkedWorker($, on, 'savvy-careful')
+  await clock.advance(60_000)
+  await $.tool.call(HANDBACK)
+  says('waiting', 3)
+  await answered('t1')
+  const reported = held.saved
+  expect(reported).toMatchObject({ careful: [{ ms: 60_000, usd: 3, rounds: 1 }] })
+  await clock.advance(60_000)
+  await wake()
+  await stepOf($, 'worker', 0)
+  says('completed', 3.1)
+  await answered('t2')
+  expect(state.agents().map(a => [a.status, a.round])).toEqual([['done', 1]])
+  expect(held.saved).toEqual(reported)
+})
+
+test('a relay woken for a second Codex session keeps the cost of the first, in its record and in the header', async ($, on) => {
+  const { state, clock, files, held, says, answered, wake } = await parkedWorker($, on, 'savvy-codex-sol')
+  await stepped($, 'worker', { model: 'gpt-6.1-sol', codexStatus: 'run-one' })
+  says('waiting', 0.25)
+  await answered('t1')
+  files.files['run-one'] = { text: JSON.stringify(STATUS_ONE), mtimeMs: 300 }
+  await clock.advance(6000)
+  await wake()
+  files.files['run-two'] = { text: JSON.stringify({ ...STATUS_ONE, sessionId: 'session-two' }), mtimeMs: 400 }
+  await stepped($, 'worker', { codexStatus: 'run-two' })
+  await clock.advance(6000)
+  says('completed', 0.5)
+  await answered('t2')
+  expect(rounded((held.saved['codex-sol'] as RunSample[])[0]?.usd)).toBe(3.46)
+  state.seed('shown', null)
+  expect((await panelOf($)).terminal).toContain('Codex $2.96')
+})
+
+test('a relay that takes its Codex session up again has it once in its record', async ($, on) => {
+  const { clock, files, held, says, answered, wake } = await parkedWorker($, on, 'savvy-codex-sol')
+  files.files['run-one'] = { text: JSON.stringify({ ...STATUS_ONE, totalTokenUsage: { ...CODEX_USAGE, output_tokens: 50_000 } }), mtimeMs: 300 }
+  await stepped($, 'worker', { codexStatus: 'run-one' })
+  says('waiting', 0.25)
+  await answered('t1')
+  await clock.advance(6000)
+  await wake()
+  files.files['run-two'] = { text: JSON.stringify(STATUS_ONE), mtimeMs: 400 }
+  await stepped($, 'worker', { codexStatus: 'run-two' })
+  await clock.advance(6000)
+  says('completed', 0.5)
+  await answered('t2')
+  expect(rounded((held.saved['codex-sol'] as RunSample[])[0]?.usd)).toBe(1.98)
+})
+
+test('a relay whose Codex cost is not known keeps its time, and no cost to go by', async ($, on) => {
+  const held = runStore(on)
+  const { state, clock } = engine(on, { infos: [] })
+  await start($)
+  state.seed(AGENTS, [run('worker', { ...FIRST_DONE, type: 'savvy-codex-sol', codexModel: 'gpt-6.1-sol' })])
+  await clock.advance(1000)
+  expect(held.saved).toEqual({ 'codex-sol': [{ at: 5000, ms: 4000, usd: 2.4, model: 'gpt-6.1-sol', rounds: 1, sentBack: 0 }] })
+})
+
+const STOPPED = { at: 5000, ms: 0, usd: 0, model: 'claude-opus-5-5', rounds: 0, sentBack: 0, stopped: 1 }
+
+test('a run that failed is counted once, with no time and no cost, and the record of its tier waits for a finished task', async ($, on) => {
+  const held = runStore(on)
+  const { state, clock } = engine(on, { infos: [] })
+  await start($)
+  state.seed(AGENTS, [run('worker', { ...FIRST_DONE, status: 'failed' })])
+  await clock.advance(3000)
+  expect(held.saved).toEqual({ careful: [STOPPED] })
+  expect(held.version).toBe(1)
+  expect((await $.tool.call({ tool: 'mcp__savvy-progress__budget' })).result).not.toContain('estimates:')
+})
+
+test('a stopped task that another run finishes has the stop on its sample, and the time and cost of that run', async ($, on) => {
+  const held = runStore(on)
+  const { state, clock } = engine(on, { infos: [] })
+  await start($)
+  state.seed(AGENTS, [run('worker', { ...FIRST_DONE, status: 'failed' })])
+  await clock.advance(1000)
+  state.seed(AGENTS, [run('second', { ...FIRST_DONE, startedAt: 6000, endedAt: 9000, costUsd: 1 })])
+  await clock.advance(1000)
+  expect(held.saved).toEqual({ careful: [{ at: 9000, ms: 3000, usd: 1, model: 'claude-opus-5-5', rounds: 1, sentBack: 0, isPriced: true, stopped: 1 }] })
+})
+
+test('a run taken for stopped that goes on and finishes is a finished one, with all its Codex cost', async ($, on) => {
+  const held = runStore(on)
+  const { state, clock } = engine(on, { infos: [] }, 10_000, { HOME: '/home/worker' })
+  statusFiles(on)
+  await start($)
+  const relayRow = { ...FIRST_DONE, type: 'savvy-codex-sol', codexStatus: 'run-one', codexModel: 'gpt-6.1-sol' }
+  state.seed(AGENTS, [run('worker', { ...relayRow, status: 'failed' })])
+  await clock.advance(6000)
+  expect(held.saved).toMatchObject({ 'codex-sol': [{ rounds: 0, usd: 0, model: 'gpt-6.1-sol', stopped: 1 }] })
+  state.seed(AGENTS, [run('worker', { ...relayRow, endedAt: 7000 })])
+  await clock.advance(1000)
+  expect(held.saved).toEqual({ 'codex-sol': [{ at: 7000, ms: 6000, usd: 2.4 + 1.48, model: 'gpt-6.1-sol', rounds: 1, sentBack: 0, isPriced: true }] })
 })
 
 const stopWorker = ($: Parameters<typeof checkCall>[0], over: Record<string, unknown> = {}) =>
@@ -6960,6 +7327,111 @@ test('the desktop header, the compact panel and the Gantt leave a look-up out to
   const words = textsOf((await screenOf($)).board).join('\n')
   expect(words).toContain('$2.00')
   expect(words).not.toContain('$7.00')
+})
+
+// ---------------------------------------------------------------------------
+// Where the money went: one cost for the flow, the orchestrator's own part in it.
+
+const boardTexts = async ($: Engine): Promise<string[]> => textsOf((await screenOf($)).board)
+/** What the money's section says, from its title on. */
+const moneyTexts = async ($: Engine, title = 'Where the money went'): Promise<string[]> => {
+  const texts = await boardTexts($)
+  return texts.includes(title) ? texts.slice(texts.indexOf(title)) : []
+}
+
+test('the header, the card of the Gantt and the money under it give one cost, with the orchestrator in it', async ($, on) => {
+  const { step, state } = onLedger($, on, 20)
+  await start($)
+  await progress($, { title: 'Orders', total: 2, tasks: light('worker', 'Export') })
+  await step(undefined, 5)
+  await spawn($, 'worker')
+  await step('worker', 2)
+  await resume($, 'worker')
+  await step('worker', 1, 0, 't2')
+  state.seed('shown', null)
+
+  expect((await headerOf($)).source).toContain('>Claude $8.00</text>')
+  expect(await summaryOf($)).toContain('≈ Claude $8.00')
+  await pressed($, 'gantt')
+  expect((await boardTexts($)).filter(t => t === '$8.00')).toHaveLength(2)
+  expect(await moneyTexts($)).toEqual(['Where the money went', '$8.00', 'Orchestrator', '$5.00', '63%', 'Tasks, first round', '$2.00', '25%', 'Further rounds', '$1.00', '12%',
+    'The costliest tasks', 'worker', '$3.00'])
+})
+
+test('a flow with nothing but its orchestrator at work has a cost already', async ($, on) => {
+  const { step, state } = onLedger($, on, 20)
+  await start($)
+  await progress($, { title: 'Orders', total: 1, tasks: light('Export') })
+  await step(undefined, 1.25)
+  state.seed('shown', null)
+  expect((await headerOf($)).source).toContain('>Claude $1.25</text>')
+  await pressed($, 'gantt')
+  expect(await moneyTexts($)).toEqual(['Where the money went', '$1.25', 'Orchestrator', '$1.25', '100%'])
+})
+
+for (const [language, title, unknown] of [['en', 'Where the money went', "Orchestrator's cost is not known here"], ['it', 'Dove sono andati i soldi', 'Il costo del direttore qui non è noto']] as const) {
+  test(`${language}: with no ledger the figures are the workers', and the section says what it does not know`, { options: { language } }, async ($, on) => {
+    const { state } = roundFlow(on)
+    await start($)
+    await progress($, { title: 'Orders', tasks: light('A', 'B') })
+    state.seed(AGENTS, [ranOn('A', 0, 10), ranOn('B', 0, 10, { status: 'failed' })])
+    state.seed('shown', null)
+    expect((await headerOf($)).source).toContain('>Claude $2.00</text>')
+    await pressed($, 'gantt')
+    const texts = await moneyTexts($, title)
+    expect(texts.slice(0, 2)).toEqual([title, '$2.00'])
+    expect(texts).toContain(unknown)
+    expect(texts.filter(t => t.endsWith('%'))).toEqual(['50%', '50%'])
+  })
+}
+
+test('runs with no flow, and a flow with no cost, have no money under their Gantt', async ($, on) => {
+  const { state, at } = roundFlow(on)
+  await at(20, [ranOn('Look around', 0, 10)])
+  await pressed($, 'gantt')
+  expect(await boardTexts($)).toContain('Look around')
+  expect(await moneyTexts($)).toEqual([])
+  state.seed(AGENTS, [])
+  await progress($, { title: 'Orders', tasks: light('A') })
+  await pressed($, 'gantt')
+  expect(await boardTexts($)).toContain('Plan over time')
+  expect(await moneyTexts($)).toEqual([])
+})
+
+test('a flow whose bar was put away keeps its money under the plan', async ($, on) => {
+  const { state, at } = roundFlow(on)
+  await progress($, { title: 'Orders', tasks: light('A') })
+  await at(20, [ranOn('A', 0, 10)])
+  state.seed(FLOW, null)
+  await pressed($, 'gantt')
+  expect((await moneyTexts($)).slice(0, 2)).toEqual(['Where the money went', '$1.00'])
+})
+
+test('a look-up after the end is in no part of the flow', async ($, on) => {
+  const { at } = roundFlow(on)
+  await progress($, { title: 'Orders', tasks: light('A', 'B') })
+  await at(20, [ranOn('A', 0, 10), ranOn('Look around', 0, 10, { costUsd: 3 })])
+  await progress($, { finished: true })
+  await at(1530, [ranOn('A', 0, 10), ranOn('Look around', 0, 10, { costUsd: 3 }), LOOK_UP])
+  await pressed($, 'gantt')
+  const texts = await moneyTexts($)
+  expect(texts[1]).toBe('$4.00')
+  expect(texts.slice(texts.lastIndexOf('Outside the plan')).slice(0, 3)).toEqual(['Outside the plan', '$3.00', '75%'])
+})
+
+test("the parts are the flow's cost, Claude's and Codex's, a session resumed by several rows counted once", () => {
+  const plan = light('A', 'B').map(t => ({ ...t, after: [] }))
+  const course = { rounds: [], spentBefore: { sessionUsd: 10, workersUsd: 0 } }
+  const usage: UsageReadings = { statuses: { first: codexStatusOf('s1', 4)!, second: codexStatusOf('s1', 9)!, other: codexStatusOf('s2', 2)! }, spentUsd: { claude: 17 }, ledger: { usd: 17, at: 1 } }
+  const relayOn = (title: string, from: number, codexStatus: string, over: Partial<AgentRun> = {}) => ranOn(title, from, from + 5, { id: `${title}${from}`, type: 'savvy-codex-sol', costUsd: .5, codexStatus, ...over })
+  const view: PaneView = { flow: flowOf({ tasks: plan }), plan, course, usage, now: 0,
+    past: [relayOn('A', 0, 'first'), ranOn('Gone', 0, 5, { id: 'gone', costUsd: 1 })].map(a => ({ ...a, isTask: true })),
+    agents: [relayOn('A', 10, 'second', { round: 2 }), relayOn('B', 10, 'other', { status: 'failed' })] }
+  const money = flowMoney(view)
+  expect(money).toEqual({ parts: { orchestrator: 4.5, firstRound: 5.5, furtherRounds: 5.5, stopped: 2.5, outside: 0 }, isOrchestratorKnown: true,
+    tasks: [{ title: 'A', firstRound: 4.5, furtherRounds: 5.5, stopped: 0 }, { title: 'B', firstRound: 0, furtherRounds: 0, stopped: 2.5 }, { title: 'Gone', firstRound: 1, furtherRounds: 0, stopped: 0 }] })
+  const { claude, codex } = flowTotals(view, [...view.past!, ...view.agents], 0)
+  expect([claude.cost, codex.cost]).toEqual([7, 11])
 })
 
 test('a run under way at the end, and a finished task taken up again after it, are the flow\'s', async ($, on) => {

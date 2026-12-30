@@ -4,6 +4,7 @@ import { CARD_WORDS, workerCard } from './card'
 import { AT, CIRCUIT_WORDS, dashedOf, done, face, isNear, labelsOf, longPlan, MIN, PLAIN, run, strangers, task, textsOf, trail, troubles, WIDTHS } from './drawings.fixture'
 import { gantt, GANTT_WORDS } from './gantt'
 import type { GanttInput, GanttLook } from './gantt'
+import type { Money } from './money'
 import { figureCss, figureSvg } from './register'
 import { LINE_WORDS, linesOf } from './round-lines'
 import { roundsOf } from './rounds'
@@ -332,4 +333,60 @@ test('the card and the Gantt give a sized task the same end, by the times of its
   const card = workerCard({ ...shared, worker: 'a', numbers: {}, trailOf: () => undefined }, 430, { ...PLAIN, words: { ...CIRCUIT_WORDS.en, ...CARD_WORDS.en } }, AT)
   // Twenty minutes each instead of ten: four are gone, and five go between the two.
   for (const source of [board, card?.source ?? '']) expect(textsOf(source).flatMap(t => /ends ~\d\d:\d\d/.exec(t) ?? [])).toEqual(['ends ~08:16', 'ends ~08:41'])
+})
+
+// ---------------------------------------------------------------------------
+// The money, under the plan.
+
+const MONEY: Money = { parts: { orchestrator: 4, firstRound: 3, furtherRounds: 1.5, stopped: .6, outside: .3 }, isOrchestratorKnown: true,
+  tasks: [{ title: 'Orders', firstRound: 2, furtherRounds: 1.5, stopped: 0 }, { title: 'Prices', firstRound: 1, furtherRounds: 0, stopped: .6 }] }
+/** Where a text stands. */
+const lineOf = (source: string, said: string): number => labelsOf(source).find(l => l.text === said)?.y ?? NaN
+
+test('the money goes under the plan and its closing line, which it leaves as they are', () => {
+  const [plain, drawn] = [gantt(input(), 430, LOOK, AT), gantt(input({ money: MONEY }), 430, LOOK, AT)]
+  const closing = lineOf(drawn.source, 'If 3 is late, so is the end: 3 → 2 → 4 → 5')
+  expect(lineOf(drawn.source, 'Where the money went')).toBeGreaterThan(closing + 20)
+  expect(textsOf(drawn.source).slice(0, textsOf(plain.source).length)).toEqual(textsOf(plain.source))
+  expect(drawn.zones).toEqual(plain.zones)
+  expect(drawn.alt).toBe(`${plain.alt} · Where the money went 9.40 $: Orchestrator $4.00 (43%), Tasks, first round $3.00 (32%), Further rounds $1.50 (16%), Stopped before the end $0.60 (6%), Outside the plan $0.30 (3%)`)
+  expect(Math.max(...labelsOf(drawn.source).map(l => l.bottom))).toBeLessThan(drawn.height)
+  expect(drawn.actorsAt(0).height).toBeLessThanOrEqual(drawn.height)
+})
+
+test('its total is the figure of the card, and the entry\'s own cost stays on the card of an entry', () => {
+  expect(textsOf(sourceOf({ money: MONEY })).filter(t => t === '9.40 $')).toHaveLength(2)
+  const entry = { id: 'BKLG-012', title: 'Orders', isFound: true, cost: '$148', phases: [], next: [{ id: 'BKLG-013', title: 'Export' }] } as unknown as NonNullable<GanttInput['entry']>
+  const source = sourceOf({ money: MONEY, entry })
+  expect(textsOf(source).filter(t => t === '9.40 $')).toHaveLength(1)
+  expect(textsOf(source)).toContain('$148')
+  // What comes next in the backlog follows it.
+  expect(lineOf(source, 'BKLG-013')).toBeGreaterThan(lineOf(source, 'Prices'))
+  for (const W of WIDTHS) expect(troubles(sourceOf({ money: MONEY, entry }, W), W)).toEqual([])
+})
+
+test('with no cost the plan is what it was, whatever is known of the money', () => {
+  const nothing: Money = { parts: { orchestrator: 0, firstRound: 0, furtherRounds: 0, stopped: 0, outside: 0 }, tasks: [], isOrchestratorKnown: true }
+  expect(sourceOf({ money: nothing })).toBe(sourceOf())
+  expect(sourceOf({ money: MONEY, cost: undefined })).toBe(sourceOf({ cost: undefined }))
+})
+
+test('a flow with tasks nobody has taken, or with none yet, shows what it has cost so far', () => {
+  for (const over of [{ runs: [] }, { tasks: [], runs: [] }]) expect(textsOf(sourceOf({ ...over, money: MONEY }))).toContain('Where the money went')
+})
+
+for (const lang of ['en', 'it'] as const) for (const W of WIDTHS) test(`${lang} at ${W} px: the money is under every plan with nothing over anything`, () => {
+  const plan = longPlan(48)
+  const crew = plan.slice(0, 24).map((t, i) => run(`w${i}`, t.title, { ...face(t.figure), startedAt: AT - (60 - i) * MIN, ...(i < 16 ? done(i - 60, i - 40) : {}) }))
+  for (const over of [{}, { durations: {} }, { tasks: plan, runs: crew }, { tasks: [], runs: crew }, { tasks: [], runs: [] }]) for (const isOrchestratorKnown of [true, false]) {
+    expect(troubles(sourceOf({ ...over, money: { ...MONEY, isOrchestratorKnown } }, W, LOOKS[lang]), W)).toEqual([])
+  }
+})
+
+test('past the longest source the money stays whole and the last rows of the plan give way', () => {
+  const long = gantt(input({ tasks: longPlan(900), runs: [], money: MONEY }), 430, LOOK, AT)
+  expect(long.source.length).toBeLessThanOrEqual(SOURCE_LIMIT)
+  expect(textsOf(long.source)).toContain('and 860 more')
+  expect(textsOf(long.source).slice(-4)).toEqual(['Orders', '$3.50', 'Prices', '$1.60'])
+  expect(textsOf(long.source)).toContain('Outside the plan')
 })

@@ -42,9 +42,30 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 - **Dashboard**: [[BKLG-010]] P3 — sizes show in the pane and on the web page; in another project, after its update, the gate names the entries with none
 - **Desktop session**: [[BKLG-007]] — a check that cannot start reaches the orchestrator at once, with the reason
 - **Dashboard**: [[BKLG-011]] — with the session in a subfolder of a project, `/backlog-dashboard` shows that project's entries
+- **Real panel**: [[BKLG-012]] — the mouse on a stretch of a worker's timeline opens its popup, with files or commands; with the worker at work it stays
+  open long enough to be read
+- **Real panel**: [[BKLG-003]] P1 — a flow's cost rises as much as `/cost` does, an advisor's call included
+- **Real panel**: [[BKLG-003]] P2 — under the Gantt the five parts add up to the cost in the header, and the cost stands still once the flow is finished
+- **Codex run**: [[BKLG-003]] P3 — a relay that waits for Codex in the background stays one row at its first attempt, and its sample has Codex's model
 - **Real flows**: [[BKLG-009]] P1 — returns and defects of the lean Careful and Heavy are no more than before, and their cost is lower
 
 ## Open
+
+## BKLG-012 — savvy-progress: the timeline says what each stretch was
+
+- **Status**: in-progress — built and tested on 2026-12-30, way of opening it tried in the app; to see in the real panel
+- **Priority**: medium
+- **Size**: S
+- **Added**: 2026-12-29
+- **Manual**: yes (see it in the real panel)
+- **Architecture**: —
+- **Doc**: —
+- **Summary**: on a worker's card, resting the mouse on a stretch of the timeline opens a small popup: what it was (reads, writes, runs a
+  command, thinks), how long and from when to when, and the files with their edits or the commands with their outcome, red tests
+  included. Today a stretch keeps its kind and times alone, so the names must be kept with it; a command keeps its program and
+  subcommand, never its arguments. No hook runs and no tokens go. Narrow stretches need a wider zone to rest on.
+  Tried in the app: a `Box` lights under the mouse, but two joined by a hover `scope` do not open; an interactive
+  `Svg` with its own CSS does, at exact pixels.
 
 ## BKLG-011 — backlog: the dashboard pane finds the register from a subfolder
 
@@ -167,17 +188,18 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 ## BKLG-003 — savvy-progress: where the money went, and each tier's record
 
-- **Status**: open — wanted by the owner on 2026-12-28; its data starts with P6 of [[BKLG-001]]
+- **Status**: in-progress — measured and designed on 2026-12-29, built and tested on 2026-12-30; to see in the real panel
 - **Priority**: medium
 - **Size**: M
+- **Spent**: 1 h 2 min · $42.3
 - **Added**: 2026-12-28
 - **Manual**: no
 - **Architecture**: —
-- **Doc**: —
-- **Summary**: the cost of each task, with what was spent on further rounds, failed checks and stopped runs told apart; and per tier
-  and model, over sessions, how many tasks were accepted at the first round, with time and cost. The orchestrator gets that record in the
-  short answer it already reads when it plans, so it picks the tier on facts. Seen on 2026-12-29: what an advisor model
-  costs is in none of the panel's numbers; in a small trial it was $2.52 of $3.40.
+- **Doc**: [spec.md](features/money-and-record/spec.md)
+- **Summary**: the panel leaves out the orchestrator and the advisor, over half of the spend, and shows the workers 50% above their cost.
+  It reads Claude Code's own ledger instead; under the Gantt it tells where the money went (orchestrator, first round, further rounds,
+  stopped runs, outside the plan). Per tier and model, over sessions, it keeps how many tasks were accepted at the first round, with
+  median cost and time, and the orchestrator gets that in the short answer it already reads when it plans.
 
 ## BKLG-002 — savvy-flow: a check before a worker's report, and an optional tester
 

@@ -1,21 +1,25 @@
 import { commandName } from './shell'
 import type { Recorded, RecordedTask, Runs, RunSample, Size } from '../types'
 import { sizeFrom } from './size'
-import type { ActionKind, OpenAction, RelayAction, RelayMark, Trail, TrailFile, TrailSpan } from './trail'
+import type { ActionKind, OpenAction, RelayAction, RelayMark, Trail, TrailFile, TrailItem, TrailSpan } from './trail'
 
 export { commandName } from './shell'
 
 const SAMPLES_KEPT = 20
 
+/** False for a task that was only ever stopped, which has no time and no cost. */
+export const isFinished = (sample: RunSample): boolean => sample.rounds > 0
+
 export const durationsOf = (runs: Runs): Record<string, number[]> =>
-  Object.fromEntries(Object.entries(runs).map(([tier, samples]) => [tier, samples.map(sample => sample.ms)]))
+  Object.fromEntries(Object.entries(runs).map(([tier, samples]) => [tier, samples.filter(isFinished).map(sample => sample.ms)]))
 
 type FinishedRun = { title: string; tier: string; ms: number; endedAt: number; size?: Size }
 type PastDurations = { durations: Record<string, number[]>; ownDurations: Record<string, number[]>; sizeDurations?: Partial<Record<Size, number[]>> }
 
 /** How long past tasks took, each in one of the two: `ownDurations` are this flow's, recorded or only finished, the last to end
  * last. Those of both that had a size are in `sizeDurations` too. */
-export const flowDurations = (runs: Runs, recorded: Recorded['tasks'], finished: readonly FinishedRun[]): PastDurations => {
+export const flowDurations = (runs: Runs, tasks: Recorded['tasks'], finished: readonly FinishedRun[]): PastDurations => {
+  const recorded = Object.fromEntries(Object.entries(tasks).filter(([, task]) => isFinished(task.sample)))
   const own = new Map(Object.entries(recorded).map(([title, { tier, sample }]): [string, Omit<FinishedRun, 'title'>] => [title, { tier, ms: sample.ms, endedAt: sample.at, size: sample.size }]))
   for (const { title, tier, ms, endedAt, size } of finished) {
     const known = own.get(title)
@@ -28,7 +32,7 @@ export const flowDurations = (runs: Runs, recorded: Recorded['tasks'], finished:
   const ownDurations: Record<string, number[]> = {}
   for (const { tier, ms } of [...own.values()].sort((a, b) => a.endedAt - b.endedAt)) ownDurations[tier] = [...(ownDurations[tier] ?? []), ms]
   const sizeDurations: Partial<Record<Size, number[]>> = {}
-  for (const { size, ms } of [...Object.values(others).flat(), ...own.values()]) if (size) sizeDurations[size] = [...(sizeDurations[size] ?? []), ms]
+  for (const { size, ms } of [...Object.values(others).flat().filter(isFinished), ...own.values()]) if (size) sizeDurations[size] = [...(sizeDurations[size] ?? []), ms]
   return { durations: durationsOf(others), ownDurations, ...(Object.keys(sizeDurations).length ? { sizeDurations } : {}) }
 }
 
@@ -38,23 +42,68 @@ const isTime = (value: unknown): value is number => typeof value === 'number' &&
 const isSample = (value: unknown): value is RunSample => isObject(value) && typeof value.model === 'string' &&
   [value.at, value.ms, value.usd, value.rounds, value.sentBack].every(isTime)
 
-/** A sample is good for its time whatever its size says. */
-const withKnownSize = ({ size, ...sample }: RunSample): RunSample => {
+/** A sample is good for its time whatever the fields it may lack say. */
+const withKnownFields = ({ size, isPriced, stopped, ...sample }: RunSample): RunSample => {
   const known = sizeFrom(size)
-  return known ? { ...sample, size: known } : sample
+  return { ...sample, ...(known ? { size: known } : {}), ...(isPriced === true ? { isPriced } : {}),
+    ...(Number.isInteger(stopped) && Number(stopped) > 0 ? { stopped } : {}) }
 }
 
 /** The store's value read as runs; what is no sample is left out. */
 export const runsFrom = (value: unknown): Runs => isObject(value)
-  ? Object.fromEntries(Object.entries(value).map(([tier, samples]) => [tier, Array.isArray(samples) ? samples.filter(isSample).map(withKnownSize) : []])) : {}
+  ? Object.fromEntries(Object.entries(value).map(([tier, samples]) => [tier, Array.isArray(samples) ? samples.filter(isSample).map(withKnownFields) : []])) : {}
 
 const isSameSample = (a: RunSample, b: RunSample): boolean => a.at === b.at && a.ms === b.ms && a.usd === b.usd &&
   a.model === b.model && a.rounds === b.rounds && a.sentBack === b.sentBack && a.size === b.size
 
 /** The runs with a task's sample in, in place of the one its earlier attempts left. */
 export const withSample = (runs: Runs, tier: string, sample: RunSample, earlier?: Pick<RecordedTask, 'tier' | 'sample'>): Runs => {
-  const kept = earlier ? { ...runs, [earlier.tier]: (runs[earlier.tier] ?? []).filter(s => !isSameSample(s, earlier.sample)) } : runs
+  const held = earlier ? runs[earlier.tier] ?? [] : []
+  // One only: two tasks stopped at one moment have samples that are the same.
+  const place = earlier ? held.findIndex(s => isSameSample(s, earlier.sample)) : -1
+  const kept = earlier ? { ...runs, [earlier.tier]: held.filter((_, i) => i !== place) } : runs
   return { ...kept, [tier]: [...(kept[tier] ?? []), sample].slice(-SAMPLES_KEPT) }
+}
+
+/** A run that is over. `usd` is Claude's part, `codexUsd` what its Codex sessions gained in it; `isPriced` when they are all it cost. */
+export type EndedRun = Pick<RunSample, 'ms' | 'usd' | 'model' | 'sentBack' | 'size'> & {
+  id: string
+  tier: string
+  endedAt: number
+  isStopped: boolean
+  codexUsd: number
+  isPriced: boolean
+}
+
+/** Whether the run is in the task's record already. One counted as stopped that then finished is not. */
+export const isCounted = (task: RecordedTask, { id, isStopped }: Pick<EndedRun, 'id' | 'isStopped'>): boolean =>
+  task.runs.includes(id) && (isStopped || !Object.hasOwn(task.stops ?? {}, id))
+
+/** The task's sample with one more finished run in it. `codexUsd` is what Codex cost in the run. */
+const finishedAfter = (before: RunSample | undefined, run: EndedRun, codexUsd: number, stopped: number): RunSample => {
+  const done = before && isFinished(before) ? before : undefined
+  const usd = run.usd + codexUsd
+  const size = run.size ?? before?.size
+  return { at: done?.at ?? run.endedAt, ms: (done?.ms ?? 0) + run.ms, usd: (done?.usd ?? 0) + usd, model: run.model,
+    rounds: (done?.rounds ?? 0) + 1, sentBack: (done?.sentBack ?? 0) + run.sentBack, ...(size ? { size } : {}),
+    ...(run.isPriced && usd > 0 && (!done || done.isPriced) ? { isPriced: true } : {}), ...(stopped > 0 ? { stopped } : {}) }
+}
+
+const stoppedAfter = (before: RunSample | undefined, { endedAt, model }: EndedRun): RunSample =>
+  ({ ...(before ?? { at: endedAt, ms: 0, usd: 0, model, rounds: 0, sentBack: 0 }), stopped: (before?.stopped ?? 0) + 1 })
+
+/** A task's record after a run of it that is over: the sample to store, and the one whose place it takes. */
+export const recordedAfter = (known: RecordedTask | undefined, run: EndedRun): { task: RecordedTask; tier: string; sample: RunSample; earlier?: RecordedTask } => {
+  // A stop is the tier's it happened in. The rest of a task goes with it to another tier.
+  const earlier = known && (known.tier === run.tier || (isFinished(known.sample) && !run.isStopped)) ? known : undefined
+  const { [run.id]: countedAtStop, ...otherStops } = known?.stops ?? {}
+  const sample = run.isStopped ? stoppedAfter(earlier?.sample, run)
+    : finishedAfter(earlier?.sample, run, run.codexUsd + (countedAtStop ?? 0), (earlier?.sample.stopped ?? 0) - (countedAtStop === undefined ? 0 : 1))
+  const stops = run.isStopped ? { ...otherStops, [run.id]: run.codexUsd } : otherStops
+  const counted = { runs: [...new Set([...(known?.runs ?? []), run.id])], ...(Object.keys(stops).length ? { stops } : {}) }
+  const isApart = !earlier && known !== undefined && isFinished(known.sample)
+  return { tier: run.tier, sample, ...(earlier ? { earlier } : {}),
+    task: isApart ? { tier: known.tier, sample: known.sample, ...counted } : { tier: run.tier, sample, ...counted } }
 }
 
 export type Token = OpenAction | undefined
@@ -67,13 +116,35 @@ const kindOf = (tool: string): ActionKind | undefined =>
 
 const shortPath = (path: string): string => path.split(/[\\/]/).filter(Boolean).slice(-2).join('/')
 
+const ITEMS_KEPT = 3
+
+const spanItems = (input: readonly TrailItem[], otherItems = 0): Pick<TrailSpan, 'items' | 'otherItems'> => {
+  const kept = new Map<string, TrailItem>()
+  for (const item of input) {
+    const previous = kept.get(item.name)
+    if (previous) {
+      // How its last call ended: the red tests of two runs of one suite do not add up.
+      const outcome = item.outcome ?? previous.outcome
+      kept.set(item.name, { ...previous, count: previous.count + item.count, ...(outcome === undefined ? {} : { outcome }) })
+    } else if (kept.size < ITEMS_KEPT) kept.set(item.name, item)
+    else otherItems++
+  }
+  return { ...(kept.size ? { items: [...kept.values()] } : {}), ...(otherItems ? { otherItems } : {}) }
+}
+
+const joinedSpan = (left: TrailSpan, right: TrailSpan, to: number): TrailSpan => {
+  if (left.kind !== right.kind) return { ...left, to }
+  return { kind: left.kind, from: left.from, to,
+    ...spanItems([...(left.items ?? []), ...(right.items ?? [])], (left.otherItems ?? 0) + (right.otherItems ?? 0)) }
+}
+
 function boundedSpans(input: TrailSpan[]): TrailSpan[] {
   // A relay's actions are read after they happened, so they do not come in order of time.
   const spans = input.slice().sort((a, b) => a.from - b.from)
   for (let i = 1; i < spans.length; i++) {
     const left = spans[i - 1], right = spans[i]
     if (left && right && left.kind === right.kind && left.to !== undefined && right.to !== undefined && right.from - left.to < 3000) {
-      spans.splice(i - 1, 2, { kind: left.kind, from: left.from, to: Math.max(left.to, right.to) }); i--
+      spans.splice(i - 1, 2, joinedSpan(left, right, Math.max(left.to, right.to))); i--
     }
   }
   while (spans.length > 120) {
@@ -85,7 +156,7 @@ function boundedSpans(input: TrailSpan[]): TrailSpan[] {
     if (best < 0) { spans.shift(); continue }
     const left = spans[best - 1], right = spans[best]
     if (!left || !right || left.to === undefined || right.to === undefined) break
-    spans.splice(best - 1, 2, { kind: left.kind, from: left.from, to: Math.max(left.to, right.to) })
+    spans.splice(best - 1, 2, joinedSpan(left, right, Math.max(left.to, right.to)))
   }
   return spans
 }
@@ -100,7 +171,8 @@ const withFile = (trail: Trail, kind: ActionKind, path: string): Pick<Trail, 'fi
 }
 
 function opened(trail: Trail, { kind, what, paths }: Pick<OpenAction, 'kind' | 'what'> & { paths: string[] }, at: number): { trail: Trail; token: OpenAction } {
-  const span: TrailSpan = { kind, from: at }
+  const span = { kind, from: at }
+  const names = kind === 'cmd' && what ? [what] : paths
   const next = paths.reduce((seen, path) => ({ ...seen, ...withFile(seen, kind, path) }), trail)
   let commands = trail.commands
   let outcomeIndex: number | undefined
@@ -110,7 +182,7 @@ function opened(trail: Trail, { kind, what, paths }: Pick<OpenAction, 'kind' | '
     outcomeIndex = outcomes.length - 1
     commands = [...commands.filter(item => item.name !== what), { name: what, outcomes }].slice(-12)
   }
-  return { trail: { ...next, spans: boundedSpans([...trail.spans, span]), commands, last: [...trail.last, { kind, what }].slice(-5) },
+  return { trail: { ...next, spans: boundedSpans([...trail.spans, { ...span, ...spanItems(names.map(name => ({ name, count: 1 }))) }]), commands, last: [...trail.last, { kind, what }].slice(-5) },
     token: { span, kind, what, ...(outcomeIndex === undefined ? {} : { outcomeIndex }) } }
 }
 
@@ -125,11 +197,13 @@ export function began(trail: Trail, tool: string, input: Record<string, unknown>
 
 export function ended(trail: Trail, token: Token, at: number, outcome: boolean | number): Trail {
   if (!token) return trail
-  const index = trail.spans.findIndex(span => span.kind === token.span.kind && span.from === token.span.from && span.to === undefined)
-  if (index < 0) return trail
-  const spans = trail.spans.slice()
-  spans[index] = { ...token.span, to: at }
+  const index = trail.spans.findIndex(span => span.kind === token.span.kind && span.from === token.span.from && span.to === undefined
+    && (!span.items || span.items[0]?.name === token.what))
+  const started = trail.spans[index]
+  if (!started) return trail
   const mark = typeof outcome === 'number' ? outcome : outcome ? 'fail' : 'ok'
+  const spans = trail.spans.slice()
+  spans[index] = { ...started, to: at, ...(started.kind === 'cmd' && started.items ? { items: started.items.map(item => ({ ...item, outcome: mark })) } : {}) }
   let occurrences = 0
   const commands = trail.commands.map(item => {
     if (token.kind !== 'cmd' || item.name !== token.what) return item

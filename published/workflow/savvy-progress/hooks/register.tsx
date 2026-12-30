@@ -1,13 +1,14 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, CommandRunInput, EngineInterface, Register, SessionMessage, SessionRateLimit } from 'claude-code'
 
-import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, EntryLog, EntryPanel, Flow, FlowCourse, Lead, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PhasePress, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RunSample, Size, TierEstimates, Trail, UsageReadings, WindowHistory, RunStep } from '../types'
+import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, EntryLog, EntryPanel, Flow, FlowCourse, Lead, LedgerReading, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PhasePress, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RecordedTask, Runs, Size, Trail, UsageReadings, WindowHistory, WindowRates, RunStep } from '../types'
 import { boardOf, circuit, isDrawable } from './circuit'
 import { CARD_WORDS, workerCard } from './card'
+import type { WorkerCard } from './card'
 import { isChange, isCheckRun, startFailure } from './check'
 import { observedShellOutcome } from './outcome'
-import { EMPTY_TRAIL, began, ended, flowDurations, relayActionFrom, relayed, runsFrom, withSample } from './record'
-import type { Token } from './record'
+import { EMPTY_TRAIL, began, ended, flowDurations, isCounted, recordedAfter, relayActionFrom, relayed, runsFrom, withSample } from './record'
+import type { EndedRun, Token } from './record'
 import type { CircuitDrawing, CircuitLook, CircuitRun, CircuitTask, CircuitWords } from './circuit'
 import { backlogWatcher, boardOfEntry, namedEntry, panelFor, readEntry, rootPath } from './entry-board'
 import type { BacklogWatcher } from './entry-board'
@@ -18,6 +19,13 @@ import { ENTRANCE_MS, joinPixels } from './sketch'
 import type { Actors, Layers } from './sketch'
 import { pathOf } from './phases'
 import { hasPressed } from './phase-popup'
+import { billed, flowSpendFrom, orchestratorCost, readingOf, spentAfter, startAfter, steppedCost } from './ledger'
+import { moneyOf } from './money'
+import type { CodexMeter, Money } from './money'
+import { costOf, turnCostOf } from './prices'
+import { estimatesLine, tierRecord, windowShare } from './tier-record'
+import { heldHover } from './timeline-popup'
+import type { HeldHover } from './timeline-popup'
 import { LINE_H, LINE_WORDS, lineMarkup, linesOf, withPress } from './round-lines'
 import type { FlowLine, FlowLines } from './round-lines'
 import { NO_COURSE, courseAfter, isOutsideFlow, roundOfTask, roundsOf } from './rounds'
@@ -871,17 +879,6 @@ async function refreshCodexModels($: EngineInterface): Promise<void> {
   await update($, models, prev => ({ ...prev, codex }))
 }
 
-// USD per million tokens: input, output, cache read, cache write (5-minute TTL).
-// The engine reports tokens, not money, so the panel's cost is an estimate.
-const PRICES: [RegExp, [number, number, number, number]][] = [
-  [/fable|mythos/, [10, 50, 0.25, 12.5]],
-  [/opus-5-5/, [4, 20, 0.2, 5]],
-  [/opus/, [5, 25, 0.5, 6.25]],
-  [/sonnet/, [2, 10, 0.2, 2.5]],
-  [/haiku-5-5/, [0.1, 0.5, 0.01, 0.125]],
-  [/haiku/, [1, 5, 0.1, 1.25]],
-]
-
 // USD per million: input, output, cached input. Standard short-context estimates,
 // verified 2026-11-12 against https://developers.openai.com/api/docs/models and
 // https://developers.openai.com/api/docs/pricing (current family versions).
@@ -1049,13 +1046,13 @@ export const budgetSummary = (usage: UsageReadings, at: number): BudgetSummary =
 // window's recent history. Other sessions on the same plan move the window too, so the share errs high.
 const MIN_SPEND_USD = 0.5
 const CLAUDE_TIERS: readonly string[] = ['fable', 'heavy', 'careful', 'medium', 'light', 'tools']
+const ALL_TIERS: readonly string[] = [...CLAUDE_TIERS, ...Object.keys(CODEX_WEARS)]
 // The costly tiers each family's ask verdict holds back until the user decides.
 const GATED_TIERS: Readonly<Record<string, PlanFamily>> = {
   fable: 'claude', heavy: 'claude', careful: 'claude', 'codex-sol': 'codex', 'codex-astra': 'codex',
 }
 const FAMILY_NAME: Readonly<Record<PlanFamily, string>> = { claude: 'Claude', codex: 'Codex' }
 const WINDOW_NAME: Readonly<Record<PlanWindowKey, string>> = { fiveHour: '5h', week: 'week' }
-const roundTo = (n: number, digits: number): number => Math.round(n * 10 ** digits) / 10 ** digits
 
 const percentPerUsd = (usage: UsageReadings, family: PlanFamily, key: PlanWindowKey, at: number): number | undefined => {
   const value = usage[family]?.[key]
@@ -1068,19 +1065,12 @@ const percentPerUsd = (usage: UsageReadings, family: PlanFamily, key: PlanWindow
   return spent >= MIN_SPEND_USD && moved > 0 ? moved / spent : undefined
 }
 
-// Finished Claude runs with a measured cost, per tier; null shares until the windows have moved with spend.
-export const tierEstimates = (runs: AgentRun[], usage: UsageReadings, at: number): TierEstimates => {
-  const rates = { fiveHour: percentPerUsd(usage, 'claude', 'fiveHour', at), week: percentPerUsd(usage, 'claude', 'week', at) }
-  const estimates: TierEstimates = {}
-  for (const tier of CLAUDE_TIERS) {
-    const done = runs.filter(r => r.status === 'done' && r.costUsd > 0 && isSavvy(r.type) && tierOf(r.type) === tier)
-    if (!done.length) continue
-    const usd = done.reduce((sum, r) => sum + r.costUsd, 0) / done.length
-    const share = (rate: number | undefined): number | null => rate === undefined ? null : roundTo(usd * rate, 1)
-    estimates[tier] = { runs: done.length, usd: roundTo(usd, 2), fiveHour: share(rates.fiveHour), week: share(rates.week) }
-  }
-  return estimates
-}
+// None for a window until it has moved with spend.
+export const claudeRates = (usage: UsageReadings, at: number): WindowRates =>
+  Object.fromEntries(PLAN_WINDOWS.flatMap(key => {
+    const rate = percentPerUsd(usage, 'claude', key, at)
+    return rate === undefined ? [] : [[key, rate]]
+  }))
 
 const soonestReset = (usage: UsageReadings, family: PlanFamily, at: number): string => {
   const resets = PLAN_WINDOWS.map(key => usage[family]?.[key]?.resetsAt)
@@ -1145,7 +1135,7 @@ const decisionHolds = (usage: UsageReadings, family: PlanFamily, at: number): bo
 }
 
 // An Agent call of a costly tier, refused while its family asks and the user has not decided; open otherwise.
-export const budgetGate = (subagentType: string, usage: UsageReadings, runs: AgentRun[], at: number, language: Lang = 'en'): string | undefined => {
+export const budgetGate = (subagentType: string, usage: UsageReadings, past: Runs, at: number, language: Lang = 'en'): string | undefined => {
   if (!isSavvy(subagentType)) return undefined
   const tier = tierOf(subagentType)
   const family = GATED_TIERS[tier]
@@ -1158,8 +1148,12 @@ export const budgetGate = (subagentType: string, usage: UsageReadings, runs: Age
     return { window: WINDOW_NAME[key], used: Math.round(w.used), projected: Math.round(w.projectedAtReset ?? w.used),
       resetsAt: w.resetsAt ?? '', exhaustsAt: w.exhaustsAt }
   })
-  const estimate = family === 'claude' ? tierEstimates(runs, usage, at)[tier] : undefined
-  const share = PLAN_WINDOWS.flatMap(window => estimate?.[window] == null ? [] : [{ window, percent: estimate[window]! }])
+  const usd = tierRecord(tier, past[tier] ?? [])?.usd
+  const rates = claudeRates(usage, at)
+  const share = PLAN_WINDOWS.flatMap(window => {
+    const percent = windowShare(tier, usd, rates[window])
+    return percent === undefined ? [] : [{ window, percent }]
+  })
   return STRINGS[language].gate({ family: FAMILY_NAME[family], key: family, tier, facts, share })
 }
 
@@ -1295,9 +1289,41 @@ async function refreshClaudeUsage($: EngineInterface, force = false): Promise<vo
   })
   if (!claimed) return
   try {
-    const claude = claudePlanUsage((await $.session.usage()).rateLimits)
-    if (claude) await update($, usageReadings, prev => recordPlanUsage(prev, 'claude', claude, at))
+    const askedAt = await nextReadingAt($)
+    const { rateLimits, cost } = await $.session.usage()
+    const claude = claudePlanUsage(rateLimits)
+    const reading = readingOf(cost, askedAt)
+    if (claude || reading) await update($, usageReadings, prev => {
+      const spent = spentAfter(prev, reading, 0)
+      return claude ? recordPlanUsage(spent, 'claude', claude, at) : spent
+    })
   } catch { /* Keep the last valid observation and its age. */ }
+}
+
+// Ledger readings are told apart by when they were asked for, and two asked in one millisecond still have an order.
+// Module scope is fine: after a reload the clock alone is ahead of every earlier reading.
+let lastReadingAt = 0
+async function nextReadingAt($: EngineInterface): Promise<number> {
+  const at = await $.clock.now()
+  return (lastReadingAt = Math.max(at, lastReadingAt + 1))
+}
+
+// An agent's total in the ledger, or undefined where there is none to read: its row then goes by the price list.
+async function agentReading($: EngineInterface, agentId: string): Promise<LedgerReading | undefined> {
+  try {
+    const askedAt = await nextReadingAt($)
+    return readingOf((await $.agent.list()).find(a => a.id === agentId)?.cost, askedAt)
+  } catch { return undefined }
+}
+
+// The session's Claude spend brought up to now. `listed` is the list's price of the step just made, for a host with no ledger.
+async function followSpend($: EngineInterface, listed: number): Promise<void> {
+  let reading: LedgerReading | undefined
+  try {
+    const askedAt = await nextReadingAt($)
+    reading = readingOf((await $.session.usage()).cost, askedAt)
+  } catch { /* No ledger to read. */ }
+  if (reading || listed > 0) await update($, usageReadings, prev => spentAfter(prev, reading, listed))
 }
 
 // What Codex did goes in its relay's trail; written only when a status file tells something new.
@@ -1328,7 +1354,7 @@ async function refreshCodexUsage($: EngineInterface, force = false): Promise<voi
       const files = (await $.fs.list(directory)).filter(f => f.kind === 'file' && !f.isLink &&
         f.name.endsWith('.json') && STATUS_NAME.test(f.name.slice(0, -5)) && f.size <= STATUS_MAX_BYTES)
         .sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name))
-      const wanted = new Set([...(await read($, past)), ...(await read($, agents))].map(a => a.codexStatus).filter(Boolean))
+      const wanted = new Set([...(await read($, past)), ...(await read($, agents))].flatMap(a => [a.codexStatus, ...(a.codexBefore ?? [])]).filter(Boolean))
       // The end of a relay's earlier session too, once the relay has declared the next one.
       for (const trail of Object.values(await read($, trails))) for (const name of Object.keys(trail.relayed ?? {})) wanted.add(name)
       wanted.add('snapshot')
@@ -1383,12 +1409,34 @@ export const planUsageText = (usage: Pick<UsageReadings, 'claude' | 'codex' | 'p
   return [family('Claude', 'claude', planAt(usage.claude, at)), family('Codex', 'codex', planAt(usage.codex, at))].filter(Boolean).join('  ')
 }
 
-const codexAccount = (a: AgentRun, usage: UsageReadings) => {
-  const status = a.codexStatus && usage.statuses[a.codexStatus]
-  return status ? { tokens: status.totalTokenUsage.input_tokens + status.totalTokenUsage.output_tokens,
-    cost: codexCostOf(status.model || a.codexModel || tierOf(a.type), status.totalTokenUsage) } : { tokens: undefined, cost: undefined }
+type CodexUse = { session: string | null; tokens: number; cost: number | undefined }
+
+// What a relay's row says of its Codex sessions, one after another: all that each has used so far. A session taken up
+// again under a new status name is there once, as its fullest status has it.
+const codexUses = (a: AgentRun, usage: UsageReadings): CodexUse[] => {
+  const uses = new Map<string, CodexUse>()
+  for (const name of [...(a.codexBefore ?? []), ...(a.codexStatus ? [a.codexStatus] : [])]) {
+    const status = usage.statuses[name]
+    if (!status) continue
+    const tokens = status.totalTokenUsage.input_tokens + status.totalTokenUsage.output_tokens
+    const key = status.sessionId ?? name
+    if (tokens >= (uses.get(key)?.tokens ?? 0)) uses.set(key, { session: status.sessionId, tokens,
+      cost: codexCostOf(status.model || a.codexModel || tierOf(a.type), status.totalTokenUsage) })
+  }
+  return [...uses.values()]
 }
 
+// The cost is unknown when that of one session is.
+const codexAccount = (a: AgentRun, usage: UsageReadings): { tokens: number | undefined; cost: number | undefined } => {
+  const uses = codexUses(a, usage)
+  if (!uses.length) return { tokens: undefined, cost: undefined }
+  return { tokens: uses.reduce((sum, use) => sum + use.tokens, 0),
+    cost: uses.reduce<number | undefined>((sum, { cost }) => (sum === undefined || cost === undefined ? undefined : sum + cost), 0) }
+}
+
+// None where there is no session to count.
+const codexSessions = (a: AgentRun, usage: UsageReadings): (CodexUse & { session: string })[] =>
+  tierOf(a.type) in CODEX_WEARS ? codexUses(a, usage).flatMap(use => (use.session ? [{ ...use, session: use.session }] : [])) : []
 
 const hasClaudeUsage = (a: AgentRun): boolean => a.steps > 0 || a.tokens > 0 || a.contextTokens > 0 || a.costUsd > 0
 
@@ -1405,27 +1453,6 @@ const hasContext = (a: AgentRun): boolean => Boolean(a.contextMax) && (a.steps >
 const rowStats = (a: AgentRun, usage: UsageReadings, at: number): string => {
   const ctx = hasContext(a) ? `${tr().ctx} ${ctxOf(a)}%` : ''
   return [[ctx, accountText(a, usage)].filter(Boolean).join(' · '), fmtTime(elapsed(a, at))].filter(Boolean).join(' ')
-}
-
-type Usage = {
-  input_tokens: number
-  output_tokens: number
-  cache_read_input_tokens: number
-  cache_creation_input_tokens: number
-}
-
-const priceOf = (model: string): [number, number, number, number] =>
-  PRICES.find(([re]) => re.test(model.toLowerCase()))?.[1] ?? [4, 20, 0.2, 5]
-
-export const costOf = (model: string, u: Usage): number => {
-  const [i, o, r, w] = priceOf(model)
-  return (
-    ((u.input_tokens || 0) * i +
-      (u.output_tokens || 0) * o +
-      (u.cache_read_input_tokens || 0) * r +
-      (u.cache_creation_input_tokens || 0) * w) /
-    1e6
-  )
 }
 
 // Haiku 4.5 and older have a 200k window; Haiku 5.5 and every other current model, 1M.
@@ -1564,12 +1591,9 @@ export const totals = (list: AgentRun[], at: number, usage: UsageReadings = EMPT
     tokens: knownClaude ? list.reduce((s, a) => s + a.tokens, 0) : undefined }
   const codex: { cost: number | undefined; tokens: number | undefined } = { cost: undefined, tokens: undefined }
   const sessions = new Map<string, { tokens: number; cost?: number }>()
-  for (const a of list) {
-    const status = a.codexStatus && usage.statuses[a.codexStatus]
-    if (!(tierOf(a.type) in CODEX_WEARS) || !status || !status.sessionId) continue
-    const own = codexAccount(a, usage)
-    const previous = sessions.get(status.sessionId)
-    if (own.tokens !== undefined && (!previous || own.tokens >= previous.tokens)) sessions.set(status.sessionId, { tokens: own.tokens, cost: own.cost })
+  for (const own of list.flatMap(a => codexSessions(a, usage))) {
+    const previous = sessions.get(own.session)
+    if (!previous || own.tokens >= previous.tokens) sessions.set(own.session, own)
   }
   for (const own of sessions.values()) {
     codex.tokens = (codex.tokens ?? 0) + own.tokens
@@ -1588,11 +1612,41 @@ const outsideOf = (view: PaneView, rows: AgentRun[]): AgentRun[] => {
   return rows.filter(a => isOutsideFlow({ key: norm(a.description), startedAt: a.startedAt }, planKeys, finishedAt))
 }
 
-// The flow's figures, in every view: what ran outside it is left out, unless it is all there is.
-const flowTotals = (view: PaneView, rows: AgentRun[], at: number): ReturnType<typeof totals> => {
-  const outside = new Set(outsideOf(view, rows))
+// The rows the flow's figures count: what ran outside it is left out, unless it is all there is.
+const countedRows = <Row extends AgentRun>(view: PaneView, rows: Row[]): Row[] => {
+  const outside = new Set<AgentRun>(outsideOf(view, rows))
   const own = rows.filter(a => !outside.has(a))
-  return totals(own.length ? own : rows, at, view.usage ?? EMPTY_USAGE)
+  return own.length ? own : rows
+}
+
+// The orchestrator's own cost from the flow's start to its end, or to now; undefined with no flow, or no ledger to tell it.
+const leadCost = (view: PaneView): number | undefined =>
+  orchestratorCost(view.course?.spentBefore, view.course?.spentAtEnd ?? flowSpendFrom(view.usage ?? EMPTY_USAGE, [...(view.past ?? []), ...view.agents]))
+
+// The flow's figures, in every view. The orchestrator is in the cost where it is known; the tokens and the time are the workers'.
+export const flowTotals = (view: PaneView, rows: AgentRun[], at: number): ReturnType<typeof totals> => {
+  const workers = totals(countedRows(view, rows), at, view.usage ?? EMPTY_USAGE)
+  const lead = leadCost(view)
+  return lead === undefined ? workers : { ...workers, claude: { ...workers.claude, cost: lead + (workers.claude.cost ?? 0) } }
+}
+
+// Where that cost went; undefined with no flow. The plan outlives the flow's bar, which a reload or the user puts away.
+export const flowMoney = (view: PaneView): Money | undefined => {
+  const usage = view.usage ?? EMPTY_USAGE
+  const plan = boardTasks(view.plan, view.flow)
+  const orchestratorUsd = leadCost(view)
+  if (!view.flow && !plan.length && orchestratorUsd === undefined) return undefined
+  const live = new Set<AgentRun>(view.agents)
+  const rows: PastRun[] = countedRows(view, [...(view.past ?? []), ...view.agents])
+  return moneyOf({
+    plan: plan.map(t => ({ key: norm(t.title), title: t.title })),
+    rows: rows.map(a => {
+      const codex = codexSessions(a, usage).map(({ session, tokens, cost }): CodexMeter => ({ session, tokens, usd: cost ?? 0 }))
+      return { key: norm(a.description), title: a.description || a.type, startedAt: a.startedAt, isLive: live.has(a), round: a.round, isStopped: a.status === 'failed',
+        ...(a.isTask ? { isTask: true } : {}), claudeUsd: a.costUsd, ...(codex.length ? { codex } : {}) }
+    }),
+    ...(orchestratorUsd === undefined ? {} : { orchestratorUsd }),
+  })
 }
 
 // What both families cost together; none when neither is known.
@@ -2180,7 +2234,7 @@ const circuitOf = (view: PaneView, W: number, at: number, moveAt: number, since:
 }
 
 // The card or the Gantt that is open, `W` wide; null when it cannot be drawn, and the view under it is.
-const openedOf = (what: Opened, data: OpenedData, view: PaneView, W: number, at: number, moveAt: number, pressed: { lines: LinePress[]; phase: PhasePress | null }): GanttDrawing | null => {
+const openedOf = (what: Opened, data: OpenedData, view: PaneView, W: number, at: number, moveAt: number, pressed: { lines: LinePress[]; phase: PhasePress | null }): (GanttDrawing & Pick<WorkerCard, 'hover'>) | null => {
   try {
     const usage = view.usage ?? EMPTY_USAGE
     const tasks = circuitTasks(view)
@@ -2192,7 +2246,8 @@ const openedOf = (what: Opened, data: OpenedData, view: PaneView, W: number, at:
     const rows = [...(view.past ?? []), ...view.agents]
     if (what.kind === 'gantt') {
       const cost = wholeCost(flowTotals(view, rows, at))
-      return gantt({ ...shared, lines: linesIn(view, tasks, shared.runs, at, pressed.lines).lines, lead: leadName(view.lead), ...(cost === undefined ? {} : { cost }),
+      const money = flowMoney(view)
+      return gantt({ ...shared, lines: linesIn(view, tasks, shared.runs, at, pressed.lines).lines, lead: leadName(view.lead), ...(cost === undefined ? {} : { cost }), ...(money ? { money } : {}),
         ...(pressed.phase ? { phasePress: pressed.phase } : {}),
         ...(data.entry ? { entry: data.entry } : {}), ...(data.overview ? { overview: data.overview } : {}) }, W, { ...look, words: { ...circuitWords(), ...GANTT_WORDS[lang] } }, moveAt)
     }
@@ -2437,11 +2492,24 @@ const nextTask = (a: AgentRun, title: string, tasks: PlannedTask[]): Pick<AgentR
     ? { description: a.description, round: a.round + 1, stepNote: title } : { description: title, round: 1 }
 }
 
+// The host wakes a worker whose background work is over with a resume, as SendMessage does with a next task: here no title
+// waits for it, and it was between two turns or had left that work behind at its report. Its run goes on.
+const isWoken = (a: AgentRun): boolean => !a.nextTitle && (isWorkLeft(a) ||
+  (a.status === 'running' && (a.isWaiting === true || a.pendingCompletion === true || (a.relayStatus !== undefined && a.relayStatus !== 'running'))))
+
+const awake = (a: AgentRun, model: string): AgentRun =>
+  ({ ...a, model, status: 'running', endedAt: undefined, isWaiting: undefined, waitingSince: undefined, pendingCompletion: undefined,
+    isHandedBack: undefined, leftBackground: undefined, ...(isRelayed(a) ? { relayStatus: 'running', relayEndedAt: undefined } : {}) })
+
+// The relay's Codex job goes by a new name at each of its runs, also within one of the relay's.
+const withStatusName = ({ codexStatus, codexBefore = [] }: AgentRun, name: string): Pick<AgentRun, 'codexStatus' | 'codexBefore'> =>
+  !codexStatus || codexStatus === name ? { codexStatus: name } : { codexStatus: name, codexBefore: [...codexBefore.filter(n => n !== name), codexStatus] }
+
 // A resume starts the row over: the row as it was goes to `past`, ended, without what only
 // a live run has. Its id gains its start, as the live row keeps the old one.
 const retired = (a: AgentRun, at: number, tasks: PlannedTask[]): PastRun => {
   const { nextTitle: _, isWaiting: _w, waitingSince: _s, pendingCompletion: _p, activity: _a, activityId: _i, activityAt: _t,
-    codexState: _c, relayStatus: _r, relayEndedAt: _e, ...row } = a
+    codexState: _c, relayStatus: _r, relayEndedAt: _e, ledger: _l, isBilled: _b, ...row } = a
   return { ...row, id: `${a.id}@${a.startedAt}`, status: a.status === 'failed' ? 'failed' : 'done', endedAt: a.endedAt ?? at,
     ...(isTaskOf(tasks, a.description) ? { isTask: true } : {}) }
 }
@@ -2450,9 +2518,14 @@ async function keepPast($: EngineInterface, replaced: AgentRun | undefined, at: 
   if (replaced && hasClaudeUsage(replaced)) await update($, past, rows => [...rows, retired(replaced, at, tasks)].slice(-PAST_MAX))
 }
 
+// A resumed worker's queued title starts a row at its next model turn, not at a further step of the one under way.
+const isQueuedTaskDue = (a: AgentRun, turnId: string, index: number): boolean =>
+  Boolean(a.nextTitle) && ((a.relayStatus ?? a.status) !== 'running' || (index === 0 && a.turnId !== turnId))
+
 // SendMessage can reuse an agent directly, without an agent.spawn event.
-// Consume its title on a new model turn, before requesting the model or usage.
-async function beginQueuedTask($: EngineInterface, agentId: string, turnId: string, index: number, recorder: Recorder): Promise<void> {
+// Consume its title on a new model turn, before requesting the model or usage. `reading` is the agent's total at that
+// moment: what was billed until then is the replaced row's.
+async function beginQueuedTask($: EngineInterface, agentId: string, turnId: string, index: number, recorder: Recorder, reading: LedgerReading | undefined): Promise<void> {
   const at = await $.clock.now()
   const tasks = await readTasks($)
   // Set on every run of the updater, which may run again on a conflict.
@@ -2461,14 +2534,14 @@ async function beginQueuedTask($: EngineInterface, agentId: string, turnId: stri
     replaced = undefined
     return list.map(a => {
       if (a.agentId !== agentId) return a
-      const isNewTurn = (a.relayStatus ?? a.status) !== 'running' || (index === 0 && a.turnId !== turnId)
-      if (!a.nextTitle || !isNewTurn) return a.turnId === turnId ? a : { ...a, turnId }
-      replaced = a
+      if (!a.nextTitle || !isQueuedTaskDue(a, turnId, index)) return a.turnId === turnId ? a : { ...a, turnId }
+      replaced = billed(a, reading)
+      const ledger = startAfter(replaced)
       const task = nextTask(a, a.nextTitle, tasks)
       return { id: a.id, agentId: a.agentId, type: a.type, ...task, ...keptCheck(a, task.description),
         ...(a.name ? { name: a.name } : {}), model: a.model, ...(a.effort ? { effort: a.effort } : {}),
         turnId, status: 'running', startedAt: at, contextMax: a.contextMax, contextTokens: 0, tokens: 0, costUsd: 0, steps: 0,
-        ...(a.isWorkflow ? { isWorkflow: true } : {}) }
+        ...(ledger ? { ledger } : {}), ...(a.isWorkflow ? { isWorkflow: true } : {}) }
     })
   })
   if (replaced) {
@@ -2500,11 +2573,13 @@ async function pruneTrails($: EngineInterface): Promise<void> {
 async function reconcile($: EngineInterface, stoppingAgentId?: string): Promise<void> {
   const listedAt = await $.clock.now()
   lastListAt = listedAt
+  const askedAt = await nextReadingAt($)
   const infos = await $.agent.list()
   if (stoppingAgentId) await debugResume($, 'agent.list:stop', infos.filter(a => a.id === stoppingAgentId || a.parentId === stoppingAgentId),
     { agentId: stoppingAgentId })
   const usage = await read($, usageReadings)
-  await update($, agents, list => reconciled(list, infos, listedAt, usage))
+  const totals = new Map(infos.map(i => [i.id, readingOf(i.cost, askedAt)]))
+  await update($, agents, list => reconciled(list.map(a => billed(a, a.agentId ? totals.get(a.agentId) : undefined)), infos, listedAt, usage))
   await syncRunning($)
 }
 
@@ -2541,14 +2616,18 @@ async function runBudgetCommand($: EngineInterface, e: CommandRunInput): Promise
 }
 
 // The host accepts text results; both tools expose the same compact JSON line, and the tiers'
-// estimates on a line of their own once a tier has a finished run.
+// record on a line of its own once a tier has a finished task.
 const formatBudgetText = (budget: BudgetSummary): string => `budget: ${JSON.stringify(budget)}`
+
+async function recordLine($: EngineInterface, usage: UsageReadings, at: number): Promise<string | undefined> {
+  // The answer is worth more than its record: it goes without where that cannot be told.
+  try { return estimatesLine(ALL_TIERS, await read($, runs), claudeRates(usage, at)) } catch { return undefined }
+}
 
 async function budgetLines($: EngineInterface): Promise<string> {
   const usage = await read($, usageReadings), at = await $.clock.now()
-  const estimates = tierEstimates(await read($, agents), usage, at)
-  return [formatBudgetText(budgetSummary(usage, at)),
-    ...(Object.keys(estimates).length ? [`estimates: ${JSON.stringify(estimates)}`] : [])].join('\n')
+  const estimates = await recordLine($, usage, at)
+  return [formatBudgetText(budgetSummary(usage, at)), ...(estimates ? [estimates] : [])].join('\n')
 }
 
 // ---------------------------------------------------------------------------
@@ -2560,8 +2639,7 @@ async function entryReading($: EngineInterface, rows: AgentRun[]): Promise<Entry
   // As the runs already recorded left each session, and as its status says now: the more of the two.
   const codexUsd = { ...(await read($, recordedRuns)).codexUsd }
   for (const row of rows) {
-    const session = row.codexStatus && usage.statuses[row.codexStatus]?.sessionId
-    if (session) codexUsd[session] = Math.max(codexUsd[session] ?? 0, codexAccount(row, usage).cost ?? 0)
+    for (const { session, cost } of codexSessions(row, usage)) codexUsd[session] = Math.max(codexUsd[session] ?? 0, cost ?? 0)
   }
   return { at: await $.clock.now(), claudeUsd: usage.spentUsd?.claude ?? 0, codexUsd, runs: rows }
 }
@@ -2755,31 +2833,37 @@ type Recorder = { writing: Promise<void> }
 
 const STORE_TRIES = 4
 
-// Its run is over for good: no answer waits for the roster, and no background work of its own holds it.
+// Its run is over: it failed or was stopped, or no answer waits for the roster and no background work of its own holds it.
 const isSettled = (a: AgentRun): a is AgentRun & { endedAt: number } =>
-  a.status === 'done' && a.endedAt !== undefined && !a.pendingCompletion && !a.isWaiting
+  a.endedAt !== undefined && (a.status === 'failed' || (a.status === 'done' && !a.pendingCompletion && !a.isWaiting))
+
+// A relay's model and cost are its Codex's, the relay's own cost with it. A round that ran no Codex keeps the model of the
+// task's earlier ones, and the relay's own where Codex was never seen.
+function endedRun({ id, isStopped }: Pick<EndedRun, 'id' | 'isStopped'>, row: AgentRun & { endedAt: number }, known: RecordedTask | undefined, countedUsd: Recorded['codexUsd'], usage: UsageReadings, size: Size | undefined): EndedRun {
+  const tier = tierOf(row.type), isRelay = tier in CODEX_WEARS
+  const uses = isRelay ? codexUses(row, usage) : []
+  const codexModel = isRelay ? (row.codexStatus && usage.statuses[row.codexStatus]?.model) || row.codexModel || (known?.tier === tier ? known.sample.model : '') : ''
+  return { id, isStopped, tier, endedAt: row.endedAt, ms: Math.max(0, row.endedAt - row.startedAt),
+    model: codexModel || row.model, sentBack: row.checkRefusals ?? 0, usd: row.costUsd,
+    codexUsd: uses.reduce((sum, { session, cost }) => sum + Math.max(0, (cost ?? 0) - (session ? countedUsd[session] ?? 0 : 0)), 0),
+    isPriced: row.costUsd > 0 && (!isRelay || (uses.length > 0 && uses.every(use => use.cost !== undefined))), ...(size ? { size } : {}) }
+}
 
 async function recordRun($: EngineInterface, row: AgentRun & { endedAt: number }): Promise<void> {
   const { tasks, codexUsd } = await read($, recordedRuns)
-  const id = `${row.agentId ?? row.id}@${row.startedAt}`
-  if (Object.values(tasks).some(task => task.runs.includes(id))) return
-  const title = norm(row.description), tier = tierOf(row.type)
-  const earlier = Object.hasOwn(tasks, title) ? tasks[title] : undefined
-  const status = row.codexStatus ? (await read($, usageReadings)).statuses[row.codexStatus] : undefined
-  const sessionUsd = status ? codexCostOf(status.model || row.codexModel || tier, status.totalTokenUsage) ?? 0 : 0
-  const countedUsd = status?.sessionId ? codexUsd[status.sessionId] ?? 0 : 0
-  const size = sizeOf(await readTasks($), row.description) ?? earlier?.sample.size
-  const sample: RunSample = { at: earlier?.sample.at ?? row.endedAt, ms: (earlier?.sample.ms ?? 0) + Math.max(0, row.endedAt - row.startedAt),
-    usd: (earlier?.sample.usd ?? 0) + row.costUsd + Math.max(0, sessionUsd - countedUsd),
-    model: status?.model || row.codexModel || row.model, rounds: (earlier?.sample.rounds ?? 0) + 1,
-    sentBack: (earlier?.sample.sentBack ?? 0) + (row.checkRefusals ?? 0), ...(size ? { size } : {}) }
+  const end = { id: `${row.agentId ?? row.id}@${row.startedAt}`, isStopped: row.status === 'failed' }
+  if (Object.values(tasks).some(task => isCounted(task, end))) return
+  const title = norm(row.description)
+  const known = Object.hasOwn(tasks, title) ? tasks[title] : undefined
+  const usage = await read($, usageReadings)
+  const { task, tier, sample, earlier } = recordedAfter(known, endedRun(end, row, known, codexUsd, usage, sizeOf(await readTasks($), row.description)))
   for (let attempt = 0; attempt < STORE_TRIES; attempt++) {
     const held = await $.store.get('runs', { isVersioned: true })
     const next = withSample(runsFrom(held.value), tier, sample, earlier)
     if (!(await $.store.set('runs', next, { ifVersion: held.version })).isSet) continue
     await update($, recordedRuns, (prev): Recorded => ({
-      tasks: { ...prev.tasks, [title]: { tier, sample, runs: [...(earlier?.runs ?? []), id] } },
-      codexUsd: status?.sessionId ? { ...prev.codexUsd, [status.sessionId]: Math.max(countedUsd, sessionUsd) } : prev.codexUsd,
+      tasks: { ...prev.tasks, [title]: task },
+      codexUsd: codexSessions(row, usage).reduce((all, { session, cost }) => ({ ...all, [session]: Math.max(all[session] ?? 0, cost ?? 0) }), prev.codexUsd),
     }))
     await update($, runs, () => next)
     return
@@ -2801,6 +2885,7 @@ export const register: Register = (on, options) => {
   // What the panel has on the screen: its width, and since when; what comes in with the card or the Gantt just opened.
   let width = { W: 0, since: 0 }
   let entering: { openedAt: number; whole: string; drawn: Actors } | undefined
+  let hovering: HeldHover | undefined
   const watcher = backlogWatcher()
   on('ui.close', async ($, e, next) => {
     if (e.id === PANE) watcher.cancel()
@@ -2827,7 +2912,7 @@ export const register: Register = (on, options) => {
         '(used, resetsAt, projectedAtReset, exhaustsAt, pace, policy, verdict). ' +
         'A verdict of ask needs the user\'s decision before long work (the Agent tool refuses a costly tier of that family until it is recorded); over is accepted by full policy; ' +
         'under pace the verdict is retier (projection over 100%, with an advice string per window: move ready work to a family with headroom first) or spend (weekly under 90% with the reset under two days away); fiveHour also carries cap (resume, hold, or null when not recorded). ' +
-        'Once a tier has finished runs, a third line, estimates:, gives its mean cost and share of each window. ' +
+        "A third line, estimates:, gives each tier's record: tasks, first-round share, median cost, time. " +
         'A call that sets tasks ends with the routing card, which tier takes what: re-tier each open task against it before its launch. ' +
         'For the main session only: a call from a subagent is ignored (workers report with `step`).',
       inputSchema: {
@@ -2866,7 +2951,7 @@ export const register: Register = (on, options) => {
                 title: { type: 'string', description: 'A few words; reused verbatim as the Agent description.' },
                 tier: {
                   type: 'string',
-                  enum: [...CLAUDE_TIERS, ...Object.keys(CODEX_WEARS), 'other'],
+                  enum: [...ALL_TIERS, 'other'],
                   description: 'The savvy tier; `other` for an agent of the project that is no savvy worker, named in `agent`.',
                 },
                 after: { type: 'array', items: { type: 'integer' }, description: 'Numbers of the tasks this one waits for.' },
@@ -2898,7 +2983,7 @@ export const register: Register = (on, options) => {
       description: 'Read the current budget summary per family (claude, codex) and window (fiveHour, week), without changing the progress bar. ' +
         'Returns a string: a budget: line with compact JSON containing used, resetsAt, projectedAtReset, exhaustsAt, pace, policy and verdict (ok, over, ask, retier, spend), for retier and spend an advice string, and on fiveHour cap (resume, hold or null). ' +
         'Null projection fields mean no estimate yet; ask needs the user\'s decision before long work. Policies are set by /savvy-budget, or by decide with policy pace. ' +
-        'Once a tier has finished runs, a second line, estimates:, gives per tier the runs, their mean cost in USD and that cost as a percent of each Claude window (null until observed).',
+        'A second line, estimates:, gives the record of each tier: tasks, share done in one round, median cost, time, share of each Claude window, stopped runs.',
       inputSchema: { type: 'object', properties: {}, required: [] },
     })
     await $.tool.register({
@@ -3054,6 +3139,7 @@ export const register: Register = (on, options) => {
     const rows = [...await read($, agents), ...await read($, past)]
     const started = new Set(rows.map(a => norm(a.description)))
     const log = await read($, entryLog)
+    await followSpend($, 0)
     const reading = log || input.entry !== undefined || await read($, entryPanel) ? await entryReading($, rows) : undefined
     if (isAnotherFlow) {
       await recordFinished($, recorder)
@@ -3066,7 +3152,8 @@ export const register: Register = (on, options) => {
       await update($, recordedRuns, prev => ({ ...prev, tasks: {} }))
     }
     const roundCall: CourseCall = { round: input.round, at: await $.clock.now(), isNewFlow: isAnotherFlow, isFinished: input.finished === true,
-      hasTasks: sent.length > 0, hasPlan: boardTasks(await read($, lastPlan), prev).length > 0 }
+      hasTasks: sent.length > 0, hasPlan: boardTasks(await read($, lastPlan), prev).length > 0,
+      spent: flowSpendFrom(await read($, usageReadings), [...await read($, agents), ...await read($, past)]) }
     let step = courseAfter(NO_COURSE, roundCall)
     let moved: MovedTask[] = []
     // One right after the other, every read done, or a call that overlaps this one leaves them on different plans.
@@ -3130,7 +3217,7 @@ export const register: Register = (on, options) => {
           ...(tierOf(a.type) in CODEX_WEARS ? {
             ...(input.model?.trim() ? { codexModel: input.model.trim() } : {}),
             ...(input.effort?.trim() ? { codexEffort: input.effort.trim() } : {}),
-            ...(input.codexStatus?.trim() ? { codexStatus: input.codexStatus.trim() } : {}),
+            ...(input.codexStatus?.trim() ? withStatusName(a, input.codexStatus.trim()) : {}),
           } : {}),
           // A worker that skipped nothing keeps the row it always had.
           ...(skipped ? { stepSkipped: skipped } : {}),
@@ -3332,7 +3419,7 @@ export const register: Register = (on, options) => {
       await noteRefusal($, { tier: topTierKey(subagent, e.model)! })
       return { deny: topRefusal }
     }
-    const budgetRefusal = budgetGate(subagent, await read($, usageReadings), await read($, agents), await $.clock.now(), lang)
+    const budgetRefusal = budgetGate(subagent, await read($, usageReadings), await read($, runs), await $.clock.now(), lang)
     if (budgetRefusal) {
       await noteRefusal($, { family: GATED_TIERS[tierOf(subagent)]! })
       return { deny: budgetRefusal }
@@ -3374,14 +3461,22 @@ export const register: Register = (on, options) => {
     // Until the first model request names the run's own, the effort its Agent call asked for.
     const effort = askedEffort.get(e.tool_use_id)
     const tasks = await readTasks($)
+    // An agent that had a row before goes on with its total in the ledger: the new row starts from it.
+    const resumedId = e.resume?.agentId ?? started.agentId
+    const isKnown = resumedId !== undefined && (await read($, agents)).some(a => a.agentId === resumedId)
+    const reading = isKnown ? await agentReading($, resumedId) : undefined
     // Set on every run of the updater, which may run again on a conflict.
     let replaced: AgentRun | undefined
     await update($, agents, list => {
-      const previous = e.resume && list.find(a => a.agentId === e.resume?.agentId)
+      const before = e.resume && list.find(a => a.agentId === e.resume?.agentId)
+      const previous = before && billed(before, reading)
+      replaced = undefined
+      if (previous && isWoken(previous)) return list.map(a => (a === before ? awake(previous, started.model) : a))
       replaced = previous || undefined
       const existing = list.find(a => started.agentId && a.agentId === started.agentId)
       const task = previous ? nextTask(previous, previous.nextTitle || e.description, tasks)
         : { description: e.description, round: existing && norm(e.description) === norm(existing.description) ? existing.round : 1 }
+      const ledger = previous ? startAfter(previous) : existing && startAfter(billed(existing, reading))
       const run: AgentRun = {
         id: started.agentId ?? e.tool_use_id,
         agentId: started.agentId,
@@ -3397,6 +3492,7 @@ export const register: Register = (on, options) => {
         contextMax: windowOf(started.model),
         tokens: 0,
         costUsd: 0,
+        ...(ledger ? { ledger } : {}),
         steps: 0,
         ...(e.workflow ? { isWorkflow: true } : {}),
       }
@@ -3416,19 +3512,23 @@ export const register: Register = (on, options) => {
   // Each model request of a subagent: live context, tokens and cost.
   on('turn.step', async function* ($, e, next) {
     if (e.agentId) await refreshClaudeUsage($)
+    let isListRead = false
     if (e.agentId) {
       const row = (await read($, agents)).find(a => a.agentId === e.agentId)
-      if (row?.nextTitle && ((row.relayStatus ?? row.status) !== 'running' || (e.index === 0 && row.turnId !== e.turnId))) checkErrors.delete(e.agentId)
+      const isDue = row !== undefined && isQueuedTaskDue(row, e.turnId, e.index)
+      if (isDue) checkErrors.delete(e.agentId)
       if (e.index === 0 || row?.nextTitle) await debugResume($, 'turn.step', e,
         { agentId: row?.agentId, description: row?.description, summary: row?.nextTitle, turnId: row?.turnId })
-      await beginQueuedTask($, e.agentId, e.turnId, e.index, recorder)
+      const reading = isDue ? await agentReading($, e.agentId) : undefined
+      isListRead = isDue
+      await beginQueuedTask($, e.agentId, e.turnId, e.index, recorder, reading)
     }
     const result = yield* next(e)
     const agentId = e.agentId
     const usage = result.usage
     // Every model step, the main session's too, is Claude spend: the window moves with all of it.
-    const spent = usage ? costOf(usage.model || e.model, usage) : 0
-    if (spent > 0) await update($, usageReadings, prev => ({ ...prev, spentUsd: { ...prev.spentUsd, claude: (prev.spentUsd?.claude ?? 0) + spent } }))
+    const listed = usage ? costOf(usage.model || e.model, usage) : 0
+    await followSpend($, listed)
     if (!agentId) await rememberLead($, usage?.model || e.model, typeof e.effort === 'string' ? e.effort : undefined)
     if (!agentId || !usage) return result
 
@@ -3436,6 +3536,8 @@ export const register: Register = (on, options) => {
     await rememberClaudeModels($, [model])
     // A run that had ended (an idle teammate, a resumed agent) runs again.
     const isRevived = (await read($, agents)).some(a => a.agentId === agentId && a.status !== 'running')
+    // One roster a step: where a queued title took it to start its row, this step goes by the list until the tick reads the next.
+    const reading = isListRead ? undefined : await agentReading($, agentId)
     await update($, agents, list =>
       list.map(a =>
         a.agentId !== agentId
@@ -3466,7 +3568,7 @@ export const register: Register = (on, options) => {
                 (usage.input_tokens || 0) +
                 (usage.output_tokens || 0) +
                 (usage.cache_creation_input_tokens || 0),
-              costUsd: a.costUsd + costOf(model, usage),
+              ...steppedCost(a, reading, listed),
               steps: a.steps + 1,
             },
       ),
@@ -3552,7 +3654,7 @@ export const register: Register = (on, options) => {
               ? {
                   model: e.usage.model || a.model,
                   tokens: e.usage.input_tokens + e.usage.output_tokens + e.usage.cache_creation_input_tokens,
-                  costUsd: costOf(e.usage.model || a.model, e.usage),
+                  ...(a.isBilled ? {} : { costUsd: turnCostOf(e.usage.model || a.model, e.usage) }),
                 }
               : {}),
           }
@@ -3749,15 +3851,22 @@ export const register: Register = (on, options) => {
       const spacer = (key: string, across: number, down: number) => <Svg key={key} source={blankSvg(across, down)} alt="" width={across} height={down} />
       // The board is replaced whenever a word on it changes; what moves lies over it, and is replaced only when the flow
       // does. The popup of a phase over both, then a grid of transparent buttons.
-      const layers = (board: Pick<GanttDrawing, 'source' | 'alt' | 'height' | 'zones' | 'popup'>, actors: Actors, from: null | 'gantt') => (
-        <Box position="relative">
+      const layers = (board: Pick<GanttDrawing, 'source' | 'alt' | 'height' | 'zones' | 'popup'> & Pick<WorkerCard, 'hover'>, actors: Actors, from: null | 'gantt') => (
+        <Box position="relative" flexDirection={board.hover ? 'column' : undefined}>
           <Svg key="board" source={board.source} alt={board.alt} width={W} height={board.height} />
+          {board.hover && board.hover.top + board.hover.height > board.height && spacer('below-card', W, board.hover.top + board.hover.height - board.height)}
           <Box position="absolute" top={0} left={0}>
             <Svg key="actors" source={actors.source} alt={s.agentsCount} width={W} height={actors.height} />
           </Box>
           {board.popup && (
             <Box key="popup" position="absolute" top={0} left={0}>
               <Svg key="popup" source={board.popup.source} alt={board.popup.alt} width={W} height={board.popup.height} />
+            </Box>
+          )}
+          {board.hover && (
+            <Box key="timeline-hover" position="absolute" top={0} left={0} flexDirection="column" gap={0}>
+              {spacer('above-timeline', W, board.hover.top)}
+              <Svg key="timeline-details" source={board.hover.source} alt={board.hover.alt} width={W} height={board.hover.height} isInteractive />
             </Box>
           )}
           {board.zones.length > 0 && (
@@ -3789,11 +3898,12 @@ export const register: Register = (on, options) => {
         const gone = Math.max(0, clockAt - what.at)
         const { source: whole } = inside.actorsAt(0)
         if (!entering || entering.openedAt !== what.at || entering.whole !== whole) entering = { openedAt: what.at, whole, drawn: inside.actorsAt(gone) }
+        hovering = inside.hover && heldHover(hovering, inside.hover, `${what.at}/${W}/${lang}`, clockAt)
         return (
           <Box flexDirection="column">
             {header}
             {controls({ first: <Button key="back" label={s.back} plain onPress={() => goBack($, watcher)} /> })}
-            {layers(inside, gone < ENTRANCE_MS ? entering.drawn : inside.actorsAt(gone), 'gantt')}
+            {layers({ ...inside, hover: hovering?.hover }, gone < ENTRANCE_MS ? entering.drawn : inside.actorsAt(gone), 'gantt')}
           </Box>
         )
       }

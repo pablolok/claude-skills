@@ -72,6 +72,20 @@ test('tasks sent after the end, with no title, begin afresh', () => {
   expect(courseAfter(OVER, call({ hasTasks: true, hasPlan: true }))).toEqual({ course: { rounds: [] }, opensRound: false, isAfresh: true })
 })
 
+test('the money is kept as the flow started and as it was finished, until another starts', () => {
+  const [first, later] = [{ sessionUsd: 10, workersUsd: 1 }, { sessionUsd: 40, workersUsd: 5 }]
+  const { course } = courseAfter(OVER, call({ isNewFlow: true, spent: first }))
+  expect(course.spentBefore).toEqual(first)
+  const closed = courseAfter(course, call({ round: 'Forms', isFinished: true, spent: later })).course
+  expect(closed).toMatchObject({ spentBefore: first, spentAtEnd: later })
+  const last = { sessionUsd: 90, workersUsd: 5 }
+  expect(courseAfter(closed, call({ isFinished: true, spent: last })).course.spentAtEnd).toEqual(later)
+  // Taken up again: the $26 its orchestrator had cost stay, the $50 spent since do not count.
+  const again = courseAfter(closed, call({ hasTasks: true, spent: last })).course
+  expect(again).toEqual({ rounds: [], spentBefore: { sessionUsd: 64, workersUsd: 5 } })
+  expect(courseAfter(closed, call({ isNewFlow: true })).course).toEqual({ rounds: [] })
+})
+
 // ---------------------------------------------------------------------------
 // What the drawings read.
 

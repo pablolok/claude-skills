@@ -33,7 +33,7 @@ the mod needs.
   progress, context, estimated cost and time. Each savvy tier animates its own figure (Tools wears Medium's
   costume in a color of its own); `prefers-reduced-motion` stops them. **Clear finished** (*Svuota finiti* in Italian), beside the Finished heading, empties that list; the
   orchestrator can do the same with the progress tool's `clearFinished: true`. The cleared runs stay counted in the
-  header's cost, tokens and time and in the tier estimates, running runs and planned tasks are untouched, and a
+  header's cost, tokens and time and in the tiers' records, running runs and planned tasks are untouched, and a
   cleared run that runs again comes back.
   In a flow with rounds the list shows the circuit's lines (see below), in the terminal as plain text buttons, and under
   each open one its rows: at work, finished, planned. The headings go, and Clear finished moves among the buttons at the
@@ -93,6 +93,7 @@ the mod needs.
   opens the plan over time: what is delivered, what is under way, an estimate of the rest, and the chain of tasks that decides when the
   plan ends. A press on a Gantt row opens its worker's card, and Back returns to where the press was. The Gantt row and
   card lane show the same end for a task. On the worker's current lane the card also shows how much time is left.
+  Hover over a timeline stretch to see its kind, timing, file counts, or command outcomes, including red tests.
   Estimates use past durations, the last ones of this flow counting more, and, once two steps are closed, the worker's
   pace. Only as many tasks go on at once as the flow has been running, with its usual pause between two in the same
   place, so the chain also holds a task that waits for a place alone. The header gives the likely end as a range, from
@@ -108,6 +109,14 @@ the mod needs.
   plan's end. When the flow works on a backlog entry, a press on one of the entry's phases opens a popup that says what the
   phase delivers, and the worker's card names the phase the flow is on. A new flow closes what is open, and so does
   clearing the worker's finished runs. None of this uses model tokens.
+- **Where the money went**: under the Gantt, as soon as the flow has a cost, its total split in up to five parts, each with
+  its cost and its share: the orchestrator, the tasks at their first round, the further rounds (a task given back to its worker), the
+  runs that failed or were stopped before their end, and the work on no task of the plan. A stopped run is in that part whatever its round, and also
+  when it was outside the plan. The parts add up to the flow's cost as the header and the Gantt's card give it, the
+  orchestrator included; each row of a Codex session has what the session gained in it. Under them are the costliest
+  tasks, at most four, each with its first round, further rounds and stopped runs. With no ledger to read, the
+  orchestrator's cost is not known: the total is then the workers', and a line says so. On a backlog entry the card gives the entry's own cost, over all
+  its flows, and this section the flow's.
 - **Live tool call**: a running worker's row shows the tool call it has been in for 30 seconds or more, with its
   description (or a file's own name, a pattern, a command's program) and its time, in place of its step note
   (`2/6 · Bash: Run the full test suite · 3:05`); the note comes back when the call returns. A worker parked on its
@@ -181,11 +190,20 @@ the mod needs.
   with a card of at most eight lines: which tier takes what, and the Codex intensity that matches each
   Claude tier, to share by budget headroom when the user asked to balance the families. The same card is added to the main session's context after
   a compaction or a resume (`classic.SessionStart`), while a plan is open.
-- **Tier estimates**: every model step of the session, the main session's included, adds its estimated price to a
-  running Claude spend, stored with each plan reading. Over a window's recent history, the percent it moved per
-  dollar spent turns a tier's mean finished run (savvy Claude tiers, runs with a measured cost) into a share of the
+- **Each tier's record**: every task that ends leaves a sample in the plugin's store, one for all the sessions and projects on
+  the machine: its tier, model, time, cost, rounds and size, with no title, path or project name. The last twenty of a
+  tier are kept. On the model the tier used last they give its finished tasks, the share of them finished in one round (a
+  report sent back for its check is still that round), their median cost and median time. A run that failed or was
+  stopped is counted too, whatever the reason, a usage limit included; a task that was only ever stopped adds to that count
+  and to nothing else. A Codex sample has Codex's model, the cost of its sessions with the relay's, and the whole time of the
+  job: a worker the host wakes when its background command is over goes on with the same run. The costs recorded by
+  earlier versions are not used, as they came from an old price list; their times and rounds are. A relay's sample under Claude's
+  model, which those versions left where they lost its Codex job, is not in the record.
+- **Tier estimates**: a running Claude spend follows the session's cost in Claude Code's ledger, the main session's
+  steps and the advisor's calls included, and is stored with each plan reading. Over a window's recent history, the percent it moved per
+  dollar spent turns the median cost of a tier's tasks (savvy Claude tiers) into a share of the
   5-hour and weekly windows. Other sessions on the same plan move the windows too, so the share errs high; under
-  half a dollar of spend or no movement leaves it `null`.
+  half a dollar of spend or no movement there is none.
 - **Status snapshots**: savvy-flow ships the zero-dependency Node writer `scripts/codex-status.mjs`. Each relay picks
   a unique status name, declares it through `step` without changing its step count, and pipes `codex exec --json`
   through the writer. The writer atomically replaces a snapshot of at most 16 KiB about once a second, including a
@@ -201,8 +219,9 @@ the mod needs.
   changes. It never reads Codex rollouts: the engine's `$.fs.read` rejects files larger than 4 MiB.
 - **Family totals**: cost reads `Claude $x · Codex $y`, and tokens split the same way; the Codex part
   appears only when Codex is in use (a Codex worker in the list or a Codex plan reading), so
-  a session without it shows Claude alone. Claude totals include all
-  engine-reported subagent requests, including Codex's Claude relays. Claude cache reads contribute to cost and
+  a session without it shows Claude alone. Claude's cost includes the orchestrator's own since the flow began, where Claude
+  Code's ledger tells it; tokens and time are the workers' alone. Claude totals include all
+  engine-reported subagent requests, including Codex's Claude relays and the advisor's calls a worker makes. Claude cache reads contribute to cost and
   context but not to the token total. A writer adds each completed turn's `usage` to prior instrumented snapshots of
   the same session, including resumes under a new status name. The panel counts the largest cumulative snapshot
   once per session id. Work done before any status writer ran is unavailable. Codex tokens are `input_tokens +
@@ -277,7 +296,7 @@ the mod needs.
   with no name. A call that opens a round with its tasks and gives no `total` gets `done` plus those tasks. A task sent
   again in a later round moves there, and the answer says so when it already has runs. A flow that names no round has none.
   After `finished: true`, a run that starts on no task of the plan is **outside the flow**: its cost, tokens and time are
-  not in the panel's figures, unless nothing else ran. A finished task taken up again is still the flow's. The time shown
+  not in the panel's figures, unless nothing else ran. The orchestrator's own cost stops there too. A finished task taken up again is still the flow's. The time shown
   is the time with at least one worker at work, so a night between two days is not in it.
   A run shows the effort its Agent call asked for, then the one the engine reports for each request. Its result is a
   string: `ok: <label>` first, then `budget: <compact JSON>` on the next line. The JSON groups `claude` and `codex`,
@@ -300,7 +319,7 @@ the mod needs.
   It is what the entry had already spent, read once from its register when the flow names it, plus everything since: a
   line given twice, or never copied, does not make the next one wrong. The time is the time with at least one
   worker running, overlapping ones counted once. The cost is the estimate of Claude and Codex together, and it counts
-  the orchestrator too, while the panel's header counts the workers alone; an advisor model's calls are in neither.
+  the orchestrator and its advisor too, as the panel's header does for the flow.
   Both start when the flow names the entry, not before, and go on through a re-plan under a new title that names the
   entry again, until the flow is finished.
   Where the register cannot be read, the entry is not in it, or its `Spent` is no time and cost, the line has only what
@@ -338,9 +357,12 @@ the mod needs.
   under way. A temporary read failure keeps the last good overview. A missing register or open section leaves the
   usual Gantt.
 - `mcp__savvy-progress__budget`: returns the string `budget: <compact JSON>` with the same summary, without changing
-  the bar or state. Once a savvy Claude tier has a finished run, both tools add a last line,
-  `estimates: <compact JSON>`: per tier its `runs`, mean `usd`, and that cost as a percent of `fiveHour` and `week`
-  (`null` until observed).
+  the bar or state. Once a savvy tier, Claude's or Codex's, has a finished task in the store, both tools add a line with each
+  tier's record, 420 characters at most:
+  `estimates: careful 12 tasks 83% first $4.2 14m 5h 1.5% week 0.3%; codex-sol 8 tasks 63% first $6.1 13m 2 stopped`.
+  That is the finished tasks, the share finished in one round, the median cost and time, and for Claude's tiers the share
+  of each window that cost takes. What is not known is left out, and `stopped` is there only when a run was. Where the line would be longer,
+  the tiers that cost least give up their shares first, then the tiers with the fewest tasks go.
 - `mcp__savvy-progress__decide`: records the user's yes (`family`, `answer` quoting their words) to costly work on a
   family whose verdict is `ask`, opening the budget gate until that family's next reset. Ignored from a worker.
   The words must come from a user message after the gate's refusal: their own text, or an option they picked or wrote
@@ -368,8 +390,15 @@ the mod needs.
   the stop. A finished run whose count stayed open reads `3/5 · counter not closed` in grey, its bar grey at its
   partial length and without the stale note, so it reads neither as work under way nor as work left undone.
 
-Both costs are estimates from token counts and built-in tables (`PRICES` for Claude, `GPT_PRICES` for Codex in
-`hooks/register.tsx`). GPT family rates use current Standard short-context API prices, verified on 2026-11-12 in
+Both costs are estimates. Claude's is read from Claude Code's own ledger, the one `/cost` totals: a worker's is what its
+agent's total gained since the row began, read after each of its steps and every five seconds while anything runs, so
+retries, compactions and an advisor's calls are in it. Where there is no ledger to read (a workflow's agents, a
+teammate in a pane of its own) the row is priced from its token counts by the list in `hooks/prices.ts`, read on
+2026-12-29 at [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing): a floor, without
+the advisor. A row goes by one or the other, never by both, and a version the list does not have takes the prices of the
+newest one of its family.
+
+Codex's is priced from token counts by `GPT_PRICES` in `hooks/register.tsx`. GPT family rates use current Standard short-context API prices, verified on 2026-11-12 in
 [OpenAI's model catalog](https://developers.openai.com/api/docs/models) and
 [pricing page](https://developers.openai.com/api/docs/pricing): input/output/cached input per million tokens are
 Luna $0.10/$0.50/$0.01, Terra $1/$5/$0.05, Sol $2/$10/$0.10, Astra $10/$50/$1. Older or future model versions use
@@ -452,6 +481,11 @@ payload and timing are unconfirmed, and that transition order is a tested race s
 | `hooks/phases.ts` | The phase stops and entry details drawn around the Gantt, with tests beside it. |
 | `hooks/phase-popup.ts` | The popup of a phase stop, and the buttons on the stops; its tests are in `phase-popup.test.ts`. |
 | `hooks/spent.ts` | The time at work, and the entry's time and cost calculation for the Gantt and the tool's answer. |
+| `hooks/ledger.ts` | What Claude Code's cost ledger says of a row, of the session and of the orchestrator's part of a flow; its tests are in `ledger.test.ts`. |
+| `hooks/money.ts` | The parts a flow's cost is made of, and what each task took; its tests are in `money.test.ts`. |
+| `hooks/money-section.ts` | Those parts and the costliest tasks as drawn under the Gantt, and their words; its tests are in `money-section.test.ts`. |
+| `hooks/tier-record.ts` | How a tier has done, from its samples in the store, and the `estimates:` line; its tests are in `tier-record.test.ts`. |
+| `hooks/prices.ts` | The price list of the Claude models, for where there is no ledger; its tests are in `prices.test.ts`. |
 | `hooks/rounds.ts` | The flow's rounds: what a call does to them, what each one holds, and what ran outside the flow; its tests are in `rounds.test.ts`. |
 | `hooks/round-lines.ts` | The lines the circuit, the list and the Gantt share, one for each round and one for what ran outside the flow: which are open, what they say, their drawing; its tests are in `round-lines.test.ts`. |
 | `hooks/run-order.ts` | The order of runs, and which one a task shows. |

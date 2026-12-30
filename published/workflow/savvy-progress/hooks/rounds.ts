@@ -1,7 +1,8 @@
 // A flow's rounds: named groups of tasks, one after the other. Pure: what a `progress` call does to them, and what the
 // drawings read of them. A round here is always the flow's (`FlowRound`, a task's `flowRound`); the `round` of a run and
 // of a chip is another thing, the attempt at one task, which the panel calls "attempt 2".
-import type { FlowCourse, FlowRound } from '../types'
+import type { FlowCourse, FlowRound, FlowSpend } from '../types'
+import { startResumed } from './ledger'
 import { currentOf, inOrder, isOpen } from './run-order'
 import type { OrderedRun } from './run-order'
 import { workTime } from './spent'
@@ -13,8 +14,9 @@ const roundName = (value: unknown): string | undefined =>
 
 const isNamed = (round: FlowRound | undefined, name: string): boolean => round?.name?.toLowerCase() === name.toLowerCase()
 
-/** A `progress` call, as far as the rounds go. `isNewFlow`: it starts with a clean board. `hasPlan`: the board had tasks before it. */
-export type CourseCall = { round: unknown; at: number; isNewFlow: boolean; isFinished: boolean; hasTasks: boolean; hasPlan: boolean }
+/** A `progress` call, as far as the rounds go. `isNewFlow`: it starts with a clean board. `hasPlan`: the board had tasks before it.
+ * `spent`: where the money stands at it, kept by the calls that start the flow and end it. */
+export type CourseCall = { round: unknown; at: number; isNewFlow: boolean; isFinished: boolean; hasTasks: boolean; hasPlan: boolean; spent?: FlowSpend }
 
 /** The course after `call`. `isAfresh`: the rounds before are gone, and what the kept tasks say of them with them. */
 export const courseAfter = (course: FlowCourse, call: CourseCall): { course: FlowCourse; opensRound: boolean; isAfresh: boolean } => {
@@ -28,9 +30,13 @@ export const courseAfter = (course: FlowCourse, call: CourseCall): { course: Flo
   // The tasks from before the first name are a round of their own, open since the flow began.
   const before: FlowRound[] = !rounds.length && call.hasPlan && !call.isNewFlow ? [{ openedAt: 0 }] : rounds
   const closedAt = finishedAt ?? (call.isFinished ? call.at : undefined)
+  const spentBefore = call.isNewFlow ? call.spent : isResumed ? startResumed(course.spentBefore, course.spentAtEnd, call.spent) : course.spentBefore
+  const spentAtEnd = closedAt === undefined ? undefined : finishedAt === undefined ? call.spent : course.spentAtEnd
   return { opensRound, isAfresh, course: {
     rounds: opensRound ? [...before, { name, openedAt: call.at }] : rounds,
     ...(closedAt === undefined ? {} : { finishedAt: closedAt }),
+    ...(spentBefore ? { spentBefore } : {}),
+    ...(spentAtEnd ? { spentAtEnd } : {}),
   } }
 }
 

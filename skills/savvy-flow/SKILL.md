@@ -307,8 +307,8 @@ design or 3D tool, a device. Which ones exist depends on the user's setup; the r
   independent tasks of different topics run in parallel, as section 1 says.
 - **Pace the costly tiers against the plan's rolling usage windows.** Before starting or resuming a long worker at
   Fable, Heavy or Careful (Codex Sol or Astra for Codex's own windows), read the `budget` summary returned by the
-  progress tool; its read-only `budget` tool can refresh your view without changing the bar. Its `estimates` line,
-  once a tier has finished runs, gives what one run of that tier has cost as a share of each Claude window. For a
+  progress tool, or the read-only `budget` tool. Its `estimates` line is each tier's record so far: tasks,
+  share done in one round, median cost and time, share of the Claude windows; a low first share asks for a tier up. For a
   family with any `ask` verdict (only a family the user set to `within`), ask the user before starting or resuming long work on it, giving the projection
   (percent at reset or when it runs out), the reset and that estimate; the Agent tool refuses those tiers until the
   answer is recorded. On a yes, record it with the `decide` tool, quoting their words (it holds until the family's

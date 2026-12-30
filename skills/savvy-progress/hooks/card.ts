@@ -12,9 +12,11 @@ import type { EntryPath } from './phases'
 import { COLOR, coversMarkup, cut, dashedBar, endingOf, entranceOf, eventsOf, forecastAt, isWithinLimit, joinPixels, lasted, MINUTE_MS, num, pill, pillWidth, rect, shownAt, text, tick, TIME_WORDS, widthOf, wrapped } from './sketch'
 import type { Actors, Cover, Entrance, Layers, SketchLook, TextLook, TimeWords } from './sketch'
 import { FONT, plainText, xml } from './text'
+import { KIND_COLOR, timelineHover } from './timeline-popup'
+import type { Stretch, TimelineHover, TimelineLane, TimelineWords } from './timeline-popup'
 import type { ActionKind, CommandOutcome, Trail, TrailAction, TrailCommand, TrailFile } from './trail'
 
-export type CardWords = TimeWords & {
+export type CardWords = TimeWords & TimelineWords & {
   /** What the worker is doing, after its letter. */
   doing: Record<ActionKind, string>
   stopped: string
@@ -22,8 +24,6 @@ export type CardWords = TimeWords & {
   since: (time: string) => string
   ago: (time: string) => string
   remaining: (time: string) => string
-  /** The kinds of the timeline and of the lines on the screen. */
-  kinds: Record<ActionKind | 'think', string>
   noTrail: string
   codex: string
   phase: string
@@ -49,10 +49,7 @@ export type CardWords = TimeWords & {
   free: string
   files: string
   biggerIs: string
-  edits: (count: number) => string
-  reads: (count: number) => string
   others: (count: number) => string
-  redTests: (count: number) => string
   testMark: string
   errorMark: string
 }
@@ -73,6 +70,7 @@ export const CARD_WORDS: Readonly<Record<'en' | 'it', CardWords>> = {
     files: 'What it worked on', biggerIs: 'bigger = worked on it more', edits: n => `${n} ${n === 1 ? 'edit' : 'edits'}`, reads: n => `${n} ${n === 1 ? 'read' : 'reads'}`,
     others: n => `${n} more ${n === 1 ? 'file' : 'files'}`,
     redTests: n => `${n} ${n === 1 ? 'red test' : 'red tests'}`, testMark: 'red tests, how many', errorMark: 'error: failed to start or halted',
+    timelineAlt: 'Timeline details', fromTime: time => `from ${time}`, lessThanMinute: 'less than a minute', calls: n => `${n} calls`, commandError: 'error', commandOk: 'ok',
   },
   it: {
     ...TIME_WORDS.it, doing: { read: 'legge un file', edit: 'scrive un file', cmd: 'esegue un comando' }, stopped: 'si è fermato', finished: 'ha consegnato',
@@ -86,6 +84,7 @@ export const CARD_WORDS: Readonly<Record<'en' | 'it', CardWords>> = {
     files: 'Su cosa ha lavorato', biggerIs: 'più grande = ci ha lavorato di più', edits: n => `${n} ${n === 1 ? 'modifica' : 'modifiche'}`, reads: n => `${n} ${n === 1 ? 'lettura' : 'letture'}`,
     others: n => `${n === 1 ? 'un altro file' : `altri ${n} file`}`,
     redTests: n => `${n} ${n === 1 ? 'test rosso' : 'test rossi'}`, testMark: 'test rossi, quanti', errorMark: 'errore: non partito o interrotto',
+    timelineAlt: 'Dettagli della linea del tempo', fromTime: time => `dalle ${time}`, lessThanMinute: 'meno di un minuto', calls: n => `${n} esecuzioni`, commandError: 'errore', commandOk: 'ok',
   },
 }
 
@@ -123,15 +122,13 @@ const CODE = { size: 10, isMono: true }
 // ---------------------------------------------------------------------------
 // What the card says, before any drawing.
 
-/** One stretch of a lane: a kind of action, or the thinking between two. */
-export type Stretch = { kind: ActionKind | 'think'; from: number; to: number }
-
 // A shorter gap between two actions is not drawn as thinking.
 const THINK_MS = 3000
 
 /** A run's time from its start to `until`, without holes; empty when nothing of what it did is known. */
 export const stretchesOf = (run: CircuitRun, trail: Trail | undefined, until: number): Stretch[] => {
-  const end = Math.max(run.startedAt, isOpen(run) ? until : run.endedAt ?? run.startedAt)
+  const live = isOpen(run)
+  const end = Math.max(run.startedAt, live ? until : run.endedAt ?? run.startedAt)
   const all: Stretch[] = []
   let at = run.startedAt
   for (const span of [...(trail?.spans ?? [])].sort((a, b) => a.from - b.from)) {
@@ -141,11 +138,11 @@ export const stretchesOf = (run: CircuitRun, trail: Trail | undefined, until: nu
     const isThinking = from - at >= THINK_MS
     if (isThinking) all.push({ kind: 'think', from: at, to: from })
     else if (last) last.to = from
-    all.push({ kind: span.kind, from: isThinking || last ? from : at, to })
+    all.push({ ...span, from: isThinking || last ? from : at, to, ...(live && span.to === undefined ? { runningSince: span.from } : {}) })
     at = to
   }
   const last = all.at(-1)
-  if (last && end - at >= THINK_MS) all.push({ kind: 'think', from: at, to: end })
+  if (last && end - at >= THINK_MS) all.push({ kind: 'think', from: at, to: end, ...(live ? { runningSince: at } : {}) })
   else if (last) last.to = end
   return all
 }
@@ -228,12 +225,11 @@ const factsOf = (input: CardInput, look: CardLook, at: number): Facts | null => 
 // Drawing. A section takes the bottom of the one above and answers its own, or null when it has nothing to say.
 // `covers` hide the pieces that come in one by one.
 
-type Section = { body: string; bottom: number; covers?: Cover[] } | null
+type Section = { body: string; bottom: number; covers?: Cover[]; timeline?: TimelineLane[] } | null
 type Sheet = { W: number; look: CardLook; facts: Facts }
 
 const isCodex = (run: CircuitRun): boolean => run.figure.startsWith('codex-')
 const toneOf = (run: CircuitRun): string => (run.state === 'failed' ? COLOR.failed : run.state === 'done' ? COLOR.done : run.color)
-const KIND_COLOR: Record<Stretch['kind'], string> = { read: COLOR.read, edit: COLOR.done, cmd: COLOR.gold, think: COLOR.think }
 const LINES_SHOWN = 5
 
 const screenLine = (a: TrailAction, words: CardWords, room: number): { line: string; face: TextLook } => {
@@ -593,6 +589,7 @@ const drawTimeline = ({ W, look, facts }: Sheet, above: number, trailOf: CardInp
   y += 10
   const bars: number[] = []
   const covers: Cover[] = []
+  const timeline: TimelineLane[] = []
   const track = (delay: number): string => {
     bars.push(y + BAR_Y)
     // The border of a dashed bar runs half a pixel out of it.
@@ -611,11 +608,15 @@ const drawTimeline = ({ W, look, facts }: Sheet, above: number, trailOf: CardInp
 
   lanes.forEach((lane, i) => {
     const { current } = lane
+    const barY = y + BAR_Y
+    const runs = lane.runs.map(r => ({ run: r, stretches: hasSpans ? stretchesOf(r, trailOf(r), now) : [] }))
+    timeline.push({ y: barY, h: BAR_H, stretches: runs.flatMap(({ stretches }) =>
+      stretches.map(s => ({ ...s, left: X(s.from), right: X(s.to) }))) })
     const label = current === run ? endBeside(lane.title) : ''
     const endW = label ? widthOf(label, LABEL) + 10 : 0
     body += (current.state === 'done' ? tick(x0 + 5, y + 11) : `<circle${isOpen(current) ? ' class="wc-now"' : ''} cx="${x0 + 5}" cy="${y + 11}" r="4" fill="${xml(toneOf(current))}"/>`)
       + text(x0 + 16, y + 15, cut(lane.title, room - 16 - endW, LINE), LINE) + text(W - PAD, y + 15, label, { ...LABEL, end: 'end' }) + track(.25 + i * .2)
-      + lane.runs.map(r => runBars(r, hasSpans ? stretchesOf(r, trailOf(r), now) : [], now, X, y + BAR_Y)).join('')
+      + runs.map(({ run, stretches }) => runBars(run, stretches, now, X, barY)).join('')
       + (estimate && current === run ? foreseenBar(estimate.from, estimate.to, toneOf(run)) : '')
       + laneLetters(lane.runs, X, x0 + room, y + BAR_Y + 2)
     y += LANE_H
@@ -654,7 +655,7 @@ const drawTimeline = ({ W, look, facts }: Sheet, above: number, trailOf: CardInp
     bottom += 16
     body += text(PAD, bottom, line, { fill: COLOR.quiet })
   }
-  return { body, bottom, covers }
+  return { body, bottom, covers, timeline }
 }
 
 const TILE_MIN = 74
@@ -802,7 +803,7 @@ const WHOLE: Detail = { hasFigure: true, hasSpans: true }
 // What goes first when the source is too long.
 const LESS: Detail[] = [{ hasFigure: false, hasSpans: true }, { hasFigure: false, hasSpans: false }]
 
-const draw = (input: CardInput, facts: Facts, W: number, look: CardLook, { hasFigure, hasSpans }: Detail): Layers => {
+const draw = (input: CardInput, facts: Facts, W: number, look: CardLook, { hasFigure, hasSpans }: Detail): Layers & { timeline: TimelineLane[] } => {
   const { run, own, letter, title, size } = facts
   const { words } = look
   const sheet: Sheet = { W, look, facts }
@@ -810,6 +811,7 @@ const draw = (input: CardInput, facts: Facts, W: number, look: CardLook, { hasFi
   const head = drawHead(sheet, input.openedFrom)
   let { body, bottom } = head
   const covers = [...head.covers]
+  let timeline: TimelineLane[] = []
   const sections: ((above: number) => Section)[] = [
     above => drawPhase(sheet, above, input.phasesOf?.(run)),
     above => drawSteps(sheet, above),
@@ -826,6 +828,7 @@ const draw = (input: CardInput, facts: Facts, W: number, look: CardLook, { hasFi
     body += drawn.body
     bottom = drawn.bottom
     covers.push(...(drawn.covers ?? []))
+    if (drawn.timeline) timeline = drawn.timeline
   }
   const height = Math.ceil(bottom + 16)
   const svgOf = (css: string, inner: string, h = height): string =>
@@ -838,12 +841,14 @@ const draw = (input: CardInput, facts: Facts, W: number, look: CardLook, { hasFi
     return { height: h, source: svgOf(`${look.css}<style>${MOTION_CSS}${entrance.isOn ? ENTRANCE_CSS : ''}${STILL_CSS}</style>`, coversMarkup(covers, entrance, 'wc-') + head.actorsAt(entrance, hasFigure), h) }
   }
   const state = { running: words.atWork, waiting: words.parked, done: words.delivered, failed: words.failed }[run.state]
-  return { source, actorsAt, height, alt: [letter, title, size && words.sized(size), state, run.count].filter(Boolean).join(' · ') }
+  return { source, actorsAt, height, timeline, alt: [letter, title, size && words.sized(size), state, run.count].filter(Boolean).join(' · ') }
 }
+
+export type WorkerCard = Layers & { hover?: TimelineHover }
 
 /** A worker's card `W` wide; null for a worker that has no run. Too long, it drops the figure and then the
  * kinds of the timeline, never the whole. */
-export const workerCard = (input: CardInput, W: number, look: CardLook, at: number): Layers | null => {
+export const workerCard = (input: CardInput, W: number, look: CardLook, at: number): WorkerCard | null => {
   const facts = factsOf(input, look, at)
   if (!facts) return null
   let drawn = draw(input, facts, W, look, WHOLE)
@@ -851,5 +856,7 @@ export const workerCard = (input: CardInput, W: number, look: CardLook, at: numb
     if (isWithinLimit(drawn)) break
     drawn = draw(input, facts, W, look, detail)
   }
-  return drawn
+  const { timeline, ...layers } = drawn
+  const hover = timelineHover(timeline, W, look.words, look.clock)
+  return hover ? { ...layers, hover } : layers
 }

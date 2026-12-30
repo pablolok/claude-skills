@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.11.1] - 2026-12-30
+- the estimates line is each tier's record: a low share done in one round asks for a tier up
+
+
 ## [2.11.0] - 2026-12-29
 - A Codex relay's status says how many tests were red in a run, also when piped, and names the file being patched
 

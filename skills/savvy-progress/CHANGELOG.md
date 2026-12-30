@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.43.0] - 2026-12-30
+- costs read from Claude Code's own ledger, orchestrator and advisor included; where the money went under the Gantt; a popup on each stretch of a worker's timeline; each tier's record over sessions on the estimates line; a relay woken when Codex is done stays one attempt
+
+
 ## [1.42.0] - 2026-12-29
 - A worker's card tells passed commands, red tests with their number, and errors apart; a worker waiting on a background command keeps its step count, and skipped steps are never drawn as done
 

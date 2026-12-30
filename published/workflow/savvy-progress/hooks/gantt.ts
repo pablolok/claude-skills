@@ -6,6 +6,9 @@ import type { CircuitRun, CircuitTask, CircuitWords, RunState } from './circuit'
 import { currentOf, inOrder, isOpen, lettersOf, linksOf } from './crew'
 import { endRange, forecast } from './forecast'
 import type { Durations, Forecast, SizeDurations, Slot } from './forecast'
+import type { Money } from './money'
+import { MONEY_WORDS, moneySection } from './money-section'
+import type { MoneyWords } from './money-section'
 import { ENTRY_WORDS, entryCard, FRAME, frameHeading, nameOf, nextList, overviewList, pathOf, phaseFrame, phaseLine } from './phases'
 import type { EntryWords } from './phases'
 import { phasePopup, phaseZones, POPUP_WORDS } from './phase-popup'
@@ -19,7 +22,7 @@ import { FONT, xml } from './text'
 import { zonesUnder } from './zones'
 import type { Zone } from './zones'
 
-export type GanttWords = TimeWords & EntryWords & PopupWords & {
+export type GanttWords = TimeWords & EntryWords & PopupWords & MoneyWords & {
   overTime: string
   deliveredCount: string
   planEnds: string
@@ -40,13 +43,13 @@ export type GanttWords = TimeWords & EntryWords & PopupWords & {
 /** The Gantt's own words; the rest are the circuit's. */
 export const GANTT_WORDS: Readonly<Record<'en' | 'it', GanttWords>> = {
   en: {
-    ...TIME_WORDS.en, ...ENTRY_WORDS.en, ...POPUP_WORDS.en, overTime: 'Plan over time', deliveredCount: 'Delivered', planEnds: 'Plan ends', ended: 'Ended',
+    ...TIME_WORDS.en, ...ENTRY_WORDS.en, ...POPUP_WORDS.en, ...MONEY_WORDS.en, overTime: 'Plan over time', deliveredCount: 'Delivered', planEnds: 'Plan ends', ended: 'Ended',
     redo: 'to do again', inLine: 'in line', finishedKey: 'done', busyKey: 'under way', notStartedKey: 'not started', decidesKey: 'decides when we finish',
     late: (first, chain) => `If ${first} is late, so is the end${chain ? `: ${chain}` : ''}`,
     orderOnly: 'No times yet, only the order: they come once a task is finished', empty: 'Nothing to show yet',
   },
   it: {
-    ...TIME_WORDS.it, ...ENTRY_WORDS.it, ...POPUP_WORDS.it, overTime: 'Piano nel tempo', deliveredCount: 'Consegnati', planEnds: 'Fine del piano', ended: 'Finito alle',
+    ...TIME_WORDS.it, ...ENTRY_WORDS.it, ...POPUP_WORDS.it, ...MONEY_WORDS.it, overTime: 'Piano nel tempo', deliveredCount: 'Consegnati', planEnds: 'Fine del piano', ended: 'Finito alle',
     redo: 'da rifare', inLine: 'in coda', finishedKey: 'fatto', busyKey: 'in corso', notStartedKey: 'da iniziare', decidesKey: 'decide quando finiamo',
     late: (first, chain) => `Se il ${first} tarda, tarda anche la fine${chain ? `: ${chain}` : ''}`,
     orderOnly: 'Ancora nessun tempo, solo l\'ordine: arrivano quando un compito finisce', empty: 'Ancora niente da mostrare',
@@ -64,6 +67,8 @@ export type GanttInput = {
   /** The orchestrator's model, and what the flow has cost so far. */
   lead: string
   cost?: string
+  /** Where that cost went; it is drawn under the plan. */
+  money?: Money
   /** The backlog entry the flow works on. */
   entry?: EntryBoard
   /** The stop of the entry's phases whose popup is open. */
@@ -128,6 +133,8 @@ const FRAMED: Field = { edge: 14, shift: 4, barsEnd: 20, textsEnd: 16, ...FRAME 
 // The times need these pixels where the panel is narrow.
 const FRAMED_NARROW: Field = { ...FRAMED, shift: 0, textsEnd: 12 }
 const NARROW = 300
+// Under the last line of all.
+const CLOSING_ROOM = 18
 const BAR_Y = 6
 const BAR_H = 16
 const MID_Y = BAR_Y + BAR_H / 2
@@ -460,11 +467,14 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
     })
     return [entry ? `${entry.id} ${entry.title}: ${figures}` : `${words.overTime}: ${figures}`, phase, missing, chainText(seen.chain), ...sizes].filter(Boolean).join(' · ')
   }
-  // `y` is the lowest line written, `room` the space under it when nothing comes next.
-  const finish = (upper: string, y: number, room: number, zones: Zone[]): GanttDrawing => {
+  // `planEnd` is the lowest line of the plan, `planRoom` the space under it when nothing comes next.
+  const finish = (upper: string, planEnd: number, planRoom: number, zones: Zone[]): GanttDrawing => {
+    // The backlog alone, with no work of a flow over it, has nothing to say of its money.
+    const money = input.money && input.cost && (hasWork || !overview) ? moneySection(input.money, input.cost, W, planEnd, words) : undefined
+    const [y, room] = money ? [money.bottom, CLOSING_ROOM] : [planEnd, planRoom]
     const backlog = overview && overviewList(overview, W, y, hasWork, words)
     const below = backlog ?? (entry?.next.length ? nextList(entry.next, W, y + 14, words) : undefined)
-    const inner = upper + (below?.markup ?? '')
+    const inner = upper + (money?.markup ?? '') + (below?.markup ?? '')
     const popup = line && input.phasePress && phasePopup(line, input.phasePress, { atWork: plan.atWork, delivered: inPlan.length ? delivered : 0, tasks: inPlan.length }, W, words)
     const moving = below ? below.bottom + 13 : y + room
     const height = Math.max(moving, popup ? popup.box.y + popup.box.h + PAD : 0)
@@ -473,7 +483,7 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
     const source = svgOf(`<style>${PULSE_CSS}${STILL_CSS}</style>`, hatch('gt-hatch', '#fff', .22) + arrow('gt-arrow', 7, COLOR.soft) + arrow('gt-arrow-key', 8, COLOR.gold), rect(0, 0, W, height, COLOR.board, ' rx="8"') + inner)
     const actorsAt = (gone: number): Actors => ({ height: moving, source:
       svgOf(`${look.css}<style>${MOTION_CSS}${line?.css ?? ''}${STILL_CSS}</style>`, hatch('gt-hatch', field.ground, .2) + hatch('gt-hatch-tinted', field.tinted, .2) + [...defs.values()].join(''), actors + coversMarkup(covers, entranceOf(gone), 'gt-'), moving) })
-    const alt = backlog ? [hasWork ? altOf() : '', backlog.alt].filter(Boolean).join(' · ') : altOf()
+    const alt = [backlog && !hasWork ? '' : altOf(), money?.alt, backlog?.alt].filter(Boolean).join(' · ')
     return { source, actorsAt, height, alt,
       zones: [...(line ? phaseZones(line, W, words, popup && input.phasePress && { press: input.phasePress, popup }) : []), ...(popup ? zonesUnder(zones, popup.box.y + popup.box.h) : zones)],
       ...(popup ? { popup: { source: svgOf('', '', popup.markup), height, alt: popup.alt } } : {}) }
@@ -608,7 +618,7 @@ const draw = (plan: Plan, input: GanttInput, W: number, look: GanttLook, detail:
     y += 16
     body += text(PAD, y, line, { size: 11.5, fill: isTimed ? COLOR.gold : COLOR.soft })
   }
-  return finish(body, y, 18, zones)
+  return finish(body, y, CLOSING_ROOM, zones)
 }
 
 /** The plan over time, `W` wide, and the rows that open a worker's card. Too long, it drops the figures, the
