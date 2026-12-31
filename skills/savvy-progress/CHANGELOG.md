@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.48.0] - 2026-12-31
+- The tester is a strip along its developer's chip, always with its word, and the whole of it opens the tester; the developer's card lists the rounds, the tester's card tells its result and what it found; no tester is amber any more.
+
+
 ## [1.47.1] - 2026-12-31
 - A tester's medium and low defects are read on the pieces' own rows too, ten lines at most; a line whose grade cannot be read, or a high beside a piece that passed, is quoted in the report instead of being lost.
 

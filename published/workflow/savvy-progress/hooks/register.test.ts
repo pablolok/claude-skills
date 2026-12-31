@@ -5959,6 +5959,72 @@ test('a verdict tag opens the ended tester’s card', { options: { view: 'circui
   const card = await screenOf($)
   expect(card.kind).toBe('card')
   expect(card.board + card.actors).toContain('#7fb4d8')
+  // Its zone lies on the strip, not on the rest of the chip.
+  await pressed($, 'back')
+  await pressLabel($, 'A: API orders')
+  expect(state.valueOf('opened')).toMatchObject({ kind: 'worker', worker: 'developer' })
+})
+
+const TRIED_ROWS = [
+  run('developer', { description: 'API orders', trial: { rounds: 1, outcome: { kind: 'sentBack', round: 1, defects: 'VERDICT: FAIL\n1. high: duplicate order' } } }),
+  run('reviewer', { description: 'Tester · API orders', type: 'savvy-flow:savvy-tester', status: 'done', startedAt: 1000, endedAt: 2000,
+    testOf: { agentId: 'developer', title: 'API orders', round: 1 }, testResult: { kind: 'defects', highCount: 1 }, testFound: [{ grade: 'high', text: 'duplicate order' }] }),
+]
+
+for (const start of ['circuit', 'gantt'] as const) {
+  test(`from the ${start} to a developer, to its tester, and back through both; pressed in turn they make no longer way`, { options: { view: 'circuit' } }, async ($, on) => {
+    const { state } = await working($, on, { rows: TRIED_ROWS, now: 60_000 })
+    if (start === 'gantt') await pressLabel($, 'Orchestrator: Gantt')
+    await pressLabel($, 'A: API orders')
+    const [toTester, toDeveloper] = ['Tester, round 1: 1 defect', 'A: API orders']
+    await pressLabel($, toTester)
+    expect((await screenOf($)).board).toContain('>duplicate order<')
+    for (const label of [toDeveloper, toTester, toDeveloper, toTester]) await pressLabel($, label)
+    expect(state.valueOf('opened')).toMatchObject({ kind: 'worker', worker: 'reviewer' })
+    await pressed($, 'back')
+    expect(state.valueOf('opened')).toMatchObject({ kind: 'worker', worker: 'developer' })
+    await pressed($, 'back')
+    expect((await screenOf($)).kind).toBe(start)
+  })
+}
+
+test('from a tester opened on its strip to its developer, Back returns to the tester', { options: { view: 'circuit' } }, async ($, on) => {
+  const { state } = await working($, on, { rows: TRIED_ROWS })
+  await pressLabel($, 'Tester: 1 defect')
+  await pressLabel($, 'A: API orders')
+  await pressed($, 'back')
+  expect(state.valueOf('opened')).toMatchObject({ kind: 'worker', worker: 'reviewer' })
+  await pressed($, 'back')
+  expect(state.valueOf('opened')).toBeNull()
+})
+
+test('whose worker has taken another task, a tester opens the work it tried, and Back finds each card again', { options: { view: 'circuit' } }, async ($, on) => {
+  const [developer, reviewer] = TRIED_ROWS
+  const { state } = await working($, on, { now: 60_000, rows: [run('developer', { description: 'Export', startedAt: 40_000 }), { ...reviewer!, startedAt: 11_000, endedAt: 12_000 }],
+    history: [{ ...developer!, id: 'developer@10000', status: 'done', startedAt: 10_000, endedAt: 30_000, isTask: true }] })
+  await pressLabel($, 'A: Export')
+  expect((await screenOf($)).layers[0]?.alt).toContain('Export')
+  state.seed('opened', { kind: 'worker', worker: 'reviewer', from: null, at: 0 })
+  await pressLabel($, 'A: API orders')
+  expect(state.valueOf('opened')).toMatchObject({ worker: 'developer', startedAt: 10_000 })
+  expect((await screenOf($)).layers[0]?.alt).toContain('API orders')
+  await pressed($, 'back')
+  expect(state.valueOf('opened')).toMatchObject({ worker: 'reviewer' })
+  state.seed('opened', { kind: 'worker', worker: 'developer', startedAt: 10_000, from: null, at: 0 })
+  await pressLabel($, 'Tester, round 1: 1 defect')
+  await pressed($, 'back')
+  expect((await screenOf($)).layers[0]?.alt).toContain('API orders')
+})
+
+test('a card and rows that an earlier version saved are drawn, and Back works', { options: { view: 'circuit' } }, async ($, on) => {
+  const { state } = await working($, on, { rows: TRIED_ROWS.map(({ testFound: _, ...row }) => row), now: 60_000 })
+  state.seed('opened', { kind: 'worker', worker: 'reviewer', from: 'gantt', at: 0 })
+  const card = await screenOf($)
+  expect(card.kind).toBe('card')
+  expect(card.board).toContain('>Tries the work of<')
+  expect(card.board).not.toContain('What it found')
+  await pressed($, 'back')
+  expect((await screenOf($)).kind).toBe('gantt')
 })
 
 test('the opened desktop card places one interactive timeline band after the board and actors', { options: { view: 'circuit' } }, async ($, on) => {
@@ -8726,14 +8792,16 @@ const testedWorker = async ($: Engine, on: On, { task = {}, files = {}, refusal,
 
 const AGAIN = { [ROADS[0][0]]: 'Then call SubagentHandback again.', [ROADS[1][0]]: 'Then end with your final report again, in full.' }
 
-test('a new tester’s verdict leaves only the previous tester’s count for its letter', async ($, on) => {
+test('a new tester’s verdict leaves of the previous one its count and a short list of what it found, and no more of its answer', async ($, on) => {
   const { state, handIn } = await testedWorker($, on)
-  await handIn(byTool, DEFECTS + '\n2. medium: a loose label')
+  await handIn(byTool, DEFECTS + '\n2. medium: a loose label\nDoubts: the total was not tried')
   await editCall($)
   await handIn(byTool, PASSED)
   expect(byId(state.agents(), 'tester-1')?.testResult).toEqual({ kind: 'defects', highCount: 1 })
   expect(byId(state.agents(), 'tester-2')?.testResult).toEqual({ kind: 'passed' })
-  expect(JSON.stringify(state.agents())).not.toContain('two rows for one order')
+  expect(byId(state.agents(), 'tester-1')?.testFound).toEqual([{ grade: 'high', text: 'two rows for one order' }, { grade: 'medium', text: 'a loose label' }])
+  expect(byId(state.agents(), 'tester-2')?.testFound).toEqual([])
+  expect(JSON.stringify(state.agents())).not.toMatch(/VERDICT|the total was not tried/)
 })
 
 for (const [road, by] of ROADS) {
@@ -8949,6 +9017,35 @@ test('the row that a further attempt closes keeps no pass that a change came aft
   await clock.advance(1000)
   await resume($, 'task worker')
   expect(state.past().filter(a => a.agentId === 'worker').map(a => a.testDecision)).toEqual(['noVerdict'])
+})
+
+test('the row a worker leaves for another task keeps the round of its last tester, and why it gave no verdict', async ($, on) => {
+  const { state, clock, handIn } = await testedWorker($, on)
+  state.seed(AGENTS, state.agents().map(a => ({ ...a, tokens: 10, steps: 1 })))
+  await handIn(byTool, DEFECTS)
+  await editCall($)
+  await handIn(byTool, 'It looks fine.')
+  await clock.advance(1000)
+  await resume($, 'another task')
+  expect(state.past().filter(a => a.agentId === 'worker')).toMatchObject([{ testDecision: 'noVerdict', testStanding: { round: 2, why: 'its answer has no verdict line' } }])
+  await pressed($, 'view')
+  state.seed('opened', { kind: 'worker', worker: 'tester-1', from: null, at: 0 })
+  await pressLabel($, 'A: task worker')
+  expect((await screenOf($)).labels).toEqual(expect.arrayContaining(['Tester, round 1: 1 defect', 'Tester, round 2: no verdict']))
+})
+
+test('where the second tester of a round could not start, neither strip nor row opens the one set aside', async ($, on) => {
+  const { state, disk: { files }, comes, says, testers } = await testedWorker($, on, { files: { [TEST_KEY]: 'p04 fault' } })
+  const held = byTool($)
+  await comes(() => testers.length === 1)
+  files[TEST_BRIEF] = ''
+  await says('tester-1', 'VERDICT: PASS\np01 PASS\np04 PASS')
+  await held
+  expect(testers).toHaveLength(1)
+  state.seed('opened', { kind: 'worker', worker: 'worker', from: null, at: 0 })
+  const card = await screenOf($)
+  expect(card.board).toContain('>no verdict<')
+  expect(card.labels.filter(label => label.startsWith('Tester'))).toEqual([])
 })
 
 test("the task's own check is no change of the work", async ($, on) => {

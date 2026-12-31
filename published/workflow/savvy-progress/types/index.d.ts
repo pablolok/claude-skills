@@ -212,6 +212,8 @@ export type RunStep = Readonly<{
 export type TesterAnswer = { status: 'completed' | 'failed' | 'stopped'; text: string }
 /** A tester's answer after its round is over, with only what the circuit can still show. */
 export type TesterResult = { kind: 'passed' | 'noVerdict' } | { kind: 'defects'; highCount?: number }
+/** A defect of a tester's answer, or a line of it that names a grade, as its card lists it: cut short. */
+export type TestFinding = { grade: QuotedLine['grade']; text: string }
 /** How much the worker had changed when its work was tried: `changesAt` its `possibleChanges`, `sureAt` its `checkChanges`. */
 export type TriedAt = { changesAt?: number; sureAt?: number }
 /** The tester at a worker's report now. `isSecond`: it took the place of one set aside. */
@@ -227,7 +229,9 @@ export type TrialOutcome = { lostKeyLines?: number } & (
    * pieces mixed in to try it. `isClaimed`: disputed by the worker's word, and not because nothing had changed. */
   | { kind: 'sentBack' | 'notPassed' | 'disputed'; round: number; defects: string; known?: string[]; isClaimed?: true }
   | { kind: 'untrusted'; missed: string[] }
-  | { kind: 'noVerdict'; why: 'stopped' | 'failed' | 'late' | 'lost' | 'noLine' | 'noPieces' | 'noRounds' | 'notStarted' | 'changedSince' | 'keyUnreadable' | 'keyNotUnderstood'; said?: string })
+  | { kind: 'noVerdict'; why: 'stopped' | 'failed' | 'late' | 'lost' | 'noLine' | 'noPieces' | 'noRounds' | 'notStarted' | 'changedSince' | 'keyUnreadable' | 'keyNotUnderstood'; said?: string
+    /** No tester started for it: one of the same round was set aside before. */
+    isUnstarted?: true })
 /** Work that a worker left running in the background. `command`: the shell command it is, cut short; another agent has none.
  * `isHarmless`: it surely changes nothing, as the task's check. */
 export type OpenWork = { id: string; command?: string; isHarmless?: true }
@@ -257,8 +261,12 @@ export type AgentRun = {
   /** For a tester, the worker whose report it tries, and that one's task. */
   testOf?: { agentId: string; title: string; round?: number }
   testResult?: TesterResult
+  /** What the tester found, a few lines for its card. Absent where no verdict was read, and in a row an earlier version saved. */
+  testFound?: TestFinding[]
   /** A developer's final decision after the live trial was retired. */
   testDecision?: 'disputed' | 'noVerdict'
+  /** What the tag of that decision says beside its word, and why there was no verdict, in words. Absent in a row an earlier version saved. */
+  testStanding?: { round?: number; testerId?: string; isUnstarted?: true; why?: string }
   /** Observed check state for this task; changes advance at both ends of a write. They are counted for a tester too. */
   checkPassedAt?: number
   checkOutOfSight?: boolean
@@ -455,11 +463,14 @@ export type UsageReadings = {
 
 /**
  * What the panel shows in place of its list or circuit. `at` is when it was opened, 0 for one that was gone back to, which
- * does not come in again. `origin` is the middle of the pressed chip on its drawing.
+ * does not come in again. `origin` is the middle of the pressed chip on its drawing. `via` are the cards that led to
+ * this one, the last the nearest; absent for none, and in what an earlier version saved.
  */
+/** A worker's run, by its start; with none, the one the worker is at, or its last. */
+export type CardRun = { worker: string; startedAt?: number }
 export type Opened =
   | { kind: 'gantt'; at: number }
-  | { kind: 'worker'; worker: string; from: null | 'gantt'; at: number; origin?: { x: number; y: number } }
+  | CardRun & { kind: 'worker'; from: null | 'gantt'; via?: CardRun[]; at: number; origin?: { x: number; y: number } }
 
 /** The card's worker trail, the last backlog reading, and how long each tier's tasks took: this flow's apart from the others'.
  * `sizeDurations` are the same tasks by size, those that had one. */

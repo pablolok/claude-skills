@@ -1,6 +1,6 @@
 // The tester of a task: what it is asked, how its answer is read, and what the answer makes of the report it holds. Pure: the
 // waiting is in `tester-run.ts`, the engine's part in the hooks.
-import type { AgentRun, OpenWork, QuotedLine, SlightDefect, TesterAnswer, TesterResult, TesterRun, TriedAt, Trial, TrialOutcome } from '../types'
+import type { AgentRun, OpenWork, QuotedLine, SlightDefect, TesterAnswer, TesterResult, TestFinding, TesterRun, TriedAt, Trial, TrialOutcome } from '../types'
 import { changesOf } from './changes'
 import type { Changes } from './changes'
 import { BOARD_COLOR, MINUTE_MS } from './sketch'
@@ -236,11 +236,13 @@ const slightIn = (defects: readonly Defect[], key: Key): SlightDefect[] => defec
 const pieceNamedIn = (text: string, names: readonly string[]): string | undefined =>
   names.reduce<string | undefined>((longest, name) => (name.length > (longest?.length ?? 0) && isAbout(text, name) ? name : longest), undefined)
 
-/** The slight grades on rows, without those that a line of the list tells too. */
-const slightOnRows = (rows: readonly GradedRow[], listed: readonly SlightDefect[], names: readonly string[]): SlightDefect[] => {
+/** The rows without those that a line of the list tells too. */
+const untold = (rows: readonly GradedRow[], listed: readonly TestFinding[], names: readonly string[]): GradedRow[] => {
   const told = new Set(listed.map(({ grade, text }) => `${grade} ${pieceNamedIn(text, names) ?? ''}`))
-  return rows.flatMap(({ piece, grade, text }) => (isSlight(grade) && !told.has(`${grade} ${piece}`) ? [{ grade, text }] : []))
+  return rows.filter(({ piece, grade }) => !told.has(`${grade} ${piece}`))
 }
+
+const slightOnRows = (...from: Parameters<typeof untold>): SlightDefect[] => untold(...from).flatMap(({ grade, text }) => (isSlight(grade) ? [{ grade, text }] : []))
 
 const wordsOf = (text: string): string => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `
 
@@ -270,6 +272,27 @@ const withSaid = (text: string): { said?: string } => (text.trim() ? { said: tex
 // The word alone: a remark after it may say what the list does not.
 const BARE_VERDICT = /(?:pass|fail)(?:ed)?[\s*_`.|~]*$/i
 
+type Reading = Pick<Defects, 'defects' | 'isWhole' | 'hasFailedPiece'> & { pieces: ReadonlyMap<string, Verdict>
+  listed: SlightDefect[]; onRows: SlightDefect[]; slight: SlightDefect[]; toRead: QuotedLine[]; names: string[] }
+
+/** What an answer with its verdict on line `at` tells beside the known pieces. `slight` are the medium and low defects, `listed` in
+ * the list and `onRows` on a piece's row alone; `toRead` the other lines with a grade; `names` every piece. */
+const readingOf = (lines: readonly string[], at: number, key: Key): Reading => {
+  const body = lines.slice(at + 1)
+  const { defects, rows, quoted, isWhole, hasFailedPiece } = defectsIn(body)
+  const listed = slightIn(defects, key)
+  const pieces = piecesIn(body)
+  const fresh = [...pieces.keys(), ...rows.map(({ piece }) => piece)].filter(name => !key.has(name))
+  const names = [...key.keys(), ...fresh]
+  const onRows = slightOnRows(rows.filter(({ piece }) => !key.has(piece)), listed, names)
+  const above = downToDoubts(lines.slice(0, at + 1)).flatMap((told): QuotedLine[] => {
+    const grade = gradeOn(told)
+    return grade ? [{ grade, text: told }] : []
+  })
+  const slight = [...listed.filter(({ text: found }) => !isNothing(found)), ...onRows]
+  return { defects, isWhole, hasFailedPiece, pieces, listed, onRows, slight, toRead: withoutKnown([...above, ...quoted], key, fresh), names }
+}
+
 /** With a key the overall line decides nothing: the known faults make every right tester fail the whole. Without one only high
  * fails the work, and it always does: a `PASS` over a high defect is none, a `FAIL` whose defects are all read, and none high, is one.
  * A high beside a piece that passed changes no verdict: it is quoted. */
@@ -280,18 +303,7 @@ export const judged = ({ status, text }: TesterAnswer, key: Key = NO_KEY): Judge
   if (at < 0) return { kind: 'noVerdict', why: 'noLine', ...withSaid(text) }
   const failed: Judgement = { kind: 'failed', defects: text.trim(), known: [...key.keys()] }
   const line = lines[at] ?? ''
-  const body = lines.slice(at + 1)
-  const { defects, rows, quoted, isWhole, hasFailedPiece } = defectsIn(body)
-  const listed = slightIn(defects, key)
-  const pieces = piecesIn(body)
-  const fresh = [...pieces.keys(), ...rows.map(({ piece }) => piece)].filter(name => !key.has(name))
-  const onRows = slightOnRows(rows.filter(({ piece }) => !key.has(piece)), listed, [...key.keys(), ...fresh])
-  const above = downToDoubts(lines.slice(0, at + 1)).flatMap((told): QuotedLine[] => {
-    const grade = gradeOn(told)
-    return grade ? [{ grade, text: told }] : []
-  })
-  const toRead = withoutKnown([...above, ...quoted], key, fresh)
-  const slight = [...listed.filter(({ text: found }) => !isNothing(found)), ...onRows]
+  const { defects, isWhole, hasFailedPiece, pieces, listed, onRows, slight, toRead } = readingOf(lines, at, key)
   const passed: Judgement = { kind: 'passed', ...(slight.length ? { slight } : {}), ...(toRead.length ? { quoted: toRead } : {}) }
   if (!key.size) {
     const hasSlightOnly = listed.length > 0 || (onRows.length > 0 && !toRead.some(isHigh))
@@ -332,10 +344,48 @@ export const testerResult = (outcome: TrialOutcome): TesterResult => {
   return { kind: 'noVerdict' }
 }
 
-export type TestTag = TesterResult | { kind: 'trying' | 'disputed' }
-export type TrialTag = { tag: TestTag; round?: number; testerId?: string }
+const TO_REMARK = /^.*?(?:pass|fail)(?:ed)?/i
+const FINDINGS_KEPT = 8
+const FINDING_LENGTH = 160
 
-type Tried = Pick<AgentRun, 'trial' | 'possibleChanges' | 'openWork' | 'checkChanges'>
+/** What `judged` reads of an answer that did not pass, with the high defects of its list. */
+const failureIn = ({ defects: answer, known = [] }: { defects: string; known?: string[] }): Pick<Reading, 'toRead' | 'names'> & { listed: TestFinding[] } => {
+  const lines = answer.split(/\r?\n/)
+  const { defects, slight, toRead, names } = readingOf(lines, verdictAt(lines), new Map(known.map(piece => [piece, 'fault'])))
+  const high = defects.flatMap(({ grade, piece, text }): TestFinding[] => {
+    const plain = plainOf(text)
+    return grade !== 'high' || isNothing(plain) || known.some(name => name === piece || isAbout(plain, name)) ? [] : [{ grade, text: plain }]
+  })
+  return { listed: [...high, ...slight], toRead, names }
+}
+
+/** What the tester's own card lists of its answer, high ones first: a short copy, since it is saved with the session. Undefined
+ * where there was no verdict, or where a failure names no defect that could be read. */
+export const testerFindings = (outcome: TrialOutcome): TestFinding[] | undefined => {
+  const isPassed = outcome.kind === 'passed'
+  if (!isPassed && !('defects' in outcome)) return undefined
+  const { listed, toRead, names } = isPassed ? { listed: outcome.slight ?? [], toRead: outcome.quoted ?? [], names: [] } : failureIn(outcome)
+  // A line of the list is among those to read as well, and so is a piece's row, which the list may tell again.
+  const rows: GradedRow[] = []
+  const lines = [...listed]
+  for (const { grade, text } of toRead) {
+    const detail = GRADE.exec(text)?.[3]
+    const row = detail === undefined ? gradedRowOf(text) : undefined
+    const told = detail ?? (VERDICT.test(text) ? gradedCell(text.replace(TO_REMARK, ''), true).text : text)
+    if (row) rows.push(row)
+    else if (told && !listed.some(found => found.grade === grade && found.text.startsWith(told))) lines.push({ grade, text: told })
+  }
+  const all: TestFinding[] = [...lines, ...untold(rows, lines, [...names, ...rows.map(({ piece }) => piece)])]
+  if (!all.length && !isPassed) return undefined
+  return GRADES.flatMap(grade => all.filter(found => found.grade === grade)).slice(0, FINDINGS_KEPT)
+    .map(({ grade, text }) => ({ grade, text: cutShort(text, FINDING_LENGTH) }))
+}
+
+export type TestTag = TesterResult | { kind: 'trying' | 'disputed' }
+/** `isUnstarted`: no tester started for it, whoever tried the round before. */
+export type TrialTag = { tag: TestTag; round?: number; testerId?: string; isUnstarted?: true }
+
+type Tried = Pick<AgentRun, 'trial' | 'possibleChanges' | 'openWork' | 'checkChanges' | 'testDecision' | 'testStanding'>
 
 /** An outcome as it is told: `running` has the commands of the worker that still run beside a pass. */
 export type ToldOutcome = TrialOutcome & { running?: readonly string[] }
@@ -350,22 +400,29 @@ export const standingOutcome = ({ trial, ...worked }: Tried): ToldOutcome | unde
   return { ...outcome, ...(running.length ? { running } : {}) }
 }
 
-export const trialTagOf = (row: Tried & Partial<Pick<AgentRun, 'testDecision' | 'status' | 'isHandedBack'>>): TrialTag | undefined => {
-  const { trial, testDecision, status, isHandedBack } = row
-  if (testDecision) return { tag: { kind: testDecision } }
-  if (trial?.run) return { tag: { kind: isHandedBack || (status && status !== 'running') ? 'noVerdict' : 'trying' },
-    round: trial.run.round, testerId: trial.run.testerId }
+export const trialTagOf = (row: Tried & Partial<Pick<AgentRun, 'status' | 'isHandedBack'>>): TrialTag | undefined => {
+  const { trial, testDecision, testStanding: { why: _, ...standing } = {}, status, isHandedBack } = row
+  if (testDecision) return { tag: { kind: testDecision }, ...standing }
+  if (trial?.run) {
+    const { round, testerId } = trial.run
+    const isOver = isHandedBack || (status && status !== 'running')
+    return { tag: { kind: isOver ? 'noVerdict' : 'trying' }, round, testerId, ...(isOver && testerId === undefined ? { isUnstarted: true } : {}) }
+  }
   const outcome = standingOutcome(row)
   if (!trial?.outcome || !outcome) return undefined
-  return { tag: outcome.kind === 'disputed' ? { kind: 'disputed' } : testerResult(outcome), round: 'round' in trial.outcome ? trial.outcome.round : trial.rounds + 1 }
+  return { tag: outcome.kind === 'disputed' ? { kind: 'disputed' } : testerResult(outcome), round: 'round' in trial.outcome ? trial.outcome.round : trial.rounds + 1,
+    ...('isUnstarted' in outcome ? { isUnstarted: true } : {}) }
 }
 
+// None is amber, the color of a worker at work: a disputed task still has its defects open, and no verdict is neither good nor bad.
+const DEFECTS_COLOR = '#ff8a7a'
 export const TEST_TAG_COLORS: Readonly<Record<TestTag['kind'], string>> = {
-  trying: '#b79bff', defects: '#ff8a7a', passed: BOARD_COLOR.done, disputed: BOARD_COLOR.waiting, noVerdict: BOARD_COLOR.waiting,
+  trying: '#b79bff', defects: DEFECTS_COLOR, passed: BOARD_COLOR.done, disputed: DEFECTS_COLOR, noVerdict: '#b3b9c4',
 }
 
 export type TestTagWords = {
   tag: (result: TestTag) => string
+  round: (round: number) => string
   letter: (result: TestTag, round: number) => string
 }
 
@@ -373,12 +430,14 @@ export const TEST_TAG_WORDS: Readonly<Record<'en' | 'it', TestTagWords>> = {
   en: {
     tag: result => result.kind === 'defects' && result.highCount !== undefined ? `${result.highCount} ${result.highCount === 1 ? 'defect' : 'defects'}`
       : ({ trying: 'trying', defects: 'defects', passed: 'passed', disputed: 'disputed', noVerdict: 'no verdict' })[result.kind],
-    letter: (result, round) => `${result.kind === 'trying' ? 'to try' : TEST_TAG_WORDS.en.tag(result)}, round ${round}`,
+    round: round => `round ${round}`,
+    letter: (result, round) => `${result.kind === 'trying' ? 'to try' : TEST_TAG_WORDS.en.tag(result)}, ${TEST_TAG_WORDS.en.round(round)}`,
   },
   it: {
     tag: result => result.kind === 'defects' && result.highCount !== undefined ? `${result.highCount} ${result.highCount === 1 ? 'difetto' : 'difetti'}`
       : ({ trying: 'in prova', defects: 'difetti', passed: 'promosso', disputed: 'contestato', noVerdict: 'nessun esito' })[result.kind],
-    letter: (result, round) => `${result.kind === 'trying' ? 'da provare' : TEST_TAG_WORDS.it.tag(result)}, giro ${round}`,
+    round: round => `giro ${round}`,
+    letter: (result, round) => `${result.kind === 'trying' ? 'da provare' : TEST_TAG_WORDS.it.tag(result)}, ${TEST_TAG_WORDS.it.round(round)}`,
   },
 }
 
@@ -448,7 +507,7 @@ export const answered = (trial: Trial, judgement: Judgement, changes: Changes, a
 export type KeyFault = 'keyUnreadable' | 'keyNotUnderstood'
 
 export const notTried = (trial: Trial, why: 'late' | 'lost' | 'notStarted' | KeyFault, said?: string): HandIn =>
-  settledAs(trial, { kind: 'noVerdict', why, ...(said ? { said } : {}) }, trial.run ?? {})
+  settledAs(trial, { kind: 'noVerdict', why, ...(said ? { said } : {}), ...(why === 'late' || why === 'lost' ? {} : { isUnstarted: true }) }, trial.run ?? {})
 
 /** Tells one tester of a worker from the next, which can start in the same instant as the one it takes the place of. */
 export const runKeyOf = ({ round, startedAt, isSecond }: TesterRun): string => `${startedAt}:${round}${isSecond ? ':second' : ''}`
@@ -610,9 +669,9 @@ export const refusalOf = (outcome: TrialOutcome, words: TesterWords, again: stri
 const LINES_SHOWN = 10
 const LINE_LENGTH = 200
 
-const cutShort = (text: string): string => {
+const cutShort = (text: string, most = LINE_LENGTH): string => {
   const chars = [...text]
-  return chars.length > LINE_LENGTH ? `${chars.slice(0, LINE_LENGTH - 1).join('').trimEnd()}…` : text
+  return chars.length > most ? `${chars.slice(0, most - 1).join('').trimEnd()}…` : text
 }
 
 /** A high one is always shown, and first: the limit is for the others. */
@@ -633,6 +692,17 @@ const passLines = (slight: readonly SlightDefect[], quoted: readonly QuotedLine[
 // What was said goes after the reason, in its brackets: it is the reason itself, or the file.
 const SAID_WITHIN: ReadonlySet<string> = new Set(['notStarted', 'keyUnreadable', 'keyNotUnderstood'])
 
+const reasonOf = ({ why, said }: Extract<TrialOutcome, { kind: 'noVerdict' }>, words: TesterWords): string =>
+  said && SAID_WITHIN.has(why) ? `${words.why[why]}: ${said}` : words.why[why]
+
+/** Why the panel says `no verdict` of a task, in a line; undefined while a tester is at it, or where there is another verdict. */
+export const whyNoVerdict = (row: Tried, words: TesterWords): string | undefined => {
+  if (row.testStanding) return row.testStanding.why
+  const outcome = row.trial?.run ? undefined : standingOutcome(row)
+  if (outcome?.kind === 'noVerdict') return reasonOf(outcome, words)
+  return outcome?.kind === 'untrusted' ? words.untrusted(outcome.missed.join(', ')).slice(`${words.tester}: `.length) : undefined
+}
+
 const linesOf = (outcome: ToldOutcome, words: TesterWords): string => {
   switch (outcome.kind) {
     case 'passed': {
@@ -645,8 +715,8 @@ const linesOf = (outcome: ToldOutcome, words: TesterWords): string => {
     case 'untrusted': return words.untrusted(outcome.missed.join(', '))
     case 'noVerdict': {
       const { why, said } = outcome
-      if (!said) return words.noVerdict(words.why[why])
-      return SAID_WITHIN.has(why) ? words.noVerdict(`${words.why[why]}: ${said}`) : `${words.noVerdict(words.why[why])}\n${said}`
+      const line = words.noVerdict(reasonOf(outcome, words))
+      return said && !SAID_WITHIN.has(why) ? `${line}\n${said}` : line
     }
     default: return outcome satisfies never
   }

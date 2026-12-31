@@ -1,12 +1,13 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, CommandRunInput, EngineInterface, Register, SessionMessage, SessionRateLimit, ToolCallResult } from 'claude-code'
 
-import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CodexStatus, CodexTokens, EntryLog, EntryPanel, Flow, FlowCourse, KeptRates, Lead, LedgerReading, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PhasePress, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanRates, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RecordedTask, Reminders, Runs, Size, TesterAnswer, TesterRun, Trail, TrialOutcome, UsageReadings, WindowHistory, RunStep } from '../types'
+import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CardRun, CodexStatus, CodexTokens, EntryLog, EntryPanel, Flow, FlowCourse, KeptRates, Lead, LedgerReading, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PhasePress, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanRates, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RecordedTask, Reminders, Runs, Size, TesterAnswer, TesterRun, Trail, TrialOutcome, UsageReadings, WindowHistory, RunStep } from '../types'
 import { boardOf, circuit, isDrawable } from './circuit'
 import { CARD_WORDS, workerCard } from './card'
 import type { WorkerCard } from './card'
 import { changesOf, endedIn, mayChange, openedWork, withEnded, withOpen, withPossible } from './changes'
 import { isChange, isCheckRun, startFailure } from './check'
+import { backFrom, cardFrom } from './opened'
 import { observedShellOutcome } from './outcome'
 import { EMPTY_TRAIL, began, ended, flowDurations, isCounted, recordedAfter, relayActionFrom, relayed, runsFrom, withSample } from './record'
 import type { EndedRun, Token } from './record'
@@ -44,7 +45,7 @@ import type { ReminderStep } from './standing'
 import { recordStep } from './step-log'
 import { CLAY, INK, codexBadge, codexBody, crabBody, pixels, stamp, testerCostume, TESTER_FIGURE, withBody } from './sprite'
 import type { Costume, Fill } from './sprite'
-import { isDisputing, isOwnLaunch, orphanTesters, outcomeToTell, refusalOf, reportLine, roundUnderRepair, roundUnderWay, runKeyOf, standingOutcome, TESTER_TYPE, TESTER_WORDS, testerModeOf, testerResult, TEST_TAG_COLORS, TEST_TAG_WORDS, trialKept, trialTagOf } from './tester'
+import { isDisputing, isOwnLaunch, orphanTesters, outcomeToTell, refusalOf, reportLine, roundUnderRepair, roundUnderWay, runKeyOf, TESTER_TYPE, TESTER_WORDS, testerFindings, testerModeOf, testerResult, TEST_TAG_COLORS, TEST_TAG_WORDS, trialKept, trialTagOf, whyNoVerdict } from './tester'
 import type { HandIn, TesterMode } from './tester'
 import { sharedStarts, triedReport } from './tester-run'
 import type { DuringHandIn, TesterPort } from './tester-run'
@@ -606,7 +607,8 @@ async function openInPane($: EngineInterface, what: Opened, watcher: BacklogWatc
 // Back to where the press was.
 async function goBack($: EngineInterface, watcher: BacklogWatcher): Promise<void> {
   const what = await read($, opened)
-  if (what?.kind === 'worker' && what.from === 'gantt') return openInPane($, { kind: 'gantt', at: 0 }, watcher)
+  const back = backFrom(what)
+  if (back) return openInPane($, back, watcher)
   watcher.cancel()
   await remounted($)
   await update($, opened, () => null)
@@ -2338,10 +2340,11 @@ const circuitRun = (a: PastRun, isLive: boolean, at: number, hints: ModelHints):
   const tier = tierOf(a.type)
   const trialTag = trialTagOf(a)
   const previousTest = a.trial?.run && trialTagOf({ ...a, trial: { ...a.trial, run: undefined } })
+  const testWhy = whyNoVerdict(a, testerWords())
   return {
     key: norm(a.description), title: a.description || a.type, worker: a.agentId ?? a.id, isLive, isTask: a.isTask,
-    ...(a.testOf ? { testOf: taskKey(a), testWorker: a.testOf.agentId, testRound: a.testOf.round, testResult: a.testResult } : {}),
-    ...(trialTag ? { trialTag } : {}), ...(previousTest ? { previousTest } : {}),
+    ...(a.testOf ? { testOf: taskKey(a), testWorker: a.testOf.agentId, testRound: a.testOf.round, testResult: a.testResult, testFound: a.testFound } : {}),
+    ...(trialTag ? { trialTag } : {}), ...(previousTest ? { previousTest } : {}), ...(testWhy ? { testWhy } : {}),
     state: isParked(a) ? 'waiting' : a.status, startedAt: a.startedAt, endedAt: a.endedAt, round: a.round,
     tag: tier === 'other' ? a.type : tier, color: colorOf(tier), model: runModel(a, true, hints), figure: costumeOf(a.type),
     note: chipNote(a, at), count: stepShare(a), progress: progressOf(a),
@@ -2460,8 +2463,10 @@ const circuitOf = (view: PaneView, W: number, at: number, moveAt: number, since:
   }
 }
 
+const isOpenedRun = ({ worker, startedAt }: CardRun, a: AgentRun): boolean => (a.agentId ?? a.id) === worker && (startedAt === undefined || a.startedAt === startedAt)
+
 // The card or the Gantt that is open, `W` wide; null when it cannot be drawn, and the view under it is.
-const openedOf = (what: Opened, data: OpenedData, view: PaneView, W: number, at: number, moveAt: number, pressed: { lines: LinePress[]; phase: PhasePress | null }): (GanttDrawing & Pick<WorkerCard, 'hover'>) | null => {
+const openedOf = (what: Opened, data: OpenedData, view: PaneView, W: number, at: number, moveAt: number, pressed: { lines: LinePress[]; phase: PhasePress | null }): (GanttDrawing & Pick<WorkerCard, 'hover'> & Partial<Pick<WorkerCard, 'startedAt'>>) | null => {
   try {
     const usage = view.usage ?? EMPTY_USAGE
     const tasks = circuitTasks(view)
@@ -2478,17 +2483,17 @@ const openedOf = (what: Opened, data: OpenedData, view: PaneView, W: number, at:
         ...(pressed.phase ? { phasePress: pressed.phase } : {}),
         ...(data.entry ? { entry: data.entry } : {}), ...(data.overview ? { overview: data.overview } : {}) }, W, { ...look, words: { ...circuitWords(), ...GANTT_WORDS[lang] } }, moveAt)
     }
-    // The run the card is about: the last one its worker started.
-    const row = rows.filter(a => (a.agentId ?? a.id) === what.worker).reduce<AgentRun | undefined>((last, a) => (last && last.startedAt > a.startedAt ? last : a), undefined)
+    // The run the card is about: the one it was opened on, or the last its worker started.
+    const row = rows.filter(a => isOpenedRun(what, a)).reduce<AgentRun | undefined>((last, a) => (last && last.startedAt > a.startedAt ? last : a), undefined)
     const { tokens, cost } = row ? rowAccount(row, usage) : {}
     const numbers = { ...(tokens === undefined ? {} : { tokens: fmtTokens(tokens) }), ...(cost === undefined ? {} : { cost: fmtCost(cost) }), ...(row && hasContext(row) ? { context: `${ctxOf(row)}%` } : {}) }
     const family = row && tierOf(row.type) in CODEX_WEARS ? 'codex' : 'claude'
     const share = planShare(cost, view.rates?.[family])
     const path = data.entry?.isFound ? pathOf(data.entry) : undefined
     const outside = new Set(roundsOf(view.course ?? NO_COURSE, tasks, shared.runs, at).outside)
-    const card = workerCard({ ...shared, outside, worker: what.worker, phasesOf: run => (outside.has(run) ? undefined : path), trailOf: run => (run.worker === what.worker ? data.trail : undefined), numbers, ...(share ? { share: { ...share, family } } : {}), ...(what.origin ? { openedFrom: what.origin } : {}) },
+    const card = workerCard({ ...shared, outside, worker: what.worker, ...(what.startedAt === undefined ? {} : { startedAt: what.startedAt }), phasesOf: run => (outside.has(run) ? undefined : path), trailOf: run => (run.worker === what.worker ? data.trail : undefined), numbers, ...(share ? { share: { ...share, family } } : {}), ...(what.origin ? { openedFrom: what.origin } : {}) },
       W, { ...look, words: { ...circuitWords(), ...CARD_WORDS[lang] } }, moveAt)
-    return card && { ...card, zones: [] }
+    return card
   } catch {
     return null
   }
@@ -2804,8 +2809,9 @@ const testerPort = ($: EngineInterface, worker: AgentRun & { agentId: string }, 
         const trying = developer?.trial?.run
         const endedTester = trying?.testerId && (!step.trial.run || runKeyOf(step.trial.run) !== runKeyOf(trying)) ? trying.testerId : undefined
         const result = step.kind === 'settled' ? testerResult(step.outcome) : { kind: 'noVerdict' } as const
+        const found = step.kind === 'settled' ? testerFindings(step.outcome) : undefined
         return withSign(list.map(a => a === developer ? { ...a, trial: step.trial }
-          : endedTester !== undefined && a.agentId === endedTester ? { ...a, testResult: result } : a), worker.agentId, at)
+          : endedTester !== undefined && a.agentId === endedTester ? { ...a, testResult: result, ...(found ? { testFound: found } : {}) } : a), worker.agentId, at)
       })
       return next
     },
@@ -2885,10 +2891,11 @@ const withStatusName = ({ codexStatus, codexBefore = [] }: AgentRun, name: strin
 const retired = (a: AgentRun, at: number, tasks: PlannedTask[]): PastRun => {
   const { nextTitle: _, isWaiting: _w, waitingSince: _s, pendingCompletion: _p, activity: _a, activityId: _i, activityAt: _t,
     signAt: _g, toldSignAt: _o, codexMark: _m, codexState: _c, relayStatus: _r, relayEndedAt: _e, ledger: _l, isBilled: _b, trial: _n, ...row } = a
-  const decision = _n?.run ? 'noVerdict' : standingOutcome(a)?.kind
+  // A tester still at it will tell nobody now.
+  const { tag, ...standing } = trialTagOf({ ...a, isHandedBack: true }) ?? {}
+  const why = whyNoVerdict(a, testerWords())
   return { ...row, id: `${a.id}@${a.startedAt}`, status: a.status === 'failed' ? 'failed' : 'done', endedAt: a.endedAt ?? at,
-    ...(decision === 'disputed' ? { testDecision: decision } : {}),
-    ...(decision === 'noVerdict' || decision === 'untrusted' ? { testDecision: 'noVerdict' as const } : {}),
+    ...(tag?.kind === 'disputed' || tag?.kind === 'noVerdict' ? { testDecision: tag.kind, testStanding: { ...standing, ...(why ? { why: inShort(why) } : {}) } } : {}),
     ...(isTaskOf(tasks, a.description) ? { isTask: true } : {}) }
 }
 
@@ -2937,7 +2944,7 @@ async function clearDone($: EngineInterface): Promise<void> {
   await pruneTrails($)
   const what = await read($, opened)
   if (what?.kind !== 'worker') return
-  const isKept = [...await read($, agents), ...await read($, past)].some(a => !a.isCleared && (a.agentId ?? a.id) === what.worker)
+  const isKept = [...await read($, agents), ...await read($, past)].some(a => !a.isCleared && isOpenedRun(what, a))
   if (!isKept) await update($, opened, () => null)
 }
 
@@ -4544,12 +4551,12 @@ export const register: Register = (on, options) => {
       const header = <Svg source={headerSvg(W, title, t, costs, at, usage, drawnLines)} alt={alt} width={W} height={headerHeight(title, W, usage, drawnLines)} />
       const openGantt = async () => openInPane($, { kind: 'gantt', at: await $.clock.now() }, watcher)
       const ganttButton = <Button key="gantt" label={GANTT_LABEL} plain onPress={openGantt} />
-      const openWorker = async (worker: string, from: null | 'gantt', origin?: { x: number; y: number }) =>
-        openInPane($, { kind: 'worker', worker, from, at: await $.clock.now(), ...(origin ? { origin } : {}) }, watcher)
-      const press = (zone: Zone, from: null | 'gantt') => {
+      const openWorker = async (run: CardRun, here: Opened | null, origin?: { x: number; y: number }) =>
+        openInPane($, { ...cardFrom(here, run), at: await $.clock.now(), ...(origin ? { origin } : {}) }, watcher)
+      const press = (zone: Zone, here: Opened | null) => {
         switch (zone.opens) {
           case 'gantt': return openGantt()
-          case 'worker': return openWorker(zone.worker, from, { x: zone.x + zone.w / 2, y: zone.y + zone.h / 2 })
+          case 'worker': return openWorker(zone, here, { x: zone.x + zone.w / 2, y: zone.y + zone.h / 2 })
           case 'line': return pressLine(zone.line, zone.isOpen)
           case 'phase': return update($, phasePress, () => (zone.isOpen ? zone.press : null))
           default: return zone satisfies never
@@ -4558,7 +4565,7 @@ export const register: Register = (on, options) => {
       const spacer = (key: string, across: number, down: number) => <Svg key={key} source={blankSvg(across, down)} alt="" width={across} height={down} />
       // The board is replaced whenever a word on it changes; what moves lies over it, and is replaced only when the flow
       // does. The popup of a phase over both, then a grid of transparent buttons.
-      const layers = (board: Pick<GanttDrawing, 'source' | 'alt' | 'height' | 'zones' | 'popup'> & Pick<WorkerCard, 'hover'>, actors: Actors, from: null | 'gantt') => (
+      const layers = (board: Pick<GanttDrawing, 'source' | 'alt' | 'height' | 'zones' | 'popup'> & Pick<WorkerCard, 'hover'>, actors: Actors, here: Opened | null) => (
         <Box position="relative" flexDirection={board.hover ? 'column' : undefined}>
           <Svg key="board" source={board.source} alt={board.alt} width={W} height={board.height} />
           {board.hover && board.hover.top + board.hover.height > board.height && spacer('below-card', W, board.hover.top + board.hover.height - board.height)}
@@ -4581,13 +4588,15 @@ export const register: Register = (on, options) => {
               {gridOf(board.zones).flatMap((row, i) => [
                 ...(row.before ? [spacer(`above-${i}`, 1, row.before)] : []),
                 <Box key={`row-${i}`} flexDirection="row" alignItems="flex-start" gap={0} flexShrink={0}>
-                  {row.cells.flatMap(({ zone, ...cell }) => [
-                    ...(cell.before ? [spacer(`before-${zone.key}`, cell.before, 1)] : []),
-                    <Box key={`cell-${zone.key}`} flexDirection="column" gap={0} flexShrink={0}>
-                      {cell.above > 0 && spacer(`over-${zone.key}`, cell.w, cell.above)}
-                      <Button key={`open-${zone.key}`} plain label={zone.label} onPress={() => press(zone, from)}>
-                        {spacer(`zone-${zone.key}`, cell.w, cell.h)}
-                      </Button>
+                  {row.columns.flatMap(({ before: left, cells }, k) => [
+                    ...(left ? [spacer(`before-${k}`, left, 1)] : []),
+                    <Box key={`column-${k}`} flexDirection="column" gap={0} flexShrink={0}>
+                      {cells.flatMap(({ zone, ...cell }) => [
+                        ...(cell.above > 0 ? [spacer(`over-${zone.key}`, cell.w, cell.above)] : []),
+                        <Button key={`open-${zone.key}`} plain label={zone.label} onPress={() => press(zone, here)}>
+                          {spacer(`zone-${zone.key}`, cell.w, cell.h)}
+                        </Button>,
+                      ])}
                     </Box>,
                   ])}
                 </Box>,
@@ -4605,12 +4614,12 @@ export const register: Register = (on, options) => {
         const gone = Math.max(0, clockAt - what.at)
         const { source: whole } = inside.actorsAt(0)
         if (!entering || entering.openedAt !== what.at || entering.whole !== whole) entering = { openedAt: what.at, whole, drawn: inside.actorsAt(gone) }
-        hovering = inside.hover && heldHover(hovering, inside.hover, `${what.at}/${W}/${lang}`, clockAt)
+        hovering = inside.hover && heldHover(hovering, inside.hover, `${what.kind === 'worker' ? what.worker : ''}/${inside.startedAt}/${what.at}/${W}/${lang}`, clockAt)
         return (
           <Box flexDirection="column">
             {header}
             {controls({ first: <Button key="back" label={s.back} plain onPress={() => goBack($, watcher)} /> })}
-            {layers({ ...inside, hover: hovering?.hover }, gone < ENTRANCE_MS ? entering.drawn : inside.actorsAt(gone), 'gantt')}
+            {layers({ ...inside, hover: hovering?.hover }, gone < ENTRANCE_MS ? entering.drawn : inside.actorsAt(gone), { ...what, ...(inside.startedAt === undefined ? {} : { startedAt: inside.startedAt }) })}
           </Box>
         )
       }
@@ -4647,7 +4656,7 @@ export const register: Register = (on, options) => {
         const said = `${a.description}: ${runModel(a, false, hints)}, ${stillNote(a, at) ?? state}`
         return (
           // A worker's earlier task is in the list too, under the same id.
-          <Button key={`open-${a.id}@${a.startedAt}`} plain label={said} onPress={() => openWorker(a.agentId ?? a.id, null)}>
+          <Button key={`open-${a.id}@${a.startedAt}`} plain label={said} onPress={() => openWorker({ worker: a.agentId ?? a.id }, null)}>
             <Svg key={a.id} source={agentSvg(W, a, at, hints, usage)} alt={said} width={W} height={66} />
           </Button>
         )

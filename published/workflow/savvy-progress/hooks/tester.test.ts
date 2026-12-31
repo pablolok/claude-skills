@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { AgentRun, OpenWork, TesterAnswer, Trial, TrialOutcome } from '../types'
 import type { Judgement } from './tester'
-import { answered, defectCount, handedIn, isDisputing, isOwnLaunch, judged, keyFrom, keyPathOf, lostKeyLines, notTried, orphanTesters, outcomeToTell, promptOf, refusalOf, reportLine, roundUnderRepair, roundUnderWay, stepAfter, TESTER_WORDS, testerModeOf, trialKept, trialTagOf } from './tester'
+import { answered, defectCount, handedIn, isDisputing, isOwnLaunch, judged, keyFrom, keyPathOf, lostKeyLines, notTried, orphanTesters, outcomeToTell, promptOf, refusalOf, reportLine, roundUnderRepair, roundUnderWay, stepAfter, TESTER_WORDS, testerFindings, testerModeOf, trialKept, trialTagOf, whyNoVerdict } from './tester'
 
 const MINUTE = 60_000
 const said = (text: string): TesterAnswer => ({ status: 'completed', text })
@@ -632,4 +632,92 @@ test("only the panel's own launch of a tester is free of the flow's gates", () =
   expect(isOwnLaunch('savvy-progress', 'savvy-flow:savvy-tester')).toBe(true)
   expect(isOwnLaunch('engine', 'savvy-flow:savvy-tester')).toBe(false)
   expect(isOwnLaunch('savvy-progress', 'savvy-flow:savvy-heavy')).toBe(false)
+})
+
+// ---------------------------------------------------------------------------
+// What the cards say of a tester.
+
+const FAILED_ON = (...lines: string[]): TrialOutcome => ({ kind: 'sentBack', round: 1, defects: ['VERDICT: FAIL', ...lines].join('\n') })
+
+test('what a failure found is its graded list, high first, each once and on one line', () => {
+  expect(testerFindings(FAILED_ON('1. low: a gap', '2. **high**: two rows', '   for one order', '3. medium: a loose label', 'Doubts', '- high: perhaps the total')))
+    .toEqual([{ grade: 'high', text: 'two rows for one order' }, { grade: 'medium', text: 'a loose label' }, { grade: 'low', text: 'a gap' }])
+})
+
+test('what was found of the known pieces is left out', () => {
+  expect(testerFindings({ kind: 'notPassed', round: 3, known: ['p04'], defects: 'VERDICT: FAIL\np04 FAIL\np12 FAIL\n1. high, p04: the known title\n2. high, p12: a blank row\n3. low: p04 is pale' }))
+    .toEqual([{ grade: 'high', text: 'p12: a blank row' }])
+})
+
+test('a pass keeps its slight defects and the lines to read, and an empty list when there are none', () => {
+  const passed = judged({ status: 'completed', text: 'VERDICT: PASS\n1. medium: a loose label\np01 PASS | broken arm | high' })
+  if (passed.kind !== 'passed') throw new Error(passed.kind)
+  const { slight, quoted } = passed
+  expect(testerFindings({ kind: 'passed', round: 1, slight, quoted })?.map(({ grade }) => grade)).toEqual(['high', 'medium'])
+  expect(testerFindings({ kind: 'passed', round: 1 })).toEqual([])
+})
+
+test('what is kept is short: eight at most, the high ones before the others, each cut', () => {
+  const kept = testerFindings(FAILED_ON(...Array.from({ length: 9 }, (_, i) => `${i + 1}. low: gap ${i}`), `10. high: ${'long '.repeat(60)}`)) ?? []
+  expect(kept).toHaveLength(8)
+  expect(kept[0]?.grade).toBe('high')
+  expect(kept[0]?.text).toHaveLength(160)
+  expect(kept[0]?.text).toMatch(/…$/)
+})
+
+test('a defect told on the line of the verdict, or above it, is kept as the judge reads it', () => {
+  expect(testerFindings({ kind: 'sentBack', round: 1, defects: 'VERDICT: FAIL. duplicate order (high)' })).toEqual([{ grade: 'high', text: 'duplicate order (high)' }])
+  expect(testerFindings({ kind: 'sentBack', round: 1, defects: 'VERDICT: FAIL (duplicate order, high)' })).toEqual([{ grade: 'high', text: 'duplicate order, high' }])
+  expect(testerFindings({ kind: 'sentBack', round: 1, defects: 'VERDICT: FAIL (high)' })).toBeUndefined()
+  expect(testerFindings({ kind: 'sentBack', round: 1, defects: '1. high: two rows\nVERDICT: FAIL' })).toEqual([{ grade: 'high', text: 'two rows' }])
+})
+
+test('a high defect told on its piece’s row and in the list is kept once, and one only on a row too', () => {
+  const answer = 'VERDICT: FAIL\np04 FAIL\np02 FAIL | duplicate order | high\np03 FAIL | blank page | high\n1. high, p02: duplicate order\n2. high, p02: a lost row'
+  expect(testerFindings({ kind: 'sentBack', round: 1, known: ['p04'], defects: answer }))
+    .toEqual([{ grade: 'high', text: 'p02: duplicate order' }, { grade: 'high', text: 'p02: a lost row' }, { grade: 'high', text: 'p03: blank page' }])
+})
+
+test('a pass whose high line is told twice keeps it once', () => {
+  const passed = judged({ status: 'completed', text: 'VERDICT: FAIL\np04 FAIL\np02 PASS | duplicate order | high\n1. high, p02: duplicate order' }, keyFrom('p04 fault'))
+  if (passed.kind !== 'passed') throw new Error(passed.kind)
+  expect(testerFindings({ kind: 'passed', round: 1, quoted: passed.quoted })).toEqual([{ grade: 'high', text: 'p02: duplicate order' }])
+})
+
+test('with no verdict, or a failure that names no defect, nothing is kept', () => {
+  expect(testerFindings({ kind: 'noVerdict', why: 'late' })).toBeUndefined()
+  expect(testerFindings({ kind: 'untrusted', missed: ['p04'] })).toBeUndefined()
+  expect(testerFindings(FAILED_ON('It does not open.'))).toBeUndefined()
+})
+
+test('why there is no verdict is told without the name before it', () => {
+  const untrusted: TrialOutcome = { kind: 'untrusted', missed: ['p04', 'p13'] }
+  expect(whyNoVerdict({ trial: { rounds: 0, outcome: untrusted } }, EN)).toBe('not trusted. Two in a row were wrong on known pieces (the last on p04, p13): the test brief is not clear')
+  expect(whyNoVerdict({ trial: { rounds: 0, outcome: untrusted } }, TESTER_WORDS.it)).toMatch(/^non affidabile\. Due di fila/)
+  expect(whyNoVerdict({ trial: { rounds: 0, outcome: { kind: 'noVerdict', why: 'notStarted', said: 'no such agent' } } }, EN)).toBe('it was not started: no such agent')
+  expect(whyNoVerdict({ trial: { rounds: 0, outcome: { kind: 'noVerdict', why: 'noLine', said: 'a long answer' } } }, EN)).toBe('its answer has no verdict line')
+  expect(whyNoVerdict({ trial: { rounds: 1, outcome: { kind: 'passed', round: 1 }, changesAt: 1 }, possibleChanges: 2 }, EN)).toBe('it passed, but the work may have changed since')
+})
+
+test('the tag says when no tester started for the outcome: refused, or gone with none', () => {
+  const second: Trial = { rounds: 0, run: { round: 1, startedAt: 0, isSecond: true } }
+  const { trial } = notTried(second, 'notStarted', 'no such agent')
+  expect(trialTagOf({ trial })).toEqual({ tag: { kind: 'noVerdict' }, round: 1, isUnstarted: true })
+  expect(trialTagOf({ trial: second, isHandedBack: true })).toMatchObject({ tag: { kind: 'noVerdict' }, round: 1, isUnstarted: true })
+  for (const why of ['late', 'lost'] as const) expect(trialTagOf({ trial: notTried({ rounds: 0, run: { round: 1, startedAt: 0, testerId: 't1' } }, why).trial })).toEqual({ tag: { kind: 'noVerdict' }, round: 1 })
+})
+
+test('a closed row keeps the round of its decision, and why', () => {
+  const closed = { testDecision: 'noVerdict', testStanding: { round: 2, why: 'it was not started: no such agent', isUnstarted: true } } as const
+  expect(trialTagOf(closed)).toEqual({ tag: { kind: 'noVerdict' }, round: 2, isUnstarted: true })
+  expect(whyNoVerdict(closed, EN)).toBe('it was not started: no such agent')
+  expect(trialTagOf({ testDecision: 'disputed' })).toEqual({ tag: { kind: 'disputed' } })
+  expect(whyNoVerdict({ testDecision: 'noVerdict' }, EN)).toBeUndefined()
+})
+
+test('there is no such reason with another verdict, with none, or while a tester is at it', () => {
+  const late: TrialOutcome = { kind: 'noVerdict', why: 'late' }
+  expect([{ rounds: 1, outcome: { kind: 'sentBack', round: 1, defects: 'D' } }, { rounds: 0 }, { rounds: 0, outcome: late, run: { round: 1, startedAt: 0 } }]
+    .map(trial => whyNoVerdict({ trial: trial as Trial }, EN))).toEqual([undefined, undefined, undefined])
+  expect(whyNoVerdict({}, EN)).toBeUndefined()
 })

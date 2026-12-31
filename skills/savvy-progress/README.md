@@ -92,7 +92,7 @@ the mod needs.
   with red tests, and a red cross for a command error. The screen gives the full red-test count, and the ring says
   `9+` above nine. An empty search counts as a pass. The orchestrator on the circuit, or the Gantt button of the list,
   opens the plan over time: what is delivered, what is under way, an estimate of the rest, and the chain of tasks that decides when the
-  plan ends. A press on a Gantt row opens its worker's card, and Back returns to where the press was. The Gantt row and
+  plan ends. A press on a Gantt row opens its worker's card, and Back returns to where the press was, through the cards that led there. The Gantt row and
   card lane say the same of when a task ends. On the worker's current lane the card also shows how much time is left.
   Hover over a timeline stretch to see its kind, timing, file counts, or command outcomes, including red tests.
   Estimates use the mean of the past durations of a tier, the last ones of this flow counting more, and, once two steps
@@ -250,7 +250,12 @@ the mod needs.
   Meanwhile the worker's row reads `with the tester, round 1`, then `mending, round 1`, and the wait is no silence. The tester's
   cost goes to the task it tried and to the entry's `Spent`; it is no task of the plan, and is in no count of tasks or workers and in no tier's record. The plan, budget and
   fit gates do not apply to the panel's own launch of it, and do to one that a model makes.
-  The circuit docks its latest verdict to the developer's chip, counts only high defects, and shows their letters in Messages.
+  In the circuit the developer's chip has a strip along its lower edge: the tester's figure, its latest verdict, which counts only high
+  defects, and the round. A press on the strip opens the tester's card, one on the rest of the chip the developer's, and the letters
+  between the two are in Messages. A strip whose line pulses has a tester at work; no verdict is grey, defects and a dispute red, a pass green.
+  The developer's card lists the last five rounds, each with its verdict and how long it took, and why where there is no verdict; a press
+  on one opens its tester. An ended tester's card says its verdict in place of a delivery, whose work it tried, with a press back to
+  that worker, and what it found: eight lines at most, the high ones first.
 
   **The key.** Beside the test brief may stand a file of the same name ending in `.key`, with a line for each known piece mixed in
   with the new work: `p04 fault`, `p13 good`. The tester is never told of it and is asked to list every piece (`p04 FAIL`, the verdict last, then a remark if any). A
@@ -581,7 +586,11 @@ payload and timing are unconfirmed, and that transition order is a tested race s
 | `hooks/hooks.json` | Names the hooks module. |
 | `hooks/register.tsx` | The module: the four tools the models have and the panel's own wait, which no model is offered, the gates on Agent calls, the hand-in, `/agents-info`, `/savvy-theme`, `/savvy-budget`, `/savvy-tester`, usage projections, the bar and the panel with its theme picker. |
 | `hooks/circuit.ts` | The circuit view: rows to chips, wires and messages, their layout, the drawing; its tests are in `circuit.test.ts`. |
+| `hooks/tester-strip.ts` | The strip of a tester in its developer's chip. |
+| `hooks/test-rounds.ts` | Who tried whose work and what came of each round, for the circuit and the cards. |
 | `hooks/card.ts`, `gantt.ts` | A worker's card and the plan over time, each with its tests beside it. |
+| `hooks/tester-section.ts` | The testers in a worker's card, and in a tester's own whose work it tries and what it found; its tests are in `tester-section.test.ts`. |
+| `hooks/opened.ts` | The way through the cards: what a press opens and what Back returns to; its tests are in `opened.test.ts`. |
 | `hooks/backlog.ts` | The pure reader for an entry, its linked phases, and what comes next in the register. |
 | `hooks/entry-board.ts` | The shared entry and `Spent` reading, and the Gantt's file checks. |
 | `hooks/phases.ts` | The phase stops and entry details drawn around the Gantt, with tests beside it. |

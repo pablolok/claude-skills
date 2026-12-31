@@ -119,10 +119,10 @@ test('a wait that fails stops the tester and lets the report through', async () 
 
 test('no tester starts past an obstacle, and one refused is said with its reason', async () => {
   const held = session([PASS], { obstacle: async () => 'the budget is held' })
-  expect(await held.handIn()).toEqual({ kind: 'noVerdict', why: 'notStarted', said: 'the budget is held' })
+  expect(await held.handIn()).toEqual({ kind: 'noVerdict', why: 'notStarted', said: 'the budget is held', isUnstarted: true })
   expect(held.started).toHaveLength(0)
   const refused = session([PASS], { start: async () => ({ refused: 'no such agent' }) })
-  expect(await refused.handIn()).toEqual({ kind: 'noVerdict', why: 'notStarted', said: 'no such agent' })
+  expect(await refused.handIn()).toEqual({ kind: 'noVerdict', why: 'notStarted', said: 'no such agent', isUnstarted: true })
 })
 
 const KEYED = { readKey: async (path: string) => (path === 'F:/work/orders.key' ? 'p04 fault' : undefined) }
@@ -160,7 +160,7 @@ for (const [name, readKey, why] of [
 ] as [string, TesterPort['readKey'], string][]) {
   test(`with a key that ${name} no tester starts, and none is believed`, async () => {
     const { handIn, started } = session([PASS], { readKey })
-    expect(await handIn()).toEqual({ kind: 'noVerdict', why, said: 'F:/work/orders.key' })
+    expect(await handIn()).toEqual({ kind: 'noVerdict', why, said: 'F:/work/orders.key', isUnstarted: true })
     expect(started).toHaveLength(0)
   })
 

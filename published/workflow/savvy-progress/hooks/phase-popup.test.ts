@@ -43,12 +43,18 @@ const placed = (zones: Zone[]) => {
   for (const row of gridOf(zones)) {
     y += row.before
     let x = 0
-    for (const { zone, before, above, w, h } of row.cells) {
+    let bottom = y
+    for (const { before, cells } of row.columns) {
       x += before
-      out[zone.key] = { x, y: y + above, right: x + w, bottom: y + above + h }
-      x += w
+      let down = y
+      for (const { zone, above, w, h } of cells) {
+        out[zone.key] = { x, y: down + above, right: x + w, bottom: down + above + h }
+        down += above + h
+      }
+      x += cells[0]?.w ?? 0
+      bottom = Math.max(bottom, down)
     }
-    y += Math.max(...row.cells.map(c => c.above + c.h))
+    y = bottom
   }
   return out
 }

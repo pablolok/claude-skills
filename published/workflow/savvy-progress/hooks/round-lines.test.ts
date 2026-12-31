@@ -186,7 +186,7 @@ for (const [name, flow, chips, lines] of [
   expect(overlapping(drawn)).toEqual([])
   expect(overlapping(zones)).toEqual([])
   // Every zone has its place in the grid that lays the buttons.
-  expect(gridOf(zones).flatMap(row => row.cells).filter(cell => cell.before < 0 || cell.above < 0)).toEqual([])
+  expect(gridOf(zones).flatMap(row => row.columns).filter(column => column.before < 0 || column.cells.some(cell => cell.above < 0))).toEqual([])
   for (const [, line = ''] of source.matchAll(/<g class="line"[^>]*>(.*?)<!--line-->/g)) {
     const texts = labelsOf(line)
     expect(texts.filter(t => t.x < 0 || t.r > W - 44)).toEqual([])
@@ -421,7 +421,7 @@ for (const [name, flow, workers, planned, lines, entry] of [
   expect(strangers(source, 'gt-')).toEqual([])
   expect(overlapping(zones)).toEqual([])
   expect(zones.filter(z => z.x < 0 || z.x + z.w > W || z.y < 60 || z.y + z.h > height)).toEqual([])
-  expect(gridOf(zones).flatMap(row => row.cells).filter(cell => cell.before < 0 || cell.above < 0)).toEqual([])
+  expect(gridOf(zones).flatMap(row => row.columns).filter(column => column.before < 0 || column.cells.some(cell => cell.above < 0))).toEqual([])
   const buttons = zones.filter(z => z.opens === 'line')
   const drawn = ganttLines(source)
   expect(drawn.map(({ x, y }) => [x, y])).toEqual(buttons.map(({ x, y }) => [x, y]))

@@ -11,12 +11,18 @@ const placed = (zones: Zone[]): Record<string, number[]> => {
   for (const row of gridOf(zones)) {
     y += row.before
     let x = 0
-    for (const cell of row.cells) {
-      x += cell.before
-      out[cell.zone.key] = [x, y + cell.above, cell.w, cell.h]
-      x += cell.w
+    let bottom = y
+    for (const { before, cells } of row.columns) {
+      x += before
+      let down = y
+      for (const { zone, above, w, h } of cells) {
+        out[zone.key] = [x, down + above, w, h]
+        down += above + h
+      }
+      x += cells[0]?.w ?? 0
+      bottom = Math.max(bottom, down)
     }
-    y += Math.max(...row.cells.map(c => c.above + c.h))
+    y = bottom
   }
   return out
 }
@@ -39,7 +45,19 @@ test('zones of different heights in one row each keep their own place, and the n
 
 test('zones that touch the edges and each other need no space', () => {
   const rows = gridOf([zone('a', 0, 0, 100, 38), zone('b', 100, 0, 100, 38), zone('c', 0, 38, 200, 38)])
-  expect(rows.map(r => [r.before, r.cells.map(c => [c.zone.key, c.before, c.above])])).toEqual([[0, [['a', 0, 0], ['b', 0, 0]]], [0, [['c', 0, 0]]]])
+  expect(rows.map(r => [r.before, r.columns.flatMap(c => c.cells.map(cell => [cell.zone.key, c.before, cell.above]))])).toEqual([[0, [['a', 0, 0], ['b', 0, 0]]], [0, [['c', 0, 0]]]])
+})
+
+test('two zones one under the other stand beside a whole one, in either order, and the next row starts under them', () => {
+  const tried = [zone('chip', 24, 78, 170, 94), zone('strip', 24, 172, 170, 20)]
+  const whole = zone('whole', 220, 78, 170, 94)
+  const under = zone('under', 24, 210, 170, 36)
+  const places = { chip: [24, 78, 170, 94], strip: [24, 172, 170, 20], whole: [220, 78, 170, 94], under: [24, 210, 170, 36] }
+  expect(placed([...tried, whole, under])).toEqual(places)
+  expect(placed([under, whole, ...tried.toReversed()])).toEqual(places)
+  // The strip begins within the row when the whole one goes further down than its chip.
+  expect(placed([zone('chip', 0, 0, 50, 36), zone('strip', 0, 36, 50, 20), zone('tall', 60, 0, 50, 50)]))
+    .toEqual({ chip: [0, 0, 50, 36], strip: [0, 36, 50, 20], tall: [60, 0, 50, 50] })
 })
 
 test('with no zones there is nothing to lay', () => {
