@@ -45,9 +45,9 @@ Approved by the owner on 2026-12-30.
 
 | Part | State | What it delivers |
 |---|---|---|
-| **P1** The rule | 🔎 — published on 2026-12-30 (savvy-progress 1.47.0, savvy-flow 2.15.0), to see in a real session | One request holds for the session, until the owner says to stop. "Never on your own initiative" is about the first time only. Each later piece of work opens a flow by itself: the first `progress` call carries title and entry, before the first command, and the tasks follow once they are planned (they cannot be known before a look at the code); "it is on" is said only after its answer |
-| **P2** The memory and the reminder | 🔎 — built on 2026-12-30 (2400 tests) and tried in a live conversation, published on 2026-12-30 (savvy-progress 1.47.0, savvy-flow 2.15.0), to see in a real session | The panel remembers that the session uses savvy flow, from its first plan, also after a compaction or a resume, and reminds the orchestrator as below |
-| **P3** What the owner sees | 🔎 — built on 2026-12-30, seen in pictures, published on 2026-12-30 (savvy-progress 1.47.0, savvy-flow 2.15.0), to see in the real panel | With no flow open the panel says that savvy flow is still on and shows the last one as closed, not as the work under way |
+| **P1** The rule | ✅ — published on 2026-12-30 (savvy-progress 1.47.0, savvy-flow 2.15.0) | One request holds for the session, until the owner says to stop. "Never on your own initiative" is about the first time only. Each later piece of work opens a flow by itself: the first `progress` call carries title and entry, before the first command, and the tasks follow once they are planned (they cannot be known before a look at the code); "it is on" is said only after its answer |
+| **P2** The memory and the reminder | ✅ — built on 2026-12-30 (2400 tests) and tried in a live conversation, published on 2026-12-30 (savvy-progress 1.47.0, savvy-flow 2.15.0) | The panel remembers that the session uses savvy flow, from its first plan, also after a compaction or a resume, and reminds the orchestrator as below |
+| **P3** What the owner sees | ✅ — built on 2026-12-30, seen in pictures, published on 2026-12-30 (savvy-progress 1.47.0, savvy-flow 2.15.0) | With no flow open the panel says that savvy flow is still on and shows the last one as closed, not as the work under way |
 
 **The reminder**, one line of about 60 tokens, with no flow open and savvy flow on:
 - with the first message of the owner after a flow is closed, and after a compaction or a resume: before the work starts;

@@ -12,27 +12,10 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 - **Panel**: [[BKLG-014]] (savvy-progress 1.45.0) — see the share beside the dollars in the header, under the Gantt and on a worker's card, near the true
   value while other sessions are at work
 - **Panel**: [[BKLG-015]] (savvy-progress 1.46.0) — with a worker silent for 20 minutes, see it turn amber and the notice wake an idle session, once
-- **Panel**: [[BKLG-002]] P2 and P3 (savvy-progress 1.46.0, savvy-flow 2.14.0) — in a real flow of the desktop app, see a tester start by itself, its
-  defects go back to the worker, the tag and the letters move, and a click on the tag open the tester's card
-- **Flow**: [[BKLG-016]] P1 and P2 (savvy-flow 2.15.0, savvy-progress 1.47.0) — in a real chat, see a second piece of work open its flow with no new
-  request, before its first command, also after a compaction
-- **Panel**: [[BKLG-016]] P3 (savvy-progress 1.47.0) — with a flow closed, see the bar and the header say that savvy is on, with the closing time
+- **Panel**: [[BKLG-002]] P3 (savvy-progress 1.46.0) — in a real flow of the desktop app, see the tag and the letters move, and a click on the tag open
+  the tester's card
 
 ## Open
-
-## BKLG-016 — savvy-flow: asked for once, it stays on for the session's next work
-
-- **Status**: in-progress — P1, the rule, P2, the memory with the reminder, and P3, what the panel says, are published on 2026-12-30 (savvy-progress 1.47.0, savvy-flow 2.15.0), reviewed and tried live; to see in a real session
-- **Priority**: high
-- **Size**: M — the rule in the skill, then a reminder in the panel
-- **Added**: 2026-12-30
-- **Manual**: no
-- **Architecture**: —
-- **Doc**: [spec.md](features/standing-flow/spec.md)
-- **Spent**: 55 min · $15.3
-- **Summary**: the owner asks for savvy flow in a chat and expects it for every later piece of work there. The skill says "never on your own
-  initiative", so once a flow closes the next work starts without one: five hours in a real project with the panel on the old work. The request must
-  hold until the owner stops it, and savvy-progress reminds the orchestrator when work goes on with no flow open.
 
 ## BKLG-015 — savvy-progress and savvy-flow: a stuck worker is seen
 
@@ -92,7 +75,7 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 ## BKLG-002 — savvy-flow: a check before a worker's report, and an optional tester
 
-- **Status**: in-progress — P1, the check, is shipped (savvy-progress 1.35.0, savvy-flow 2.6.0) and proven in real flows on 2026-12-30; P2, the tester that the panel starts when a worker hands in, and P3, its drawing beside the developer, are published on 2026-12-30 (savvy-progress 1.46.0, savvy-flow 2.14.0) and tried live in command-line sessions, to see in the real panel; P4, the measured trial, has its first real job (two real defects found, none false)
+- **Status**: in-progress — P1, the check, is shipped (savvy-progress 1.35.0, savvy-flow 2.6.0) and proven in real flows on 2026-12-30; P2, the tester that the panel starts when a worker hands in, and P3, its drawing beside the developer, are published on 2026-12-30 (savvy-progress 1.46.0, savvy-flow 2.14.0); P2 is proven in a real flow of the desktop app the same day, P3 is to see in the real panel; P4, the measured trial, has its first real job (two real defects found, none false)
 - **Priority**: medium
 - **Size**: L — a check, a tester and a trial
 - **Added**: 2026-12-28
@@ -102,16 +85,3 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 - **Summary**: a report is sent back to the worker until the task's test command has passed after its last change, so a red
   test no longer wakes the orchestrator. A tester worker, sent where the orchestrator judges it worth it, tries the change before the final review.
 - **Spent**: 1 h 57 min · $40.9
-
-## BKLG-001 — savvy-progress: a Circuit view beside the list
-
-- **Status**: in-progress — the history, the Circuit view, its movement, the worker card and the Gantt are shipped (savvy-progress 1.32.0 to 1.35.0) and in use in real flows, with no fault seen by 2026-12-30; their CPU was measured in a browser alone; P4, the PC strip, is next here, then P5, the roles
-- **Priority**: medium
-- **Size**: XL — split in phases; P4 and P5 are still to be understood
-- **Added**: 2026-12-28
-- **Manual**: yes (look at the view in the real panel, in the desktop app, during a real flow)
-- **Architecture**: —
-- **Doc**: [spec.md](features/circuit-view/spec.md)
-- **Summary**: the agents panel gains a second view that draws tasks, dependencies and workers as a circuit. The list
-  stays. The first phase also fixes the list: a finished task whose worker is reused goes back to "Planned" and its
-  cost leaves the total.

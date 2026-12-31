@@ -183,8 +183,8 @@ flowchart TD
 | 8 | Rounds on one task | the replaced row counts for the cost, never as a second line | one task, one line |
 | 9 | Tier estimates and gates | keep reading `agents` alone | the estimate appears in the budget gate's refusal; a view must not change it |
 | 10 | Orchestrator's model | the last main-session `turn.step`'s model and effort; no name until one is seen | already passing through the plugin |
-| 11 | CPU and memory | one long-lived `node` child printing a line every 2 seconds, alive only while the Circuit is on screen and a worker runs; no `node`, no strip. Measured alone: 51 MB of memory, 30 ms of CPU in 8 seconds | a new process per sample would cost more than the figure is worth |
-| 12 | Role | an optional `role` on a `progress` task, free text, at most 16 characters; without it the chip shows the tier | a label only: no gate or route reads it |
+| 11 | CPU and memory | dropped with P4 | not needed |
+| 12 | Role | dropped with P5 | not needed |
 | 13 | "Clear finished" | belongs to the List; the Circuit keeps every chip until the next flow | removing a chip would cut the wires of the tasks after it |
 | 14 | Long titles | a chip's title takes two lines when one is not enough; every open chip of the drawing then grows by the same amount | real task titles run to 50 characters, and a cut title hides what the task is |
 
@@ -211,10 +211,10 @@ not measured yet: phase 2 closes only with that number.
 | **P3b** Smooth movement and the egg | ✅ — shipped in 1.35.0 ([plan.md](plan.md)); in use in real flows since, no fault seen by 2026-12-30 | movements no longer jump at each redraw; a new worker arrives in an egg that hatches at its chip |
 | **P6** Worker card and Gantt | ✅ — shipped in 1.35.0 ([plan.md](plan.md)); in use in real flows since, no fault seen by 2026-12-30 | press a worker: what it is doing, its past and its future, the files it worked on; press the orchestrator: the whole plan over time |
 | **P6b** When each task ends | ✅ — goes out with P1 of [[BKLG-004]]; in use in real flows since, no fault seen by 2026-12-30 | the estimated end of every task under way or waiting, in the Gantt's rows and on the worker card's timeline; a task past its usual time says so instead of giving a time that keeps moving, and the tasks after it say "after 3". One time per task in every drawing: before, the card and the Gantt rounded the present differently (12 minutes apart in a trial), and the card's only written time was the end of the task after the worker's, which read as the worker's own |
-| **P4** PC strip | 📋 | CPU and memory under the orchestrator, with the last 30 seconds. First step: prove that `$.process` answers in a desktop session (its types say "CLI only", and this plugin has never used it); if it does not, the phase is dropped |
-| **P5** Roles | 📋 | the optional label, and one line in the savvy-flow skill telling the orchestrator it may set it |
+| **P4** PC strip | ⛔ — dropped by the owner on 2026-12-31: it can be built, but it is not needed | CPU and memory under the orchestrator, with the last 30 seconds, and a warning to the orchestrator with the memory almost full |
+| **P5** Roles | ⛔ — dropped by the owner on 2026-12-31: a task's title already says what it is | the optional label, and one line in the savvy-flow skill telling the orchestrator it may set it |
 
-Each phase is a release of its own and can be the last one. P5 touches two plugins; the others only savvy-progress.
+Each phase is a release of its own and can be the last one.
 
 ## Acceptance
 
@@ -231,4 +231,3 @@ Each phase is a release of its own and can be the last one. P5 touches two plugi
 - During a real flow in the desktop app, the CPU time of the app over five minutes with the Circuit open is not above
   that with the List open. The owner looks at the view in that same flow.
 - With reduced motion on, nothing moves and every state is still readable.
-- P4: closing the panel, going back to the List or the last worker ending leaves no `node` child behind.
