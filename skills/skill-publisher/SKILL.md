@@ -93,6 +93,8 @@ claude plugin validate .
   and regenerates the marketplace. Several skills: run it once per skill, then the checks once. With several new
   skills registered at once, every run but the last exits 2 (`no published skill at …` for one not copied yet):
   that is expected, so separate the runs with `;`, not `&&`, and judge the last run and the checks.
+  The tests hold whole phrases of a skill and read them in `published/`: before the run, search `tests/` for every sentence
+  you cut or reworded, and right after it run the skill's own test file, before the long checks.
   **Run it once per version**: every run bumps again, so a second run leaves a version nobody released and a launcher
   that disagrees with `metadata.json`. When a check fails after the run, fix the source, restore only what the flow
   generated (`git checkout -- skills/<skill>/metadata.json skills/<skill>/CHANGELOG.md published/<category>/<skill>
