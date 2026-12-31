@@ -1,6 +1,6 @@
 // The tester of a task: what it is asked, how its answer is read, and what the answer makes of the report it holds. Pure: the
 // waiting is in `tester-run.ts`, the engine's part in the hooks.
-import type { AgentRun, OpenWork, SlightDefect, TesterAnswer, TesterResult, TesterRun, TriedAt, Trial, TrialOutcome } from '../types'
+import type { AgentRun, OpenWork, QuotedLine, SlightDefect, TesterAnswer, TesterResult, TesterRun, TriedAt, Trial, TrialOutcome } from '../types'
 import { changesOf } from './changes'
 import type { Changes } from './changes'
 import { BOARD_COLOR, MINUTE_MS } from './sketch'
@@ -32,6 +32,8 @@ const NO_KEY: Key = new Map()
 export const keyPathOf = (brief: string): string => `${brief.replace(/\.[^./\\]+$/, '')}.key`
 
 const nameOf = (piece: string): string => piece.toLowerCase().replace(/[*`"']/g, '').replace(/\s+/g, ' ').trim()
+
+const plainOf = (text: string): string => text.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim()
 
 const KEY_LINE = /^\s*([^#\s].*?)\s+(fault|good)\s*(?:#.*)?$/i
 
@@ -65,11 +67,16 @@ const PIECE = /^[\s>|•*+-]*(?:\d+[.)]\s+)?(.*?\S)[\s:=|*_–—-]+(PASS|FAIL)(
 const LOOSE_PIECE = /^[\s>|•*+-]*(?:\d+[.)]\s+)?(.*\S)[\s:=|*_–—-]+(PASS|FAIL)(?:ED)?\b/
 const TABLE_RULE = /^[\s|:+-]*$/
 
-type Piece = { name: string; verdict: Verdict }
+// Both patterns above need it, and they are slow where they end in nothing.
+const HOLDS_VERDICT = /(?:PASS|FAIL)(?:ED)?(?![A-Za-z0-9])/
+
+/** `written`: the name as the answer has it; `rest`: what follows the verdict on the line. */
+type Piece = { name: string; written: string; verdict: Verdict; rest: string }
 /** `isLoose`: also with a remark that nothing sets off, which prose has too. */
 const pieceOf = (line: string, isLoose: boolean): Piece | undefined => {
-  const [, name, verdict] = PIECE.exec(line) ?? (isLoose ? LOOSE_PIECE.exec(line) : undefined) ?? []
-  return name === undefined ? undefined : { name: nameOf(name), verdict: asVerdict(verdict) }
+  if (!HOLDS_VERDICT.test(line)) return undefined
+  const [upTo = '', name, verdict] = PIECE.exec(line) ?? (isLoose ? LOOSE_PIECE.exec(line) : undefined) ?? []
+  return name === undefined ? undefined : { name: nameOf(name), written: plainOf(name), verdict: asVerdict(verdict), rest: line.slice(upTo.length) }
 }
 
 // Each defect is a line of its own: its grade, then the rest, on lines set in under it where it takes more than one. A hyphen
@@ -98,12 +105,78 @@ const piecesIn = (lines: readonly string[]): ReadonlyMap<string, Verdict> => {
   return pieces
 }
 
-type Defect = { grade: string; piece?: string; text: string }
+const NOTHING = /^(?:none|nothing|no defects?|n\/a|0)(?:\s+(?:found|seen|to report))?[\s._]*$/i
 
-/** The graded defects under a verdict, down to the doubts. `isWhole`: every line among them was read, so that none is a defect with
- * no grade; `isCountable`: and in the plain form whose defects the panel counts. `hasFailedPiece`: a piece listed before them failed. */
-const defectsIn = (body: readonly string[]): { defects: Defect[]; isWhole: boolean; isCountable: boolean; hasFailedPiece: boolean } => {
+/** The same through the marks around it, and as a count. */
+const isNothing = (text: string): boolean => {
+  const bare = text.replace(/[*_`]/g, '').replace(/^[^\p{L}\p{N}]+/u, '').replace(/^0 (?=defects?\b)/i, 'no ').trim()
+  return !bare || NOTHING.test(bare)
+}
+
+type Grade = QuotedLine['grade']
+const GRADES: readonly Grade[] = ['high', 'medium', 'low']
+const HOLDS_GRADE = /high|medium|low/i
+const GRADE_ALONE = /^[^\p{L}\p{N}]*(high|medium|low)[^\p{L}\p{N}]*$/iu
+// What sets a remark off from the verdict before it, and the brackets it may stand in.
+const REMARK_LEAD = /^[\s:=*_`~.,;–—-]+/
+const IN_BRACKETS = /^\((.*)\)[\s.]*$/
+
+/** `isRemark`: it follows the verdict with no bar between. In a cell of its own a comma after the word is prose: `low, hunched`. */
+const gradedCell = (cell: string, isRemark: boolean): { grade?: string; text: string } => {
+  const alone = GRADE_ALONE.exec(cell)?.[1]
+  if (alone) return { grade: alone.toLowerCase(), text: '' }
+  const plain = cell.replace(REMARK_LEAD, '').trim()
+  const text = IN_BRACKETS.exec(plain)?.[1]?.trim() ?? plain
+  const [, grade, separator = '', detail = ''] = GRADE.exec(text) ?? []
+  if (!grade || (!isRemark && /[,.]/.test(separator))) return { text }
+  return isNothing(detail) ? { text: '' } : { grade: grade.toLowerCase(), text: detail }
+}
+
+/** `piece` as `nameOf` has it. */
+type GradedRow = { piece: string; grade: Grade; text: string }
+
+/** The grade that a piece has on its own row, the worst where there are more. */
+const gradedRowOf = (line: string): GradedRow | undefined => {
+  const piece = HOLDS_GRADE.test(line) && !VERDICT.test(line) ? pieceOf(line, true) : undefined
+  if (!piece) return undefined
+  const cells = piece.rest.split('|').map((cell, at) => gradedCell(cell, at === 0))
+  const grade = GRADES.find(name => cells.some(cell => cell.grade === name))
+  const told = cells.flatMap(({ text }) => plainOf(text) || []).join(' | ')
+  return grade && { piece: piece.name, grade, text: told ? `${piece.written}: ${told}` : piece.written }
+}
+
+// Where a grade stands as one: in brackets, last after a separator, or after its label. A hyphen within a word is no separator.
+const STANDING = [
+  /[([][\s*_`]*(high|medium|low)[\s*_`]*[)\]]/gi,
+  /(?:[:;,.=–—]|\s-)[\s*_`([]*(high|medium|low)[\s*_`.)\]]*$/gi,
+  /\b(?:severity|grade|priority)\b[^\p{L}\p{N}]*(high|medium|low)(?![\p{L}\p{N}])/giu,
+]
+
+/** The worst grade that stands as one on a line, whatever it is about. */
+const gradeOn = (line: string): Grade | undefined => {
+  if (!HOLDS_GRADE.test(line)) return undefined
+  const cells = line.split('|')
+  const [first = '', ...others] = cells.filter(cell => cell.trim())
+  // A row of a count, or the head of its table.
+  if (others.length && GRADE_ALONE.test(first) && others.every(cell => /^\s*\d+\s*$/.test(cell) || isNothing(cell) || GRADE_ALONE.test(cell))) return undefined
+  const found = cells.flatMap(cell => [gradedCell(cell, cells.length === 1).grade,
+    ...STANDING.flatMap(pattern => [...cell.matchAll(pattern)].map(([, grade]) => grade?.toLowerCase()))])
+  return GRADES.find(grade => found.includes(grade))
+}
+
+type Defect = { grade: string; piece?: string; text: string }
+type Defects = { defects: Defect[]; rows: GradedRow[]; quoted: QuotedLine[]; isWhole: boolean; isCountable: boolean; hasFailedPiece: boolean }
+
+/** The graded defects under a verdict, down to the doubts; `rows` are the pieces with a slight grade on their own line, `quoted` the
+ * lines with a grade that are neither, or with a high one. `isWhole`: every line among the defects was read, so that none is a defect
+ * with no grade; `isCountable`: and in the plain form whose defects the panel counts. `hasFailedPiece`: a piece listed before them failed. */
+const defectsIn = (body: readonly string[]): Defects => {
   const defects: Defect[] = []
+  const rows: GradedRow[] = []
+  const quoted: QuotedLine[] = []
+  const quote = (grade: Grade | undefined, text: string): void => { if (grade) quoted.push({ grade, text }) }
+  /** A grade alone on the last line: what is under it has that grade. */
+  let heading: string | undefined
   let isWhole = true
   let isPlain = true
   let hasFailedPiece = false
@@ -114,13 +187,28 @@ const defectsIn = (body: readonly string[]): { defects: Defect[]; isWhole: boole
     if (ONE_SECTION.test(line)) { isPlain = false; continue }
     const [, grade, separator, detail = ''] = GRADE.exec(line) ?? []
     const last = defects.at(-1)
+    const isUnderLast = last !== undefined && /^\s{2,}\S/.test(raw)
+    const row = grade ? undefined : gradedRowOf(line)
+    const alone = GRADE_ALONE.exec(line)?.[1]
+    if (grade) {
+      if (grade.toLowerCase() === 'high' && !isNothing(detail)) quote('high', line)
+    } else if (row) {
+      if (row.grade === 'high') quote('high', line)
+      else rows.push(row)
+    } else if (!alone) {
+      const own = gradeOn(line)
+      if (heading && !line.startsWith('#')) quote(isNothing(line) ? undefined : GRADES.find(name => name === own || name === heading?.toLowerCase()), `${heading}: ${line}`)
+      else if (!isUnderLast || own === 'high') quote(own, line)
+    }
+    if (!TABLE_RULE.test(line)) heading = alone
     if (grade) {
       const piece = separator === ',' && detail.includes(':') ? nameOf(detail.slice(0, detail.indexOf(':'))) : undefined
       defects.push({ grade: grade.toLowerCase(), text: detail, ...(piece === undefined ? {} : { piece }) })
-    } else if (last && /^\s{2,}\S/.test(raw)) {
+    } else if (isUnderLast) {
       const [marker = ''] = /^(?:\d+[.)]|[-*+])\s+/.exec(line) ?? []
       if (marker) isPlain = false
-      last.text += ` ${line.slice(marker.length)}`
+      // A row is told on its own, but a `none` with something under it is no none.
+      if (!row || NOTHING.test(last.text)) last.text += ` ${line.slice(marker.length)}`
     } else if (last) isWhole = false
     else {
       const piece = pieceOf(line, true)
@@ -128,10 +216,10 @@ const defectsIn = (body: readonly string[]): { defects: Defect[]; isWhole: boole
       else if (piece.verdict === 'FAIL') hasFailedPiece = true
     }
   }
-  return { defects, isWhole, isCountable: isWhole && isPlain, hasFailedPiece }
+  return { defects, rows, quoted, isWhole, isCountable: isWhole && isPlain, hasFailedPiece }
 }
 
-const NOTHING = /^(?:none|nothing|no defects?|n\/a|0)(?:\s+(?:found|seen|to report))?[\s._]*$/i
+const isHigh = ({ grade }: QuotedLine): boolean => grade === 'high'
 const isSlight = (grade: string): grade is SlightDefect['grade'] => grade === 'medium' || grade === 'low'
 const isAbout = (text: string, piece: string): boolean => {
   const named = nameOf(text)
@@ -140,17 +228,39 @@ const isAbout = (text: string, piece: string): boolean => {
 
 /** The medium and low ones, without those on the known pieces. */
 const slightIn = (defects: readonly Defect[], key: Key): SlightDefect[] => defects.flatMap(({ grade, text }) => {
-  const plain = text.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim()
+  const plain = plainOf(text)
   return !isSlight(grade) || NOTHING.test(plain) || [...key.keys()].some(piece => isAbout(plain, piece)) ? [] : [{ grade, text: plain }]
 })
 
-const passedWith = (slight: SlightDefect[]): Judgement => ({ kind: 'passed', ...(slight.length ? { slight } : {}) })
+/** The piece a text begins with: the longest name that fits, for `Search filter` is not about `Search`. */
+const pieceNamedIn = (text: string, names: readonly string[]): string | undefined =>
+  names.reduce<string | undefined>((longest, name) => (name.length > (longest?.length ?? 0) && isAbout(text, name) ? name : longest), undefined)
+
+/** The slight grades on rows, without those that a line of the list tells too. */
+const slightOnRows = (rows: readonly GradedRow[], listed: readonly SlightDefect[], names: readonly string[]): SlightDefect[] => {
+  const told = new Set(listed.map(({ grade, text }) => `${grade} ${pieceNamedIn(text, names) ?? ''}`))
+  return rows.flatMap(({ piece, grade, text }) => (isSlight(grade) && !told.has(`${grade} ${piece}`) ? [{ grade, text }] : []))
+}
+
+const wordsOf = (text: string): string => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `
+
+/** The lines that name a known piece and no new one are about what the tester was tried with. */
+const withoutKnown = (quoted: readonly QuotedLine[], key: Key, fresh: readonly string[]): QuotedLine[] => quoted.flatMap(({ grade, text }) => {
+  const words = wordsOf(text)
+  const isNamed = (piece: string): boolean => words.includes(wordsOf(piece))
+  return [...key.keys()].some(isNamed) && !fresh.some(isNamed) ? [] : [{ grade, text: plainOf(text) }]
+})
+
+const downToDoubts = (lines: readonly string[]): readonly string[] => {
+  const at = lines.findIndex(line => DOUBTS.test(line.trim()))
+  return at < 0 ? lines : lines.slice(0, at)
+}
 
 const EXPECTED: Readonly<Record<KnownPiece, Verdict>> = { fault: 'FAIL', good: 'PASS' }
 
 /** What an answer says once it is held against the key. */
 export type Judgement =
-  | { kind: 'passed'; slight?: SlightDefect[] }
+  | { kind: 'passed'; slight?: SlightDefect[]; quoted?: QuotedLine[] }
   | { kind: 'failed'; defects: string; known: string[] }
   | { kind: 'untrusted'; missed: string[] }
   | { kind: 'noVerdict'; why: 'stopped' | 'failed' | 'noLine' | 'noPieces' | KeyFault; said?: string }
@@ -161,7 +271,8 @@ const withSaid = (text: string): { said?: string } => (text.trim() ? { said: tex
 const BARE_VERDICT = /(?:pass|fail)(?:ed)?[\s*_`.|~]*$/i
 
 /** With a key the overall line decides nothing: the known faults make every right tester fail the whole. Without one only high
- * fails the work, and it always does: a `PASS` over a high defect is none, a `FAIL` whose defects are all read, and none high, is one. */
+ * fails the work, and it always does: a `PASS` over a high defect is none, a `FAIL` whose defects are all read, and none high, is one.
+ * A high beside a piece that passed changes no verdict: it is quoted. */
 export const judged = ({ status, text }: TesterAnswer, key: Key = NO_KEY): Judgement => {
   if (status !== 'completed') return { kind: 'noVerdict', why: status, ...withSaid(text) }
   const lines = text.split(/\r?\n/)
@@ -169,20 +280,31 @@ export const judged = ({ status, text }: TesterAnswer, key: Key = NO_KEY): Judge
   if (at < 0) return { kind: 'noVerdict', why: 'noLine', ...withSaid(text) }
   const failed: Judgement = { kind: 'failed', defects: text.trim(), known: [...key.keys()] }
   const line = lines[at] ?? ''
-  const { defects, isWhole, hasFailedPiece } = defectsIn(lines.slice(at + 1))
-  const slight = slightIn(defects, key)
+  const body = lines.slice(at + 1)
+  const { defects, rows, quoted, isWhole, hasFailedPiece } = defectsIn(body)
+  const listed = slightIn(defects, key)
+  const pieces = piecesIn(body)
+  const fresh = [...pieces.keys(), ...rows.map(({ piece }) => piece)].filter(name => !key.has(name))
+  const onRows = slightOnRows(rows.filter(({ piece }) => !key.has(piece)), listed, [...key.keys(), ...fresh])
+  const above = downToDoubts(lines.slice(0, at + 1)).flatMap((told): QuotedLine[] => {
+    const grade = gradeOn(told)
+    return grade ? [{ grade, text: told }] : []
+  })
+  const toRead = withoutKnown([...above, ...quoted], key, fresh)
+  const slight = [...listed.filter(({ text: found }) => !isNothing(found)), ...onRows]
+  const passed: Judgement = { kind: 'passed', ...(slight.length ? { slight } : {}), ...(toRead.length ? { quoted: toRead } : {}) }
   if (!key.size) {
+    const hasSlightOnly = listed.length > 0 || (onRows.length > 0 && !toRead.some(isHigh))
     const isPass = asVerdict(VERDICT.exec(line)?.[1]) === 'PASS' ? !defects.some(({ grade, text: found }) => grade === 'high' && !NOTHING.test(found))
-      : (slight.length > 0 && isWhole && !hasFailedPiece && defects.every(({ grade }) => isSlight(grade)) && BARE_VERDICT.test(line))
-    return isPass ? passedWith(slight) : failed
+      : (hasSlightOnly && isWhole && !hasFailedPiece && defects.every(({ grade }) => isSlight(grade)) && BARE_VERDICT.test(line))
+    return isPass ? passed : failed
   }
 
-  const pieces = piecesIn(lines.slice(at + 1))
   const missed = [...key].filter(([name, known]) => pieces.get(name) !== EXPECTED[known]).map(([name]) => name)
   if (missed.length) return { kind: 'untrusted', missed }
   const own = [...pieces].filter(([name]) => !key.has(name))
   if (!own.length) return { kind: 'noVerdict', why: 'noPieces', ...withSaid(text) }
-  return own.some(([, verdict]) => verdict === 'FAIL') ? failed : passedWith(slight)
+  return own.some(([, verdict]) => verdict === 'FAIL') ? failed : passed
 }
 
 /** Counts explicit high defects. In a keyed answer each high defect must also name its piece. */
@@ -303,7 +425,8 @@ export const answered = (trial: Trial, judgement: Judgement, changes: Changes, a
   const settled = (rounds: number, outcome: TrialOutcome): HandIn =>
     settledAs({ rounds }, { ...outcome, ...(lost ? { lostKeyLines: lost } : {}) }, trial.run ?? {})
   switch (judgement.kind) {
-    case 'passed': return settled(round, { kind: 'passed', round, ...(judgement.slight ? { slight: judgement.slight } : {}) })
+    case 'passed': return settled(round, { kind: 'passed', round, ...(judgement.slight ? { slight: judgement.slight } : {}),
+      ...(judgement.quoted ? { quoted: judgement.quoted } : {}) })
     case 'failed': {
       const { defects, known } = judgement
       return settled(round, { kind: round < TRIAL_ROUNDS ? 'sentBack' : 'notPassed', round, defects, ...(known.length ? { known } : {}) })
@@ -387,7 +510,9 @@ export type TesterWords = {
   /** In place of an outcome, while the worker waits on work of its own. */
   notYet: (behind: string) => string
   ownAgent: string
-  /** After the slight defects of a pass that are listed. */
+  /** Before the lines of a pass that are quoted as they are. */
+  quoted: string
+  /** After the slight defects and the quoted lines of a pass that are listed. */
   more: (count: number) => string
   lostKeyLines: (count: number) => string
   notPassed: (rounds: number) => string
@@ -420,6 +545,7 @@ export const TESTER_WORDS: Readonly<Record<'en' | 'it', TesterWords>> = {
     ownAgent: 'an agent',
     stillRunning: commands => `, with ${commands.length === 1 ? 'a command' : `${commands.length} commands`} of the worker still running (${commands.join('; ')}): ` +
       `if ${commands.length === 1 ? 'it' : 'one'} writes to the work, try it again`,
+    quoted: 'In its answer, not counted, to read:',
     more: count => `and ${count} more`,
     lostKeyLines: count => `Key of the test brief: ${count} ${count === 1 ? 'line was' : 'lines were'} not understood and left out`,
     notPassed: rounds => `Tester: NOT passed after ${rounds} rounds. Open defects:`,
@@ -453,6 +579,7 @@ export const TESTER_WORDS: Readonly<Record<'en' | 'it', TesterWords>> = {
     ownAgent: 'un agente',
     stillRunning: commands => `, con ${commands.length === 1 ? 'un comando' : `${commands.length} comandi`} del worker ancora in corso (${commands.join('; ')}): ` +
       `se ${commands.length === 1 ? '' : 'uno '}scrive nel lavoro, riprovalo`,
+    quoted: 'Nella sua risposta, non contato, da leggere:',
     more: count => (count === 1 ? 'e un altro' : `e altri ${count}`),
     lostKeyLines: count => `Chiave del documento di prova: ${count === 1 ? '1 riga non è stata capita ed è rimasta fuori' : `${count} righe non sono state capite e sono rimaste fuori`}`,
     notPassed: rounds => `Tester: NON passato dopo ${rounds} giri. Difetti aperti:`,
@@ -480,12 +607,27 @@ const defectsWith = ({ defects, known }: { defects: string; known?: string[] }, 
 export const refusalOf = (outcome: TrialOutcome, words: TesterWords, again: string): string | undefined =>
   outcome.kind === 'sentBack' ? words.sentBack(outcome.round, defectsWith(outcome, words), again) : undefined
 
-const SLIGHT_SHOWN = 5
-const SLIGHT_LENGTH = 200
+const LINES_SHOWN = 10
+const LINE_LENGTH = 200
 
-const slightLine = ({ grade, text }: SlightDefect): string => {
+const cutShort = (text: string): string => {
   const chars = [...text]
-  return `- ${grade}: ${chars.length > SLIGHT_LENGTH ? `${chars.slice(0, SLIGHT_LENGTH - 1).join('').trimEnd()}…` : text}`
+  return chars.length > LINE_LENGTH ? `${chars.slice(0, LINE_LENGTH - 1).join('').trimEnd()}…` : text
+}
+
+/** A high one is always shown, and first: the limit is for the others. */
+const passLines = (slight: readonly SlightDefect[], quoted: readonly QuotedLine[], words: TesterWords): string[] => {
+  const high = quoted.filter(isHigh)
+  const others = quoted.filter(line => !isHigh(line))
+  const places = Math.max(0, LINES_SHOWN - high.length)
+  const quotedLines = (lines: readonly QuotedLine[]): string[] => (lines.length ? [words.quoted, ...lines.map(({ text }) => `- ${cutShort(text)}`)] : [])
+  const more = slight.length + others.length - places
+  return [
+    ...quotedLines(high),
+    ...slight.slice(0, places).map(({ grade, text }) => `- ${grade}: ${cutShort(text)}`),
+    ...quotedLines(others.slice(0, Math.max(0, places - slight.length))),
+    ...(more > 0 ? [words.more(more)] : []),
+  ]
 }
 
 // What was said goes after the reason, in its brackets: it is the reason itself, or the file.
@@ -494,9 +636,8 @@ const SAID_WITHIN: ReadonlySet<string> = new Set(['notStarted', 'keyUnreadable',
 const linesOf = (outcome: ToldOutcome, words: TesterWords): string => {
   switch (outcome.kind) {
     case 'passed': {
-      const { round, slight = [], running } = outcome
-      const more = slight.length - SLIGHT_SHOWN
-      return [`${words.passed(round)}${running ? words.stillRunning(running) : ''}`, ...slight.slice(0, SLIGHT_SHOWN).map(slightLine), ...(more > 0 ? [words.more(more)] : [])].join('\n')
+      const { round, slight = [], quoted = [], running } = outcome
+      return [`${words.passed(round)}${running ? words.stillRunning(running) : ''}`, ...passLines(slight, quoted, words)].join('\n')
     }
     case 'notPassed': return `${words.notPassed(outcome.round)}\n${defectsWith(outcome, words)}`
     case 'sentBack': return `${words.leftOpen(outcome.round)}\n${defectsWith(outcome, words)}`

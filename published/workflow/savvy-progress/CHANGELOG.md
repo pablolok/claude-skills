@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.47.1] - 2026-12-31
+- A tester's medium and low defects are read on the pieces' own rows too, ten lines at most; a line whose grade cannot be read, or a high beside a piece that passed, is quoted in the report instead of being lost.
+
+
 ## [1.47.0] - 2026-12-30
 - Savvy flow asked for once stays on for the session: the panel remembers it, also after a compaction or a resume, reminds the orchestrator to open a flow for new work, and says in the bar and the header that savvy is on with the last flow closed; progress takes standing: false to stop.
 

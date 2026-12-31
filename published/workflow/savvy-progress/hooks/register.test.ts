@@ -9198,7 +9198,8 @@ test('a question to a worker whose work has passed costs no tester, and a change
 
 const KEYED_WORK = { files: { [TEST_KEY]: 'p04 fault\np13 good\n' } }
 const listing = (...pieces: string[]): string => ['VERDICT: FAIL', ...pieces, '1. high, p02: the arm is wrung'].join('\n')
-const RIGHT = listing('p01 PASS', 'p02 PASS', 'p04 FAIL', 'p13 PASS')
+// Its high is on the known fault: one on a new piece that passed would be quoted.
+const RIGHT = listing('p01 PASS', 'p02 PASS', 'p04 FAIL', 'p13 PASS').replace('high, p02', 'high, p04')
 const BLIND = listing('p01 PASS', 'p02 FAIL', 'p04 PASS', 'p13 PASS')
 
 test('with a key the known pieces do not count: every new one passed is a pass, though the whole says FAIL', async ($, on) => {

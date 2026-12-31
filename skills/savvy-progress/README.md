@@ -224,8 +224,10 @@ the mod needs.
   | not asked yet: the worker waits on a command of its own in the background | the message is delivered, saying so; the work is tried when the worker reports again |
 
   **The grades.** `high` is wrong or impossible, and it alone fails the work. `medium` is right in substance with something slight off,
-  `low` is finish: both pass. They are listed under the passing line, one each with its grade, five at most and cut short, then
-  how many more there are. A `FAIL` is taken for such a pass only when every defect in it has a grade and no piece failed.
+  `low` is finish: both pass. They are listed under the passing line, one each with its grade, and after them the lines that name a
+  grade and could not be read as a defect: ten at most in all and cut short, then how many more there are. A `high` beside a piece that
+  passed changes no verdict: its line is quoted before all the others, whatever their number. A `FAIL` is taken for such a pass only
+  when every defect in it has a grade and no piece failed.
 
   **What counts as a change.** Each hand-in has one tester, and each round a new one, unless nothing has changed. For the tester every
   call of the worker may have changed something, a script or a connected tool included. Only these surely have not: reading and

@@ -72,7 +72,7 @@ The panel already holds a report whose check has not passed. In the same place, 
 
 | The answer | What happens |
 |---|---|
-| passes | the report is delivered, with one line added: passed, at which round, and the medium and low defects listed under it |
+| passes | the report is delivered, with one line added: passed, at which round, and under it the medium and low defects, ten lines at most; first of all, as they are, the lines that call high a piece that passed: the pieces decide, and the orchestrator reads |
 | finds defects, rounds left | the report is sent back **with the defects**: mend what is real, say in the report what is not, hand in again |
 | finds defects at the third round | the report is delivered with the defects still open added to it: the orchestrator changes the method or asks |
 | none (stopped, failed, over 15 minutes, no verdict line) | the report is delivered, saying so |
@@ -175,7 +175,7 @@ the plan" said nothing of whom it was testing, and one that had found defects re
 | **P1** Check | ✅ — shipped in savvy-progress 1.35.0 and savvy-flow 2.6.0; proven in a command-line session, proven on 2026-12-30 | section 2, and the defect of section 1 |
 | **P2** Tester | 🔎 — built and reviewed on 2026-12-30; the whole round (failed, mended, passed) seen live on both roads in command-line sessions; to see in the real panel | section 3 |
 | **P3** The tester beside its developer, and their letters | 🔎 — built and looked at in pictures on 2026-12-30; its movement and the click on the tag are to see in the real panel | section 4 |
-| **P4** Trial | ⏳ — the first real job, on 2026-12-30 ([[BKLG-016]]): two real defects with every test green, both mended before the hand-in, none false; an independent review after it still found eight points, five worth a mend | one real job done with the tester, measured against the previous one |
+| **P4** Trial | ⏳ — the first real job, on 2026-12-30 ([[BKLG-016]]): two real defects with every test green, both mended before the hand-in, none false; an independent review after it still found eight points, five worth a mend. The second, on 2026-12-31, by another session on work judged by eye: 95 s and about 100k tokens, passed at round 1, the five known pieces right, no false alarm that cost a round, by that session's account. Its slight defects never reached the orchestrator: the answer gave each grade in the last cell of its piece's row (`p01 PASS \| what is seen \| defect \| medium`), and the panel read a grade only at the start of a line. Mended the same day: grades are read on the rows too, and a line whose grade cannot be read, or a high beside a piece that passed, is quoted | one real job done with the tester, measured against the previous one |
 
 **The trial decides.** The tester stays only if, together: the Claude cost per accepted task is not higher; it found at
 least one real defect that had passed the check; fewer than a third of its findings were false; the time grew by at most

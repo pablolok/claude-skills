@@ -218,9 +218,11 @@ export type TriedAt = { changesAt?: number; sureAt?: number }
 export type TesterRun = TriedAt & { round: number; startedAt: number; testerId?: string; isSecond?: true; answer?: TesterAnswer }
 /** A defect that does not fail the work. */
 export type SlightDefect = { grade: 'medium' | 'low'; text: string }
+/** A line of a tester's answer that names a grade and counts as no defect: a person has to read it. */
+export type QuotedLine = { grade: 'high' | SlightDefect['grade']; text: string }
 /** What came of a hand-in. `lostKeyLines`: how many lines of the key were not understood. */
 export type TrialOutcome = { lostKeyLines?: number } & (
-  | { kind: 'passed'; round: number; slight?: SlightDefect[] }
+  | { kind: 'passed'; round: number; slight?: SlightDefect[]; quoted?: QuotedLine[] }
   /** The worker has the defects; with the other two the orchestrator does. The defects are the tester's whole answer, `known` the
    * pieces mixed in to try it. `isClaimed`: disputed by the worker's word, and not because nothing had changed. */
   | { kind: 'sentBack' | 'notPassed' | 'disputed'; round: number; defects: string; known?: string[]; isClaimed?: true }

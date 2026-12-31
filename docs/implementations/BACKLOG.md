@@ -12,6 +12,7 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 - **Panel**: [[BKLG-014]] (savvy-progress 1.45.0) — see the share beside the dollars in the header, under the Gantt and on a worker's card, near the true
   value while other sessions are at work
 - **Panel**: [[BKLG-015]] (savvy-progress 1.46.0) — with a worker silent for 20 minutes, see it turn amber and the notice wake an idle session, once
+- **Panel**: [[BKLG-002]] P2 (savvy-progress 1.47.1) — in a real flow whose tester grades slight defects on the pieces' rows, see them under the report
 - **Panel**: [[BKLG-002]] P3 (savvy-progress 1.46.0) — in a real flow of the desktop app, see the tag and the letters move, and a click on the tag open
   the tester's card
 
@@ -75,7 +76,7 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 ## BKLG-002 — savvy-flow: a check before a worker's report, and an optional tester
 
-- **Status**: in-progress — P1, the check, is shipped (savvy-progress 1.35.0, savvy-flow 2.6.0) and proven in real flows on 2026-12-30; P2, the tester that the panel starts when a worker hands in, and P3, its drawing beside the developer, are published on 2026-12-30 (savvy-progress 1.46.0, savvy-flow 2.14.0); P2 is proven in a real flow of the desktop app the same day, P3 is to see in the real panel; P4, the measured trial, has its first real job (two real defects found, none false)
+- **Status**: in-progress — P1, the check, is shipped (savvy-progress 1.35.0, savvy-flow 2.6.0) and proven in real flows on 2026-12-30; P2, the tester that the panel starts when a worker hands in, and P3, its drawing beside the developer, are published on 2026-12-30 (savvy-progress 1.46.0, savvy-flow 2.14.0); P2 is proven in a real flow of the desktop app the same day, P3 is to see in the real panel; P4, the measured trial, has two real jobs (two real defects found in the first, none false; the second passed at round 1); the medium and low defects that the second one's report lost are mended and published on 2026-12-31 (savvy-progress 1.47.1)
 - **Priority**: medium
 - **Size**: L — a check, a tester and a trial
 - **Added**: 2026-12-28
@@ -84,4 +85,4 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 - **Doc**: [spec.md](features/check-before-report/spec.md)
 - **Summary**: a report is sent back to the worker until the task's test command has passed after its last change, so a red
   test no longer wakes the orchestrator. A tester worker, sent where the orchestrator judges it worth it, tries the change before the final review.
-- **Spent**: 1 h 57 min · $40.9
+- **Spent**: 2 h 28 min · $46.9

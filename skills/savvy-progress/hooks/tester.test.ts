@@ -169,6 +169,174 @@ test('the prompt names the brief, never the key, and asks for every piece only w
 })
 
 // ---------------------------------------------------------------------------
+// A grade on a piece's own row.
+
+const slightOf = (text: string, key = ''): unknown => {
+  const judgement = judged(said(text), keyFrom(key))
+  return judgement.kind === 'passed' ? { slight: judgement.slight ?? [], quoted: (judgement.quoted ?? []).map(({ text: line }) => line) } : judgement.kind
+}
+
+test('an answer whose grades stand in the last cell of each row loses none, and leaves the known pieces out', () => {
+  const answer = [
+    'VERDICT: FAIL', '',
+    'p01 PASS | crouching, lamp in hand | raised elbow: hard notch; a real crease is softer | medium',
+    'p04 FAIL | reaching up | shoulder: no round cap | high',
+    'p09 PASS | walking | sleeve lumpy | low',
+    'p13 PASS | standing | seam hardly seen | medium', '',
+    'Pairs', "q01: B. A's sleeve is drawn into the arm.", '',
+    'Doubts and what I could not judge', '- p09 is the closest call: medium',
+  ].join('\n')
+  expect(slightOf(answer, 'p04 fault\np13 good')).toEqual({ quoted: [], slight: [
+    { grade: 'medium', text: 'p01: crouching, lamp in hand | raised elbow: hard notch; a real crease is softer' },
+    { grade: 'low', text: 'p09: walking | sleeve lumpy' },
+  ] })
+})
+
+for (const [name, row, grade, text] of [
+  ['in the first cell', 'p01 PASS | medium | a notch', 'medium', 'p01: a notch'],
+  ['in a middle cell', 'p01 PASS | a notch | low | crop.png', 'low', 'p01: a notch | crop.png'],
+  ['in bold, in a table with outer bars', '| **P01** | PASS | a notch | **Medium** |', 'medium', 'P01: a notch'],
+  ['in brackets', '- p01 PASS | a notch | [low]', 'low', 'p01: a notch'],
+  ['beside a cell that begins with the word of a grade', 'p01 PASS | low light | medium', 'medium', 'p01: low light'],
+  ['as the only cell', 'p01 PASS | medium', 'medium', 'p01'],
+  ['with a remark of the verdict before it', 'p01 PASS, with a notch | medium', 'medium', 'p01: with a notch'],
+  ['at the start of a remark', 'p01 PASS - medium: a loose lace', 'medium', 'p01: a loose lace'],
+  ['at the start of a remark in brackets', 'p01 PASS (low: a gap)', 'low', 'p01: a gap'],
+  ['at the start of a remark in bold', '1. p01: **PASS** — **Low:** a gap', 'low', 'p01: a gap'],
+  ['at the start of a cell', '| p01 | PASS | standing | medium: a loose lace |', 'medium', 'p01: standing | a loose lace'],
+] as const) test(`the grade of a row is read ${name}`, () => {
+  expect(slightOf(`VERDICT: PASS\n${row}`)).toEqual({ slight: [{ grade, text }], quoted: [] })
+})
+
+for (const [name, row] of [
+  ['a cell that only begins with the word', 'p01 PASS | low light'],
+  ['a cell of pose that begins with it', 'p01 PASS | low, hunched'],
+  ['a cell that says none', 'p01 PASS | standing | none'],
+  ['an empty mark', 'p01 PASS | standing | -'],
+  ['a remark that says none', 'p01 PASS - medium: none'],
+  ['a remark that counts none', 'p01 PASS (low: 0)'],
+  ['a hyphen within a word', 'p01 PASS - low-poly tree'],
+  ['a high that is none', 'p01 PASS - high: none'],
+  ['a high that is none in bold', 'p01 PASS - high: **none**'],
+  ['a cell that counts no defects', '| p01 | PASS | High: 0 defects |'],
+] as const) test(`a row has no grade with ${name}`, () => {
+  expect(slightOf(`VERDICT: PASS\n${row}`)).toEqual({ slight: [], quoted: [] })
+})
+
+for (const [name, listed, slight] of [
+  ['the same piece and grade, once', '1. medium, p01: a hard notch', [{ grade: 'medium', text: 'p01: a hard notch' }]],
+  ['the same piece after a colon, once', '1. medium: P01 has a hard notch', [{ grade: 'medium', text: 'P01 has a hard notch' }]],
+  ['the same piece with another grade, twice', '1. low, p01: a gap', [{ grade: 'low', text: 'p01: a gap' }, { grade: 'medium', text: 'p01: a notch' }]],
+  ['another piece whose name begins the same, twice', '1. medium, p01 back: a gap', [{ grade: 'medium', text: 'p01 back: a gap' }, { grade: 'medium', text: 'p01: a notch' }]],
+] as const) test(`a row and a line of the list are told by ${name}`, () => {
+  expect(slightOf(`VERDICT: PASS\np01 PASS | a notch | medium\np01 back PASS\n\nDefects\n${listed}`)).toEqual({ slight: [...slight], quoted: [] })
+})
+
+test('a new piece whose name begins as a known one does keeps its defect', () => {
+  expect(slightOf('VERDICT: PASS\nSearch PASS | a gap | low\nSearch filter PASS | a notch | medium', 'search good')).toEqual({ slight: [{ grade: 'medium', text: 'Search filter: a notch' }], quoted: [] })
+})
+
+// The pieces decide: a grade beside one that passed may be a confidence.
+for (const [name, text, key, high] of [
+  ['in a cell of a new piece, with no key', 'VERDICT: PASS\np01 PASS | broken arm | high', '', ['p01 PASS | broken arm | high']],
+  ['in a cell of a new piece, with a key', 'VERDICT: PASS\np01 PASS | broken arm | high\np04 FAIL', 'p04 fault', ['p01 PASS | broken arm | high']],
+  ['in a remark of a new piece', 'VERDICT: PASS\np01 PASS - high: broken arm', '', ['p01 PASS - high: broken arm']],
+  ['beside a lower grade', 'VERDICT: PASS\np01 PASS | medium | broken arm | high', '', ['p01 PASS | medium | broken arm | high']],
+  ['in brackets at the end of a row', 'VERDICT: PASS\np01 PASS, broken arm (high)', '', ['p01 PASS, broken arm (high)']],
+  ['beside a verdict in small letters', 'VERDICT: PASS\np01 Pass | broken arm | high', '', ['p01 Pass | broken arm | high']],
+  ['in a table of defects', 'VERDICT: PASS\n| high | p01 | broken arm |', '', ['| high | p01 | broken arm |']],
+  ['in the list, on a new piece', 'VERDICT: PASS\np01 PASS\np04 FAIL\n1. high, p01: broken arm', 'p04 fault', ['1. high, p01: broken arm']],
+  ['in a confidence column', 'VERDICT: PASS\n| Piece | Result | Confidence |\n|---|---|---|\n| p01 | PASS | High |', '', ['| p01 | PASS | High |']],
+  ['above the verdict', '1. high: broken arm\nVERDICT: PASS', '', ['1. high: broken arm']],
+  ['on a known good piece', 'VERDICT: PASS\np01 PASS\np13 PASS | a dark floor | high', 'p13 good', []],
+  ['on a known fault', 'VERDICT: FAIL\np01 PASS\np04 FAIL | broken arm | high\n1. high, p04: wrung', 'p04 fault', []],
+] as const) test(`a high ${name} fails nothing and is ${high.length ? 'quoted' : 'left out'}`, () => {
+  expect(slightOf(text, key)).toEqual({ slight: [], quoted: [...high] })
+})
+
+for (const [name, text, kind] of [
+  ['when they are on rows of pieces that passed', 'VERDICT: FAIL\np01 PASS | a notch | medium\np02 PASS', 'passed'],
+  ['not when a piece failed', 'VERDICT: FAIL\np01 PASS | a notch | medium\np02 FAIL', 'failed'],
+  ['not when the failed piece has the slight grade', 'VERDICT: FAIL\np01 FAIL | a notch | medium', 'failed'],
+  ['not beside a high on a row', 'VERDICT: FAIL\np01 PASS | a notch | medium\np02 PASS | broken arm | high', 'failed'],
+  ['not beside a line with no grade', 'VERDICT: FAIL\nThe total is wrong.\np01 PASS | a notch | medium', 'failed'],
+  ['not when the verdict has a remark', 'VERDICT: FAIL, the total is wrong\np01 PASS | a notch | medium', 'failed'],
+] as const) test(`a FAIL with slight defects alone is a pass ${name}`, () => expect(judged(said(text)).kind).toBe(kind))
+
+test('a graded row set in under a listed defect is told once', () => {
+  expect(slightOf('VERDICT: PASS\n1. low: a gap\nNotes\n  - p02 PASS | a missing stitch | medium')).toEqual({ quoted: [], slight: [{ grade: 'low', text: 'a gap' }, { grade: 'medium', text: 'p02: a missing stitch' }] })
+})
+
+test('the grades of rows are not counted on the tag', () => {
+  expect(defectCount('VERDICT: PASS\np01 PASS | broken arm | high')).toBeUndefined()
+  expect(defectCount('VERDICT: FAIL\np01 PASS | broken arm | high\n1. high: two rows')).toBe(1)
+})
+
+// ---------------------------------------------------------------------------
+// A grade that is quoted.
+
+for (const [name, line] of [
+  ['alone in a cell with no verdict beside it', '| medium | p01 | a notch |'],
+  ['in a column before the verdict', '| p01 | medium | PASS | a notch |'],
+  ['in round brackets', 'The lace is loose (medium).'],
+  ['in square brackets', '[low] the lace is loose'],
+  ['the last word, after a dash', 'p01 PASS, the lace is loose - medium'],
+  ['the last word, after a colon in bold', 'The lace is loose. **Severity:** Low.'],
+  ['after its label, with a remark, in a cell', 'p01 PASS | the seam pinches | Severity: medium (visible at full zoom)'],
+  ['after its label in bold', 'The seam pinches. **Severity:** Low (cosmetic)'],
+  ['after its label, alone', 'Grade: low'],
+  ['the last word of a cell', 'p01 PASS | the lace is loose, severity: medium | crop.png'],
+] as const) test(`a grade is said, not dropped, when it is ${name}`, () => {
+  expect(slightOf(`VERDICT: PASS\n${line}\n\nDoubts\nthe floor (medium)`)).toEqual({ slight: [], quoted: [line.replaceAll('**', '')] })
+})
+
+for (const [name, line] of [
+  ['before a noun', 'I tried it in low light, at medium zoom'],
+  ['half a word', 'Low-poly pieces, none too-low'],
+  ['the last word with no separator', 'The sound is low'],
+  ['a defect that is none', 'medium: none'],
+  ['a count', 'Medium: 0'],
+  ['a count in a table', '| medium | 3 |'],
+  ['the head of a table of counts', '| high | medium | low |'],
+  ['a count of defects', '| High: 0 defects |'],
+  ['a line that names a known piece within it', 'The fold on p04 is too sharp (medium).'],
+  ['on a line of a known piece', 'p04: the arm is wrung (medium)'],
+  ['on a table line of a known piece', '| medium | p04 | the arm is wrung |'],
+] as const) test(`the word of a grade is let be as ${name}`, () => {
+  expect(slightOf(`VERDICT: FAIL\np01 PASS\np04 FAIL\n${line}`, 'p04 fault')).toEqual({ slight: [], quoted: [] })
+})
+
+test('a line that names a known piece and a new one is quoted', () => {
+  expect(slightOf('VERDICT: FAIL\np01 PASS\np04 FAIL\np01 is as sharp as p04 (medium)', 'p04 fault')).toEqual({ slight: [], quoted: ['p01 is as sharp as p04 (medium)'] })
+})
+
+for (const [name, lines, quoted] of [
+  ['a list under it', '### Medium\n\n- the seam pinches\n- the lace is loose', ['Medium: - the seam pinches']],
+  ['prose under it, in bold', '**Low**\nThe seam pinches.', ['Low: The seam pinches.']],
+  ['a high with a colon', 'High:\nThe arm is missing.', ['High: The arm is missing.']],
+  ['none under it', '### High\nNone.\n### Medium\n- none\n### Low\n- **0 defects**', []],
+  ['nothing under it', '### Medium\n### Low\n\n## Pairs\nBoth fine.', []],
+] as const) test(`a grade as a bare heading, with ${name}`, () => {
+  expect(slightOf(`VERDICT: PASS\n${lines}\n\nDoubts\nthe floor`)).toEqual({ slight: [], quoted: [...quoted] })
+})
+
+test('a line that was read under a heading of its grade is not quoted', () => {
+  expect(slightOf('VERDICT: PASS\n### Medium\n1. medium: a notch\n### Low\np01 PASS | a gap | low')).toEqual({ slight: [{ grade: 'medium', text: 'a notch' }, { grade: 'low', text: 'p01: a gap' }], quoted: [] })
+})
+
+test('a line under a defect is read with it, and is not quoted', () => {
+  expect(slightOf('VERDICT: PASS\n1. low: a gap\n  Saw: the lace (medium)')).toEqual({ slight: [{ grade: 'low', text: 'a gap Saw: the lace (medium)' }], quoted: [] })
+})
+
+test('a grade above the verdict or on its line is said', () => {
+  expect(slightOf('The lace is loose (low)\nVERDICT: PASS, one defect: medium')).toEqual({ slight: [], quoted: ['The lace is loose (low)', 'VERDICT: PASS, one defect: medium'] })
+})
+
+test('what a pass quotes goes with its outcome', () => {
+  expect(answered(running(), { kind: 'passed', quoted: [{ grade: 'low', text: 'the lace (low)' }] }, made(4), 2000)).toMatchObject({ outcome: { kind: 'passed', round: 1, quoted: [{ grade: 'low', text: 'the lace (low)' }] } })
+})
+
+// ---------------------------------------------------------------------------
 // What a hand-in does.
 
 const running = (trial: Trial = { rounds: 0 }, at = 1000): Trial => {
@@ -396,13 +564,37 @@ test('the line of a pass names the commands still running, before its slight def
     .toBe('Tester: passato al giro 1, con un comando del worker ancora in corso (npm run dev): se scrive nel lavoro, riprovalo')
 })
 
-test('a pass is followed by its slight defects, five at most, each cut short, and by how many more there are', () => {
-  const slight = Array.from({ length: 7 }, (_, i) => ({ grade: 'low' as const, text: `gap ${i + 1}` }))
+test('a pass is followed by its slight defects, ten at most, each cut short, and by how many more there are', () => {
+  const slight = Array.from({ length: 12 }, (_, i) => ({ grade: 'low' as const, text: `gap ${i + 1}` }))
   expect(reportLine({ kind: 'passed', round: 2, slight: [{ grade: 'medium', text: 'a loose label' }] }, EN)).toBe('Tester: passed at round 2\n- medium: a loose label')
-  expect(reportLine({ kind: 'passed', round: 2, slight }, EN)).toBe('Tester: passed at round 2\n- low: gap 1\n- low: gap 2\n- low: gap 3\n- low: gap 4\n- low: gap 5\nand 2 more')
-  expect(reportLine({ kind: 'passed', round: 2, slight: slight.slice(0, 5) }, EN)).not.toContain('more')
+  expect(reportLine({ kind: 'passed', round: 2, slight }, EN)).toBe('Tester: passed at round 2\n- low: gap 1\n- low: gap 2\n- low: gap 3\n- low: gap 4\n- low: gap 5\n'
+    + '- low: gap 6\n- low: gap 7\n- low: gap 8\n- low: gap 9\n- low: gap 10\nand 2 more')
+  expect(reportLine({ kind: 'passed', round: 2, slight: slight.slice(0, 10) }, EN)).not.toContain('more')
   const cut = reportLine({ kind: 'passed', round: 1, slight: [{ grade: 'low', text: 'x'.repeat(500) }] }, EN).split('\n')[1]
   expect(cut).toBe(`- low: ${'x'.repeat(199)}…`)
+})
+
+const lowLine = (text: string) => ({ grade: 'low' as const, text })
+
+test('the quoted lines are after the slight defects, cut the same way, and the high ones before them', () => {
+  const outcome: TrialOutcome = { kind: 'passed', round: 1, slight: [lowLine('a gap')], quoted: [lowLine('the lace (low)'), { grade: 'high', text: 'the arm (high)' }, lowLine('y'.repeat(500))] }
+  expect(reportLine(outcome, EN)).toBe('Tester: passed at round 1\nIn its answer, not counted, to read:\n- the arm (high)\n- low: a gap\n'
+    + `In its answer, not counted, to read:\n- the lace (low)\n- ${'y'.repeat(199)}…`)
+  expect(reportLine(outcome, TESTER_WORDS.it)).toContain('\nNella sua risposta, non contato, da leggere:\n- the arm (high)\n')
+})
+
+test('the slight defects and the quoted lines are ten together', () => {
+  const slight = Array.from({ length: 9 }, () => lowLine('a gap'))
+  const told = reportLine({ kind: 'passed', round: 1, slight, quoted: ['one (low)', 'two (low)', 'three (low)'].map(lowLine) }, EN)
+  expect(told).toContain('- low: a gap\nIn its answer, not counted, to read:\n- one (low)\nand 2 more')
+  expect(told).not.toContain('two (low)')
+  // With no place left for a quoted line its title goes too: the count has them all.
+  expect(reportLine({ kind: 'passed', round: 1, slight: [...slight, ...slight], quoted: [lowLine('one (low)')] }, EN)).toBe(`Tester: passed at round 1\n${'- low: a gap\n'.repeat(10)}and 9 more`)
+})
+
+test('the limit cuts no high line', () => {
+  const high = Array.from({ length: 12 }, () => ({ grade: 'high' as const, text: 'an arm (high)' }))
+  expect(reportLine({ kind: 'passed', round: 1, slight: [lowLine('a gap')], quoted: high }, EN)).toBe(`Tester: passed at round 1\nIn its answer, not counted, to read:\n${'- an arm (high)\n'.repeat(12)}and 1 more`)
 })
 
 test('the line says the trouble with a key, and how many of its lines were left out', () => {
