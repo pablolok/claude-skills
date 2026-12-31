@@ -46,9 +46,13 @@ here. The framework and the coverage bar come from the language layer or the pro
    A double of a seam changes with the seam, in the same change: a stale double keeps a broken contract green.
    What it answers has the real answers' shape in whatever the test measures (length, size, order, failures): a
    translator doubled by an echo returns text that always fits, and the overflow it was meant to catch stays green.
+   Nor does it accept any value for an argument that decides the outcome (which store, which account): a deletion checked
+   with an "any area" matcher stayed green while the code deleted in the wrong place.
 8. **Every boundary and every state the code distinguishes.** For each input: empty, single, many, the edges and the
    invalid cases the code treats differently. Each error path the code has gets a test that asserts the error's type
    or meaning (which argument, which record), not merely that something raised: the wrong error passes "raises".
+   A message that tells the person what to do next ("to redo it, clear the field") gets a test that follows it from the
+   state that shows it and sees it work: matching the text alone passes on an advice that leads nowhere.
 9. **The lowest level that can observe the behaviour.** Most tests are unit-level; a few end-to-end tests prove the
    real wiring. A test that needs the whole stack to check a pure rule is at the wrong level: slow, brittle, and its
    red points nowhere.

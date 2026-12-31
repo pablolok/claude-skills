@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.7] - 2026-12-31
+- A double does not accept any value for an argument that decides the outcome; a message that tells the person what to do next gets a test that follows it.
+
+
 ## [1.0.6] - 2026-12-26
 - A double answers with the real answers' shape in whatever the test measures (length, size, order, failures).
 

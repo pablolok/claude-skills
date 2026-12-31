@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.1.9] - 2026-12-31
+- A gate that fails and names no error, or passes only with other flags than the project's, is a red with an unknown cause, never the environment.
+
+
 ## [1.1.8] - 2026-12-26
 - a file only a hosted service reads is verified by that service's validator or a test deployment, otherwise its check is pending
 

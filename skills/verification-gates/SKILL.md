@@ -95,6 +95,10 @@ unverified, not a fresh green. One reviewer per diff is the default unless the p
   **unexplained removals as regressions** — blocking even when tests and builds are green.
 - If the correct verification command is genuinely unclear, report that as a **blocking gap** instead
   of inventing a command.
+- **A gate that fails and names no error, or passes only with other flags than the project's, is a red with an unknown
+  cause**, never "the environment": the project's own command must pass before the commit. Look first for a build server or
+  worker process left by an earlier or sandboxed run (compare start times and parents), and stop only the ones this work
+  started. A worker's report that swapped the command is asked for the cause.
 - To learn whether a failing gate predates the change, run it on a separate checkout (a worktree, or the gate
   pointed at the base commit) — never by stashing the working tree: a plain stash and pop drops what was staged,
   and the next commit silently leaves files out (reading the staged diff before the commit is `diff-self-review`'s).

@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.7] - 2026-12-31
+- EF Core migrations come from the tool, never written by hand; a cascade in the database is invisible to the ChangeTracker, so cleanup hung on tracked rows is tested through the real caller.
+
+
 ## [1.0.6] - 2026-11-24
 - Antigravity plugin manifest and install line removed: the plugins run in Claude Code; Gemini is used only through savvy-flow's relay tier.
 

@@ -76,6 +76,11 @@ the connection and the transaction, callers own their SQL.
 - **UnitOfWork & DbContextFactory.** Don't inject `UnitOfWork`/`DbContext` as scoped deps into
   long-lived/singleton services. Use `IUnitOfWorkFactory` / `IDbContextFactory` to create
   short-lived instances on demand.
+- **Migrations come from the tool.** `dotnet ef migrations add` writes the migration, its designer file and the snapshot;
+  never write them by hand. Where the tool cannot run (a sandbox), whoever can runs it before the work is accepted.
+- **A cascade in the database is invisible to the ChangeTracker.** Cleanup hung on tracked rows (an interceptor, a
+  `SaveChanges` override) misses dependents nobody loaded. Test it through the real caller: a test that adds an
+  `Include` the caller lacks stays green on the defect.
 - **Base repository pattern.** Entities implement `IEntity<TId>`; repositories inherit
   `IRepository<TEntity, TId>` with EF impl `EfRepository<TEntity, TId>`.
 
