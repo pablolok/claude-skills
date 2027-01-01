@@ -45,7 +45,7 @@ import type { ReminderStep } from './standing'
 import { recordStep } from './step-log'
 import { CLAY, INK, codexBadge, codexBody, crabBody, pixels, stamp, testerCostume, TESTER_FIGURE, withBody } from './sprite'
 import type { Costume, Fill } from './sprite'
-import { isDisputing, isOwnLaunch, orphanTesters, outcomeToTell, refusalOf, reportLine, roundUnderRepair, roundUnderWay, runKeyOf, TESTER_TYPE, TESTER_WORDS, testerFindings, testerModeOf, testerResult, TEST_TAG_COLORS, TEST_TAG_WORDS, trialKept, trialTagOf, whyNoVerdict } from './tester'
+import { isDisputing, isOwnLaunch, orphanTesters, outcomeToTell, refusalOf, reportLine, roundUnderRepair, roundUnderWay, runKeyOf, TESTER_TYPE, TESTER_WORDS, testerFindings, testerModeOf, testerResultAfter, TEST_TAG_COLORS, TEST_TAG_WORDS, trialKept, trialTagOf, whyNoVerdict } from './tester'
 import type { HandIn, TesterMode } from './tester'
 import { sharedStarts, triedReport } from './tester-run'
 import type { DuringHandIn, TesterPort } from './tester-run'
@@ -2808,7 +2808,7 @@ const testerPort = ($: EngineInterface, worker: AgentRun & { agentId: string }, 
         if (!step) return withSign(list, worker.agentId, at)
         const trying = developer?.trial?.run
         const endedTester = trying?.testerId && (!step.trial.run || runKeyOf(step.trial.run) !== runKeyOf(trying)) ? trying.testerId : undefined
-        const result = step.kind === 'settled' ? testerResult(step.outcome) : { kind: 'noVerdict' } as const
+        const result = testerResultAfter(step)
         const found = step.kind === 'settled' ? testerFindings(step.outcome) : undefined
         return withSign(list.map(a => a === developer ? { ...a, trial: step.trial }
           : endedTester !== undefined && a.agentId === endedTester ? { ...a, testResult: result, ...(found ? { testFound: found } : {}) } : a), worker.agentId, at)
@@ -2895,7 +2895,7 @@ const retired = (a: AgentRun, at: number, tasks: PlannedTask[]): PastRun => {
   const { tag, ...standing } = trialTagOf({ ...a, isHandedBack: true }) ?? {}
   const why = whyNoVerdict(a, testerWords())
   return { ...row, id: `${a.id}@${a.startedAt}`, status: a.status === 'failed' ? 'failed' : 'done', endedAt: a.endedAt ?? at,
-    ...(tag?.kind === 'disputed' || tag?.kind === 'noVerdict' ? { testDecision: tag.kind, testStanding: { ...standing, ...(why ? { why: inShort(why) } : {}) } } : {}),
+    ...(tag?.kind === 'disputed' || tag?.kind === 'noVerdict' || tag?.kind === 'untrusted' ? { testDecision: tag.kind, testStanding: { ...standing, ...(why ? { why: inShort(why) } : {}) } } : {}),
     ...(isTaskOf(tasks, a.description) ? { isTask: true } : {}) }
 }
 

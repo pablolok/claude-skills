@@ -211,13 +211,17 @@ export type RunStep = Readonly<{
 /** How a tester's run ended, and what it wrote. */
 export type TesterAnswer = { status: 'completed' | 'failed' | 'stopped'; text: string }
 /** A tester's answer after its round is over, with only what the circuit can still show. */
-export type TesterResult = { kind: 'passed' | 'noVerdict' } | { kind: 'defects'; highCount?: number }
+export type TesterResult = { kind: 'passed' | 'noVerdict' | 'untrusted' } | { kind: 'defects'; highCount?: number }
 /** A defect of a tester's answer, or a line of it that names a grade, as its card lists it: cut short. */
 export type TestFinding = { grade: QuotedLine['grade']; text: string }
 /** How much the worker had changed when its work was tried: `changesAt` its `possibleChanges`, `sureAt` its `checkChanges`. */
 export type TriedAt = { changesAt?: number; sureAt?: number }
-/** The tester at a worker's report now. `isSecond`: it took the place of one set aside. */
-export type TesterRun = TriedAt & { round: number; startedAt: number; testerId?: string; isSecond?: true; answer?: TesterAnswer }
+/** A known piece that a tester was wrong on: it passed a fault or failed a good one, or else left it out. */
+export type KnownMiss = { piece: string; known: 'fault' | 'good'; isLeftOut?: true }
+/** What is kept of a tester set aside. `failed`: the new pieces it failed, and what it said of each, cut short. */
+export type SetAside = { missed: KnownMiss[]; failed: { piece: string; said?: string }[] }
+/** The tester at a worker's report now. `isSecond`: it took the place of one set aside, whose part is in `first`. */
+export type TesterRun = TriedAt & { round: number; startedAt: number; testerId?: string; isSecond?: true; first?: SetAside; answer?: TesterAnswer }
 /** A defect that does not fail the work. */
 export type SlightDefect = { grade: 'medium' | 'low'; text: string }
 /** A line of a tester's answer that names a grade and counts as no defect: a person has to read it. */
@@ -228,7 +232,9 @@ export type TrialOutcome = { lostKeyLines?: number } & (
   /** The worker has the defects; with the other two the orchestrator does. The defects are the tester's whole answer, `known` the
    * pieces mixed in to try it. `isClaimed`: disputed by the worker's word, and not because nothing had changed. */
   | { kind: 'sentBack' | 'notPassed' | 'disputed'; round: number; defects: string; known?: string[]; isClaimed?: true }
-  | { kind: 'untrusted'; missed: string[] }
+  /** `missed` are the last tester's. `wrongOn`: how the first and the last were wrong; `bothFailed`: the new pieces that both failed,
+   * with the words of each. Both are absent in an outcome an earlier version saved. */
+  | { kind: 'untrusted'; missed: string[]; wrongOn?: [first: KnownMiss[], last: KnownMiss[]]; bothFailed?: { piece: string; said?: string[] }[] }
   | { kind: 'noVerdict'; why: 'stopped' | 'failed' | 'late' | 'lost' | 'noLine' | 'noPieces' | 'noRounds' | 'notStarted' | 'changedSince' | 'keyUnreadable' | 'keyNotUnderstood'; said?: string
     /** No tester started for it: one of the same round was set aside before. */
     isUnstarted?: true })
@@ -264,7 +270,7 @@ export type AgentRun = {
   /** What the tester found, a few lines for its card. Absent where no verdict was read, and in a row an earlier version saved. */
   testFound?: TestFinding[]
   /** A developer's final decision after the live trial was retired. */
-  testDecision?: 'disputed' | 'noVerdict'
+  testDecision?: 'disputed' | 'noVerdict' | 'untrusted'
   /** What the tag of that decision says beside its word, and why there was no verdict, in words. Absent in a row an earlier version saved. */
   testStanding?: { round?: number; testerId?: string; isUnstarted?: true; why?: string }
   /** Observed check state for this task; changes advance at both ends of a write. They are counted for a tester too. */

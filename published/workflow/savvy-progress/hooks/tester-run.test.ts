@@ -139,9 +139,16 @@ test('one set aside by the key is replaced in the same hand-in, and its answer r
 
 test('the second one set aside lets the report through untrusted, with no round taken', async () => {
   const { handIn, started, held } = session([WRONG, WRONG, RIGHT], KEYED)
-  expect(await handIn()).toEqual({ kind: 'untrusted', missed: ['p04'] })
+  const missed = [{ piece: 'p04', known: 'fault' }]
+  expect(await handIn()).toEqual({ kind: 'untrusted', missed: ['p04'], wrongOn: [missed, missed] })
   expect(started).toHaveLength(2)
   expect(held.trial?.rounds).toBe(0)
+})
+
+test('what the first one set aside said of a new piece is told beside the words of the second', async () => {
+  const wrong = (words: string): TesterAnswer => ({ status: 'completed', text: `VERDICT: FAIL\np01 FAIL\np02 ${words === 'no date' ? 'PASS' : 'FAIL'}\np04 PASS\n1. high, p01: ${words}` })
+  const { handIn } = session([wrong('the total is cut'), wrong('no date')], KEYED)
+  expect(await handIn()).toMatchObject({ kind: 'untrusted', bothFailed: [{ piece: 'p01', said: ['the total is cut', 'no date'] }] })
 })
 
 test('the key is read again at each round', async () => {

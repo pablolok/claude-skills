@@ -181,9 +181,36 @@ the plan" said nothing of whom it was testing, and one that had found defects re
 | Phase | State | What it delivers |
 |---|---|---|
 | **P1** Check | ✅ — shipped in savvy-progress 1.35.0 and savvy-flow 2.6.0; proven in a command-line session, proven on 2026-12-30 | section 2, and the defect of section 1 |
-| **P2** Tester | 🔎 — built and reviewed on 2026-12-30; the whole round (failed, mended, passed) seen live on both roads in command-line sessions; to see in the real panel | section 3 |
-| **P3** The tester beside its developer, and their letters | 🔎 — built and looked at in pictures on 2026-12-30; seen by the owner in a real flow on 2026-12-31, who could hardly read or press it; made again the same day, as a strip and then, on their choice, as a tile that hangs from the chip, with letters and a conversation; to see in the real panel | section 4 |
-| **P4** Trial | ⏳ — the first real job, on 2026-12-30 ([[BKLG-016]]): two real defects with every test green, both mended before the hand-in, none false; an independent review after it still found eight points, five worth a mend. The second, on 2026-12-31, by another session on work judged by eye: 95 s and about 100k tokens, passed at round 1, the five known pieces right, no false alarm that cost a round, by that session's account. Its slight defects never reached the orchestrator: the answer gave each grade in the last cell of its piece's row (`p01 PASS \| what is seen \| defect \| medium`), and the panel read a grade only at the start of a line. Mended the same day: grades are read on the rows too, and a line whose grade cannot be read, or a high beside a piece that passed, is quoted | one real job done with the tester, measured against the previous one |
+| **P2** Tester | ✅ — built and reviewed on 2026-12-30, proven in real flows of the desktop app; the slight defects graded on the pieces' rows are seen under a real report on 2026-12-31 | section 3 |
+| **P3** The tester beside its developer, and their letters | 🔎 — built and looked at in pictures on 2026-12-30; seen by the owner in a real flow on 2026-12-31, who could hardly read or press it; made again the same day, as a strip and then, on their choice, as a tile that hangs from the chip, with letters and a conversation; the tile, the cord and the outcomes seen in a real flow on 2027-01-01, the moving letters still to see | section 4 |
+| **P4** Trial | ⏳ — the first real job, on 2026-12-30 ([[BKLG-016]]): two real defects with every test green, both mended before the hand-in, none false; an independent review after it still found eight points, five worth a mend. The second, on 2026-12-31, by another session on work judged by eye: 95 s and about 100k tokens, passed at round 1, the five known pieces right, no false alarm that cost a round, by that session's account. Its slight defects never reached the orchestrator: the answer gave each grade in the last cell of its piece's row (`p01 PASS \| what is seen \| defect \| medium`), and the panel read a grade only at the start of a line. Mended the same day: grades are read on the rows too, and a line whose grade cannot be read, or a high beside a piece that passed, is quoted . Fourteen jobs by 2027-01-01, below | one real job done with the tester, measured against the previous one |
+
+### The trial so far (2027-01-01)
+
+Fourteen real jobs: the first one here, and thirteen of one long flow on work judged by eye, with 31 testers, one to three
+minutes each, about $0.60-0.85 a tester.
+
+| Outcome of the thirteen | Jobs |
+|---|---|
+| passed, at round 1, 1, 2, 2 and 3 | 5 |
+| not passed after three rounds | 3: in two every high defect was true, by that flow's account; in one the last was false (a chain hid the shoulder) |
+| set aside, two testers in a row wrong on the known pieces | 5 |
+
+- **In all five set aside, the two testers were wrong on the very same known pieces.** Four times they failed goods, once
+  only a fault passed. By that flow's account two times the goods were at fault: old pictures with real defects, then
+  pictures drawn in another way than the new ones. So the cause is in the pieces chosen before it is in the brief, while the report says
+  "the test brief is not clear".
+- **What a tester set aside saw is lost to the report**, and much of it was true: in one job three of four defects that both
+  testers repeated, in another both read the main action as a man who weeps. The orchestrator had to open their transcripts.
+- **A tester set aside was also overruled in silence.** In one job both gave the same defect as high; the orchestrator called it
+  slight to the user by itself, and it was grave. The owner found it by asking.
+- One pass was too kind: the tester graded medium a cloth painted on the skin, which the orchestrator's look found grave.
+- Not measured: the cost per accepted task against the same work without a tester; there is no such pair.
+
+Mended on 2027-01-01 (savvy-progress 1.50.0, savvy-flow 2.15.2): a report set aside names the known pieces that both missed and how (a good
+failed, a fault passed), says to look at them first, and carries the new pieces that both failed with the words of each; the tile says `not trusted`.
+A tester's high is mended or told to the user with its grade, never lowered in silence. Tried on the answers of the five real jobs: each
+report names the right pieces, and the defect that had been called slight is in it.
 
 **The trial decides.** The tester stays only if, together: the Claude cost per accepted task is not higher; it found at
 least one real defect that had passed the check; fewer than a third of its findings were false; the time grew by at most

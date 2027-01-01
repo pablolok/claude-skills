@@ -1,6 +1,6 @@
 // The tester of a task: what it is asked, how its answer is read, and what the answer makes of the report it holds. Pure: the
 // waiting is in `tester-run.ts`, the engine's part in the hooks.
-import type { AgentRun, OpenWork, QuotedLine, SlightDefect, TesterAnswer, TesterResult, TestFinding, TesterRun, TriedAt, Trial, TrialOutcome } from '../types'
+import type { AgentRun, KnownMiss, OpenWork, QuotedLine, SetAside, SlightDefect, TesterAnswer, TesterResult, TestFinding, TesterRun, TriedAt, Trial, TrialOutcome } from '../types'
 import { changesOf } from './changes'
 import type { Changes } from './changes'
 import { BOARD_COLOR, MINUTE_MS } from './sketch'
@@ -264,7 +264,7 @@ const EXPECTED: Readonly<Record<KnownPiece, Verdict>> = { fault: 'FAIL', good: '
 export type Judgement =
   | { kind: 'passed'; slight?: SlightDefect[]; quoted?: QuotedLine[] }
   | { kind: 'failed'; defects: string; known: string[] }
-  | { kind: 'untrusted'; missed: string[] }
+  | ({ kind: 'untrusted' } & SetAside)
   | { kind: 'noVerdict'; why: 'stopped' | 'failed' | 'noLine' | 'noPieces' | KeyFault; said?: string }
 
 const withSaid = (text: string): { said?: string } => (text.trim() ? { said: text.trim() } : {})
@@ -293,6 +293,114 @@ const readingOf = (lines: readonly string[], at: number, key: Key): Reading => {
   return { defects, isWhole, hasFailedPiece, pieces, listed, onRows, slight, toRead: withoutKnown([...above, ...quoted], key, fresh), names }
 }
 
+// ---------------------------------------------------------------------------
+// What is kept of a tester set aside.
+
+const LIST_MARK = /^\s*(?:\d+[.)]|[-*+•>])\s+/
+const CELL = ' | '
+
+const firstCell = (name: string): string => name.split('|', 1)[0]?.trim() ?? name
+/** Told the same whatever the spaces around its bars. */
+const barsSpaced = (text: string): string => text.replace(/\s*\|\s*/g, CELL)
+
+/** Names a row's piece. A name may hold a bar, but in a table the cells between the piece and its verdict are no part of it:
+ * there, more cells come after the verdict, or else the rows repeat every piece that is listed by itself. */
+const rowNames = (body: readonly string[], key: Key): ((name: string) => string) => {
+  const rows = body.flatMap(line => pieceOf(line, true) ?? [])
+  const whole = new Set([...key.keys(), ...rows.filter(({ rest }) => !rest.split('|').slice(1).some(cell => cell.trim())).map(({ name }) => name)])
+  const names = [...new Set(rows.map(({ name }) => name))]
+  const firsts = names.filter(name => name.includes('|')).map(firstCell)
+  const isRepeated = new Set(firsts).size === firsts.length && names.every(name => name.includes('|') || firsts.includes(name))
+  return name => (!key.has(name) && (isRepeated || !whole.has(name)) ? firstCell(name) : name)
+}
+
+/** The cells of a line that say something, the piece's name first: its verdict, its grades and the defects with a slight one are left out. */
+const cellsOf = (line: string, names: readonly string[], nameOn: (name: string) => string): string[] => {
+  const row = pieceOf(line, true)
+  const isRow = row && names.includes(nameOn(row.name))
+  const all = (isRow ? [...row.written.split('|').map(cell => ({ raw: '', grade: undefined, text: cell })), ...row.rest.split('|').map((raw, at) => ({ raw, ...gradedCell(raw, at === 0) }))]
+    : line.replace(LIST_MARK, '').split('|').map(raw => ({ raw, ...gradedCell(raw, false) }))).filter(({ grade, text }) => grade || plainOf(text))
+  const aloneAt = (at: number): string | undefined => (all[at]?.text ? undefined : all[at]?.grade)
+  // A grade in a cell of its own is of the defect beside it: the one before, where the line ends with a grade.
+  const beside = aloneAt(all.length - 1) ? 1 : -1
+  return all.flatMap(({ raw, grade, text }, at) => (!text || (at && isSlight(grade ?? aloneAt(at + beside) ?? gradeOn(raw) ?? '')) ? [] : [plainOf(text)]))
+}
+
+const IN_WORD = '[\\p{L}\\p{N}]'
+const wholeName = (name: string): string => `${barsSpaced(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!${IN_WORD})`
+
+/** The pieces a remark is about: those named before its first colon or bar, or else anywhere in it. */
+const piecesNamedIn = (remark: string, names: readonly string[]): string[] => {
+  // Each name found gives its place to a mark, the longest first: a name may begin with another one, and hold a colon or a bar.
+  const longest = names.filter(Boolean).sort((a, b) => b.length - a.length)
+  const markOf = (at: number): string => String.fromCodePoint(0xF0000 + at)
+  const patterns = longest.map(name => new RegExp(`(?<!${IN_WORD})${wholeName(name)}`, 'gu'))
+  const markedIn = (text: string): string => patterns.reduce((rest, name, at) => rest.replace(name, markOf(at)), barsSpaced(nameOf(text)))
+  // A name loses its quotes, and so would a genitive its apostrophe, `p01's total`: it is read both ways.
+  const readings = [remark, remark.replaceAll("'", ' ')].map(markedIn)
+  const namedIn = (texts: readonly string[]): string[] => longest.filter((_, at) => texts.some(text => text.includes(markOf(at))))
+  const inLead = namedIn(readings.map(text => text.split(/[:|]/, 1)[0] ?? ''))
+  return inLead.length ? inLead : namedIn(readings)
+}
+
+const withoutName = (text: string, piece: string): string =>
+  text.replace(new RegExp(`^[\\s*\`"']*${wholeName(piece)}(?!['’]\\p{L})[\\s*\`"':|,;.–—-]*`, 'iu'), '')
+
+/** One line of several defects. Where not all fit, the first cells of each go: they say what the piece shows, and the defect comes after. */
+const inOneLine = (said: readonly string[][], most: number): string => {
+  const kept = said.map(cells => [...cells])
+  const line = (): string => kept.map(cells => cells.join(CELL)).join('; ')
+  while (line().length > most) {
+    const wide = kept.find(cells => cells.length > 1)
+    if (!wide) break
+    wide.shift()
+  }
+  return cutShort(line(), most)
+}
+
+/** Told once: of the same words with more beside them, those with more. */
+const withWords = (said: readonly string[][], cells: string[]): string[][] => {
+  const holds = (one: string[], other: string[]): boolean => wordsOf(one.join(CELL)).includes(wordsOf(other.join(CELL)))
+  if (!cells.length || said.some(told => holds(told, cells))) return [...said]
+  const at = said.findIndex(told => holds(cells, told))
+  return at < 0 ? [...said, cells] : said.flatMap((told, i) => (i === at ? [cells] : holds(cells, told) ? [] : [told]))
+}
+
+/** The new pieces that an answer failed, and what it said of each: its high defects, and a remark with no grade on the piece's row. */
+const failedIn = (answer: readonly string[], { defects, pieces, toRead }: Reading, key: Key): SetAside['failed'] => {
+  const body = downToDoubts(answer)
+  const nameOn = rowNames(body, key)
+  const verdicts = new Map<string, Verdict>()
+  for (const [name, verdict] of pieces) if (!verdicts.has(nameOn(name))) verdicts.set(nameOn(name), verdict)
+  const failed = [...verdicts].filter(([name, verdict]) => verdict === 'FAIL' && !key.has(name)).map(([name]) => name)
+  const names = [...new Set([...key.keys(), ...verdicts.keys()])]
+  const lines = [
+    ...defects.flatMap(({ grade, text }) => (grade === 'high' && !isNothing(text) ? [text] : [])),
+    ...toRead.filter(isHigh).flatMap(({ text }) => (VERDICT.test(text) ? [] : [GRADE.exec(text)?.[3] ?? text])),
+    ...body.filter(line => pieceOf(line, true)?.verdict === 'FAIL' && !gradeOn(line)),
+  ]
+  const remarks = lines.map(line => {
+    const words = cellsOf(line, names, nameOn).join(CELL)
+    return { words, about: piecesNamedIn(words, names) }
+  })
+  return failed.map(piece => {
+    const said = remarks.filter(({ about }) => about.includes(piece)).reduce<string[][]>((told, { words, about }) =>
+      withWords(told, (about.length > 1 ? words : withoutName(words, piece)).split(CELL).filter(Boolean)), [])
+    return { piece, ...(said.length ? { said: inOneLine(said, FINDING_LENGTH) } : {}) }
+  })
+}
+
+/** What two testers set aside come to: how each was wrong, and the new pieces that both failed. */
+const bothSetAside = (first: SetAside | undefined, last: SetAside): TrialOutcome => {
+  const missed = last.missed.map(({ piece }) => piece)
+  if (!first) return { kind: 'untrusted', missed }
+  const bothFailed = first.failed.flatMap(one => {
+    const other = last.failed.find(({ piece }) => piece === one.piece)
+    return other ? [{ piece: one.piece, said: [...new Set([one.said ?? [], other.said ?? []].flat())] }] : []
+  }).map(({ piece, said }, at) => ({ piece, ...(said.length && at < LINES_SHOWN ? { said } : {}) }))
+  return { kind: 'untrusted', missed, wrongOn: [first.missed, last.missed], ...(bothFailed.length ? { bothFailed } : {}) }
+}
+
 /** With a key the overall line decides nothing: the known faults make every right tester fail the whole. Without one only high
  * fails the work, and it always does: a `PASS` over a high defect is none, a `FAIL` whose defects are all read, and none high, is one.
  * A high beside a piece that passed changes no verdict: it is quoted. */
@@ -303,7 +411,8 @@ export const judged = ({ status, text }: TesterAnswer, key: Key = NO_KEY): Judge
   if (at < 0) return { kind: 'noVerdict', why: 'noLine', ...withSaid(text) }
   const failed: Judgement = { kind: 'failed', defects: text.trim(), known: [...key.keys()] }
   const line = lines[at] ?? ''
-  const { defects, isWhole, hasFailedPiece, pieces, listed, onRows, slight, toRead } = readingOf(lines, at, key)
+  const reading = readingOf(lines, at, key)
+  const { defects, isWhole, hasFailedPiece, pieces, listed, onRows, slight, toRead } = reading
   const passed: Judgement = { kind: 'passed', ...(slight.length ? { slight } : {}), ...(toRead.length ? { quoted: toRead } : {}) }
   if (!key.size) {
     const hasSlightOnly = listed.length > 0 || (onRows.length > 0 && !toRead.some(isHigh))
@@ -312,8 +421,9 @@ export const judged = ({ status, text }: TesterAnswer, key: Key = NO_KEY): Judge
     return isPass ? passed : failed
   }
 
-  const missed = [...key].filter(([name, known]) => pieces.get(name) !== EXPECTED[known]).map(([name]) => name)
-  if (missed.length) return { kind: 'untrusted', missed }
+  const missed = [...key].filter(([name, known]) => pieces.get(name) !== EXPECTED[known])
+    .map(([piece, known]): KnownMiss => ({ piece, known, ...(pieces.has(piece) ? {} : { isLeftOut: true }) }))
+  if (missed.length) return { kind: 'untrusted', missed, failed: failedIn(lines.slice(at + 1), reading, key) }
   const own = [...pieces].filter(([name]) => !key.has(name))
   if (!own.length) return { kind: 'noVerdict', why: 'noPieces', ...withSaid(text) }
   return own.some(([, verdict]) => verdict === 'FAIL') ? failed : passed
@@ -341,8 +451,12 @@ export const testerResult = (outcome: TrialOutcome): TesterResult => {
     const highCount = defectCount(outcome.defects, outcome.known)
     return highCount === undefined ? { kind: 'defects' } : { kind: 'defects', highCount }
   }
-  return { kind: 'noVerdict' }
+  return { kind: outcome.kind === 'untrusted' ? 'untrusted' : 'noVerdict' }
 }
+
+/** What came of the tester that `step` ends. Where another one takes its place, it was set aside. */
+export const testerResultAfter = (step: HandIn): TesterResult =>
+  step.kind === 'settled' ? testerResult(step.outcome) : { kind: step.run.isSecond ? 'untrusted' : 'noVerdict' }
 
 const TO_REMARK = /^.*?(?:pass|fail)(?:ed)?/i
 const FINDINGS_KEPT = 8
@@ -416,8 +530,9 @@ export const trialTagOf = (row: Tried & Partial<Pick<AgentRun, 'status' | 'isHan
 
 // None is amber, the color of a worker at work: a disputed task still has its defects open, and no verdict is neither good nor bad.
 const DEFECTS_COLOR = '#ff8a7a'
+const NO_VERDICT_COLOR = '#b3b9c4'
 export const TEST_TAG_COLORS: Readonly<Record<TestTag['kind'], string>> = {
-  trying: '#b79bff', defects: DEFECTS_COLOR, passed: BOARD_COLOR.done, disputed: DEFECTS_COLOR, noVerdict: '#b3b9c4',
+  trying: '#b79bff', defects: DEFECTS_COLOR, passed: BOARD_COLOR.done, disputed: DEFECTS_COLOR, noVerdict: NO_VERDICT_COLOR, untrusted: NO_VERDICT_COLOR,
 }
 
 export type TestTagWords = {
@@ -431,14 +546,14 @@ export type TestTagWords = {
 export const TEST_TAG_WORDS: Readonly<Record<'en' | 'it', TestTagWords>> = {
   en: {
     tag: result => result.kind === 'defects' && result.highCount !== undefined ? `${result.highCount} ${result.highCount === 1 ? 'defect' : 'defects'}`
-      : ({ trying: 'trying', defects: 'defects', passed: 'passed', disputed: 'disputed', noVerdict: 'no verdict' })[result.kind],
+      : ({ trying: 'trying', defects: 'defects', passed: 'passed', disputed: 'disputed', noVerdict: 'no verdict', untrusted: 'not trusted' })[result.kind],
     round: round => `round ${round}`,
     message: result => result.kind === 'trying' ? 'to try' : TEST_TAG_WORDS.en.tag(result),
     letter: (result, round) => `${TEST_TAG_WORDS.en.message(result)}, ${TEST_TAG_WORDS.en.round(round)}`,
   },
   it: {
     tag: result => result.kind === 'defects' && result.highCount !== undefined ? `${result.highCount} ${result.highCount === 1 ? 'difetto' : 'difetti'}`
-      : ({ trying: 'in prova', defects: 'difetti', passed: 'promosso', disputed: 'contestato', noVerdict: 'nessun esito' })[result.kind],
+      : ({ trying: 'in prova', defects: 'difetti', passed: 'promosso', disputed: 'contestato', noVerdict: 'nessun esito', untrusted: 'non affidabile' })[result.kind],
     round: round => `giro ${round}`,
     message: result => result.kind === 'trying' ? 'da provare' : TEST_TAG_WORDS.it.tag(result),
     letter: (result, round) => `${TEST_TAG_WORDS.it.message(result)}, ${TEST_TAG_WORDS.it.round(round)}`,
@@ -495,8 +610,9 @@ export const answered = (trial: Trial, judgement: Judgement, changes: Changes, a
       return settled(round, { kind: round < TRIAL_ROUNDS ? 'sentBack' : 'notPassed', round, defects, ...(known.length ? { known } : {}) })
     }
     case 'untrusted': {
-      if (trial.run?.isSecond) return settled(trial.rounds, { kind: 'untrusted', missed: judgement.missed })
-      const run: TesterRun = { round, startedAt: at, isSecond: true, ...triedAt(changes) }
+      const { missed, failed } = judgement
+      if (trial.run?.isSecond) return settled(trial.rounds, bothSetAside(trial.run.first, { missed, failed }))
+      const run: TesterRun = { round, startedAt: at, isSecond: true, first: { missed, failed }, ...triedAt(changes) }
       return { kind: 'due', run, trial: { ...trial, run } }
     }
     case 'noVerdict': {
@@ -560,6 +676,8 @@ export const orphanTesters = (rows: readonly TesterRow[], at: number): string[] 
 // ---------------------------------------------------------------------------
 // The words: for the developer, for the orchestrator under the report, and in the panel.
 
+type MissedAs = 'wrong' | 'leftOut' | 'either'
+
 export type TesterWords = {
   /** Before the task's title, in the name of its tester's row. */
   tester: string
@@ -587,7 +705,18 @@ export type TesterWords = {
   claimed: (round: number) => string
   /** The report arrived with no further hand-in after its defects. */
   leftOpen: (round: number) => string
+  /** For an outcome that holds the names alone. */
   untrusted: (missed: string) => string
+  notTrusted: (reason: string) => string
+  /** How a known piece was missed; `either`: wrong by one of the two, left out by the other. */
+  missedAs: Readonly<Record<KnownPiece, Readonly<Record<MissedAs, string>>>>
+  sameWrong: (pieces: string) => string
+  otherWrong: (first: string, last: string) => string
+  lookFirst: (questions: string) => string
+  /** What to ask of the known pieces missed, by what they were. */
+  asks: Readonly<Record<KnownPiece | 'leftOut', string>>
+  unclear: string
+  bothFailed: string
   noVerdict: (why: string) => string
   why: Readonly<Record<Extract<TrialOutcome, { kind: 'noVerdict' }>['why'], string>>
   noBrief: (path: string) => string
@@ -619,6 +748,20 @@ export const TESTER_WORDS: Readonly<Record<'en' | 'it', TesterWords>> = {
     claimed: round => `Tester: disputed. The worker holds in its report that these defects of round ${round} are not real, and was seen to edit nothing since:`,
     leftOpen: round => `Tester: NOT passed at round ${round}, and not tried again since. Open defects:`,
     untrusted: missed => `Tester: not trusted. Two in a row were wrong on known pieces (the last on ${missed}): the test brief is not clear`,
+    notTrusted: reason => `Tester: not trusted. ${reason}`,
+    missedAs: {
+      good: { wrong: 'good, failed', leftOut: 'good, left out', either: 'good, failed by one and left out by the other' },
+      fault: { wrong: 'fault, passed', leftOut: 'fault, left out', either: 'fault, passed by one and left out by the other' },
+    },
+    sameWrong: pieces => `Two in a row were wrong on the same known pieces: ${pieces}`,
+    otherWrong: (first, last) => `Two in a row were wrong on known pieces, none of them the same: the first on ${first}, the second on ${last}`,
+    lookFirst: questions => `Look at these first: ${questions}?`,
+    asks: {
+      good: 'is a good one still right today and made like the new ones', fault: 'can the fault be seen at all',
+      leftOut: 'does the test brief name the ones left out',
+    },
+    unclear: 'The test brief may not be clear',
+    bothFailed: "New pieces that both failed, not counted. Mend each, or tell the user with the testers' grade; never lower it in silence:",
     noVerdict: why => `Tester: no verdict (${why})`,
     why: {
       stopped: 'it was stopped', failed: 'it failed', late: 'it was not over in 15 minutes', lost: 'it ended with no answer', noLine: 'its answer has no verdict line',
@@ -653,6 +796,20 @@ export const TESTER_WORDS: Readonly<Record<'en' | 'it', TesterWords>> = {
     claimed: round => `Tester: contestato. Il worker sostiene nel resoconto che questi difetti del giro ${round} non sono veri, e da allora non lo si è visto modificare niente:`,
     leftOpen: round => `Tester: NON passato al giro ${round}, e non più provato. Difetti aperti:`,
     untrusted: missed => `Tester: non affidabile. Due di fila hanno sbagliato sui pezzi noti (l'ultimo su ${missed}): il documento di prova non è chiaro`,
+    notTrusted: reason => `Tester: non affidabile. ${reason}`,
+    missedAs: {
+      good: { wrong: 'buono, bocciato', leftOut: 'buono, tralasciato', either: "buono, bocciato da uno e tralasciato dall'altro" },
+      fault: { wrong: 'guasto, passato', leftOut: 'guasto, tralasciato', either: "guasto, passato da uno e tralasciato dall'altro" },
+    },
+    sameWrong: pieces => `Due di fila hanno sbagliato sugli stessi pezzi noti: ${pieces}`,
+    otherWrong: (first, last) => `Due di fila hanno sbagliato sui pezzi noti, nessuno in comune: il primo su ${first}, il secondo su ${last}`,
+    lookFirst: questions => `Guarda prima questi: ${questions}?`,
+    asks: {
+      good: 'un pezzo buono è ancora giusto oggi e fatto come i nuovi', fault: 'il guasto si può davvero vedere',
+      leftOut: 'il documento di prova nomina quelli tralasciati',
+    },
+    unclear: 'Il documento di prova potrebbe non essere chiaro',
+    bothFailed: "Pezzi nuovi bocciati da tutti e due, non contati. Ognuno va corretto, o riferito all'utente con il voto dei tester; mai abbassato in silenzio:",
     noVerdict: why => `Tester: nessun verdetto (${why})`,
     why: {
       stopped: 'è stato fermato', failed: 'è fallito', late: 'non ha finito in 15 minuti', lost: 'è finito senza risposta', noLine: 'la sua risposta non ha la riga del verdetto',
@@ -702,12 +859,59 @@ const SAID_WITHIN: ReadonlySet<string> = new Set(['notStarted', 'keyUnreadable',
 const reasonOf = ({ why, said }: Extract<TrialOutcome, { kind: 'noVerdict' }>, words: TesterWords): string =>
   said && SAID_WITHIN.has(why) ? `${words.why[why]}: ${said}` : words.why[why]
 
-/** Why the panel says `no verdict` of a task, in a line; undefined while a tester is at it, or where there is another verdict. */
+type Missed = { piece: string; known: KnownPiece; as: MissedAs }
+type Untrusted = Extract<TrialOutcome, { kind: 'untrusted' }>
+
+const missedAs = ({ isLeftOut }: KnownMiss): MissedAs => (isLeftOut ? 'leftOut' : 'wrong')
+
+/** The known pieces that both testers missed. */
+const missedByBoth = ([first, last]: NonNullable<Untrusted['wrongOn']>): Missed[] => first.flatMap(one => {
+  const other = last.find(({ piece }) => piece === one.piece)
+  return other ? [{ piece: one.piece, known: one.known, as: one.isLeftOut === other.isLeftOut ? missedAs(one) : 'either' }] : []
+})
+
+const KNOWN_ORDER: readonly KnownPiece[] = ['good', 'fault']
+const MISSED_ORDER: readonly MissedAs[] = ['wrong', 'either', 'leftOut']
+
+/** The pieces missed in the same way together: `p13, p16 (good, failed); p08 (fault, passed)`. */
+const missedList = (missed: readonly Missed[], words: TesterWords): string => KNOWN_ORDER.flatMap(known => MISSED_ORDER.flatMap(as => {
+  const pieces = missed.filter(one => one.known === known && one.as === as).map(({ piece }) => piece)
+  return pieces.length ? [`${pieces.join(', ')} (${words.missedAs[known][as]})`] : []
+})).join('; ')
+
+/** Which known pieces two testers were wrong on and how, in a sentence, and what to do about it, in another. */
+const wrongOnKnown = (wrongOn: NonNullable<Untrusted['wrongOn']>, words: TesterWords): { reason: string; advice: string } => {
+  const same = missedByBoth(wrongOn)
+  if (!same.length) {
+    const [first, last] = wrongOn.map(missed => missedList(missed.map(one => ({ ...one, as: missedAs(one) })), words))
+    return { reason: words.otherWrong(first ?? '', last ?? ''), advice: words.unclear }
+  }
+  const asks = [...KNOWN_ORDER.filter(known => same.some(one => one.known === known && one.as !== 'leftOut')),
+    ...(same.some(({ as }) => as !== 'wrong') ? ['leftOut' as const] : [])]
+  return { reason: words.sameWrong(missedList(same, words)), advice: words.lookFirst(asks.map(ask => words.asks[ask]).join(', ')) }
+}
+
+const BETWEEN_TESTERS = ' / '
+
+/** A new piece with the words of each tester, which were cut when they were kept. */
+const failedLine = ({ piece, said }: NonNullable<Untrusted['bothFailed']>[number]): string =>
+  `- ${cutShort(piece, FINDING_LENGTH)}${said ? `: ${said.map(words => cutShort(words)).join(BETWEEN_TESTERS)}` : ''}`
+
+const untrustedLines = ({ missed, wrongOn, bothFailed = [] }: Untrusted, words: TesterWords): string => {
+  if (!wrongOn) return words.untrusted(missed.join(', '))
+  const { reason, advice } = wrongOnKnown(wrongOn, words)
+  const more = bothFailed.slice(LINES_SHOWN).map(({ piece }) => piece)
+  return [words.notTrusted(`${reason}. ${advice}`), ...(bothFailed.length ? [words.bothFailed, ...bothFailed.slice(0, LINES_SHOWN).map(failedLine)] : []),
+    ...(more.length ? [cutShort(`${words.more(more.length)}: ${more.join(', ')}`)] : [])].join('\n')
+}
+
+/** Why the panel says `no verdict` or `not trusted` of a task, in a line; undefined while a tester is at it, or where there is another verdict. */
 export const whyNoVerdict = (row: Tried, words: TesterWords): string | undefined => {
   if (row.testStanding) return row.testStanding.why
   const outcome = row.trial?.run ? undefined : standingOutcome(row)
   if (outcome?.kind === 'noVerdict') return reasonOf(outcome, words)
-  return outcome?.kind === 'untrusted' ? words.untrusted(outcome.missed.join(', ')).slice(`${words.tester}: `.length) : undefined
+  if (outcome?.kind !== 'untrusted') return undefined
+  return outcome.wrongOn ? wrongOnKnown(outcome.wrongOn, words).reason : words.untrusted(outcome.missed.join(', ')).slice(`${words.tester}: `.length)
 }
 
 const linesOf = (outcome: ToldOutcome, words: TesterWords): string => {
@@ -719,7 +923,7 @@ const linesOf = (outcome: ToldOutcome, words: TesterWords): string => {
     case 'notPassed': return `${words.notPassed(outcome.round)}\n${defectsWith(outcome, words)}`
     case 'sentBack': return `${words.leftOpen(outcome.round)}\n${defectsWith(outcome, words)}`
     case 'disputed': return `${outcome.isClaimed ? words.claimed(outcome.round) : words.disputed(outcome.round)}\n${defectsWith(outcome, words)}`
-    case 'untrusted': return words.untrusted(outcome.missed.join(', '))
+    case 'untrusted': return untrustedLines(outcome, words)
     case 'noVerdict': {
       const { why, said } = outcome
       const line = words.noVerdict(reasonOf(outcome, words))

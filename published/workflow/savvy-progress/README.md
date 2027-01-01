@@ -253,7 +253,8 @@ the mod needs.
   In the circuit the tester hangs from its developer's chip by a cord, a small tile with its figure, its latest verdict, which counts only
   high defects, and the round. A press on the tile or the cord opens the tester's card, one on the chip the developer's. The two are seen
   talking: a letter goes down the cord with the work to try and up with the answer, and says beside it which; they are in Messages too.
-  While a tester is at work its cord runs and its figure moves; no verdict is grey, defects and a dispute red, a pass green.
+  While a tester is at work its cord runs and its figure moves; no verdict and a tester not trusted are grey, defects
+  and a dispute red, a pass green.
   Both cards have their conversation, the last three rounds of it: the developer hands in, the tester answers with its verdict, how long it
   took and what it found, the high defects first, or why there is no verdict; the developer may dispute it. The developer's card has three
   defects of each round, the tester's own all that is kept of its own, eight at most. A press on what a tester says opens its card. An
@@ -261,9 +262,13 @@ the mod needs.
 
   **The key.** Beside the test brief may stand a file of the same name ending in `.key`, with a line for each known piece mixed in
   with the new work: `p04 fault`, `p13 good`. The tester is never told of it and is asked to list every piece (`p04 FAIL`, the verdict last, then a remark if any). A
-  tester that passes a fault, fails a good piece or leaves one out is set aside: the worker does not hear of it and another one starts,
-  once in each hand-in and with no round used up; after two the report says that no tester could be trusted. With a key the
-  verdict line decides nothing: the round passes when every piece the key does not name passes, and defects sent back
+  tester that passes a fault, fails a good piece or leaves one out is set aside, and its tile and cards say `not trusted`: the worker does
+  not hear of it and another one starts, once in each hand-in and with no round used up. After two the report is delivered, saying that
+  none could be trusted and what both saw. Where both were wrong on the same known pieces it names them and how each was missed, to look
+  at first: a good piece may no longer be right, a fault may not be visible. Where they share none it has both lists, for the test brief
+  may not be clear. Then come the new pieces that both failed, one line each with the words of both testers, ten at most and cut short,
+  then how many more there are and their names: not counted, but each is mended, or told to the user with the testers' grade, never lowered in
+  silence. With a key the verdict line decides nothing: the round passes when every piece the key does not name passes, and defects sent back
   say which pieces are known ones. With no such file there is no key. One that cannot be read, or that holds no line in this form, starts no
   tester: the report says that there is no verdict, and why. Where only some lines are not understood the others
   are the key, and the report says how many were left out.

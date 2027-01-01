@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.50.0] - 2027-01-01
+- A tester set aside says which known pieces both testers missed and how, and what both saw on the new ones; its tag reads not trusted
+
+
 ## [1.49.0] - 2027-01-01
 - The tester hangs from its developer by a cord, letters between the two are seen on it, and both cards hold their conversation; the count of rounds goes on when a worker that is mending is written to
 

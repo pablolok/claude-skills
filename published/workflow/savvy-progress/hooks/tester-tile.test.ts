@@ -17,7 +17,7 @@ const DISPUTED = '#ff8a7a'
 // Fourteen tasks whose wires cross everywhere, the first eight taken. With the first four at work their row is of full chips and the
 // next slim; with all eight every row is full, and `delivered` leaves only slim ones.
 const CROSSED = [[], [], [], [], [1], [1, 2, 3], [1, 3, 4], [2, 4], [5, 7], [6, 8, 1], [7, 2], [9, 10, 3], [10, 11, 4], [12, 13, 1, 5]].map((after, i) => task(`Task ${i + 1}`, after))
-const TRIED: [number, TrialTag['tag']][] = [[1, { kind: 'passed' }], [3, { kind: 'trying' }], [5, { kind: 'disputed' }], [6, { kind: 'defects', highCount: 12 }], [7, { kind: 'noVerdict' }], [8, { kind: 'defects' }]]
+const TRIED: [number, TrialTag['tag']][] = [[1, { kind: 'passed' }], [3, { kind: 'trying' }], [4, { kind: 'untrusted' }], [5, { kind: 'disputed' }], [6, { kind: 'defects', highCount: 12 }], [7, { kind: 'noVerdict' }], [8, { kind: 'defects' }]]
 const testerOf = (n: number, over: Partial<CircuitRun> = {}): CircuitRun => run(`t${n}`, `Tester · Task ${n}`, { ...face('tester'), testOf: `task ${n}`, testWorker: `w${n}`, testRound: 2, ...done(-20, -10), ...over })
 const crossed = ({ atWork = 4, lang = 'en' }: { atWork?: number; lang?: 'en' | 'it' } = {}) => boardOf(CROSSED, [
   ...CROSSED.slice(0, 8).map((_, i) => {
@@ -44,7 +44,7 @@ const paintOf = ({ points, halo }: Layout['wires'][number]): Area[] => {
 }
 const tilesIn = (source: string): string[] => source.match(/<g class="tester-tile">.*?<\/text><\/g>/g) ?? []
 
-const TAGS = { en: ['passed', 'trying', 'disputed', '12 defects', 'no verdict', 'defects'], it: ['promosso', 'in prova', 'contestato', '12 difetti', 'nessun esito', 'difetti'] }
+const TAGS = { en: ['passed', 'not trusted', 'trying', 'disputed', '12 defects', 'no verdict', 'defects'], it: ['promosso', 'non affidabile', 'in prova', 'contestato', '12 difetti', 'nessun esito', 'difetti'] }
 for (const [rows, atWork] of FLOWS) for (const W of [240, 430, 900]) {
   for (const lang of ['en', 'it'] as const) test(`with ${rows}, every tile says its word whole and its round at ${W} in ${lang}, inside itself`, () => {
     const board = crossed({ atWork, lang })
@@ -60,7 +60,7 @@ for (const [rows, atWork] of FLOWS) for (const W of [240, 430, 900]) {
   test(`with ${rows} at ${W}, no wire goes under a tile or its cord, and no tile lies over a chip or another`, () => {
     const layout = layoutOf(crossed({ atWork }), W, false)
     const hanging = hangingAreas(layout)
-    expect([hanging.length, layout.wires.length]).toEqual([6, 26])
+    expect([hanging.length, layout.wires.length]).toEqual([7, 26])
     expect(layout.wires.filter(wire => paintOf(wire).some(paint => hanging.some(area => isOver(paint, area))))).toEqual([])
     const chips = [...layout.boxes.values()]
     expect(hanging.filter((area, i) => chips.some(chip => isOver(area, chip)) || hanging.slice(i + 1).some(other => isOver(area, other)))).toEqual([])
@@ -117,7 +117,7 @@ test('with no tester to open, the tile and its cord open the developer', () => {
 
 test('no word of a tester is amber, the color of a worker at work: tiles and letters agree on another', () => {
   const colors = new Map(crossed().chips.flatMap(c => c.tester ? [[c.tester.label, c.tester.color] as const] : []))
-  expect(Object.fromEntries(colors)).toEqual({ passed: '#4fd69c', trying: '#b79bff', disputed: DISPUTED, '12 defects': '#ff8a7a', defects: '#ff8a7a', 'no verdict': '#b3b9c4' })
+  expect(Object.fromEntries(colors)).toEqual({ passed: '#4fd69c', trying: '#b79bff', disputed: DISPUTED, '12 defects': '#ff8a7a', defects: '#ff8a7a', 'no verdict': '#b3b9c4', 'not trusted': '#b3b9c4' })
   const board = boardOf(PLAN, [run('w1', 'Task 1', { startedAt: AT - 30 * MIN }), testerOf(1, { testRound: 1, testResult: { kind: 'noVerdict' } })], wordsIn('en'))
   expect(board.mail.find(m => m.text === 'no verdict, round 1')?.test?.color).toBe('#b3b9c4')
 })
@@ -180,9 +180,9 @@ test('redrawn midway by another event a letter goes on from where it was, and on
 
 test('the answer of a tester set aside and the work sent to the next one, at the same moment, go one after the other', () => {
   const next = testerOf(1, { worker: 'again', testRound: 1, state: 'running', startedAt: FAILED.endedAt, endedAt: undefined })
-  const rows = [run('w1', 'Task 1', { startedAt: AT - 60 * MIN }), testerOf(1, { testRound: 1, startedAt: AT, ...FAILED, testResult: { kind: 'noVerdict' } }), next]
+  const rows = [run('w1', 'Task 1', { startedAt: AT - 60 * MIN }), testerOf(1, { testRound: 1, startedAt: AT, ...FAILED, testResult: { kind: 'untrusted' } }), next]
   const { actors } = circuit(boardOf(PLAN, rows, wordsIn('en')), 430, lookIn(), FAILED.endedAt + 1)!
-  expect(lettersIn(actors).map(({ label, delay }) => [label, delay])).toEqual([['no verdict', 0], ['to try', 3]])
+  expect(lettersIn(actors).map(({ label, delay }) => [label, delay])).toEqual([['not trusted', 0], ['to try', 3]])
 })
 
 test('letters of one cord go by their time, whatever the order of the rows: a late end does not send again what was seen', () => {

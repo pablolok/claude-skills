@@ -38,7 +38,7 @@ A minute that costs nothing: with every worker well, no message is sent and noth
 
 | Phase | State | What it delivers |
 |---|---|---|
-| **P1** The still worker seen and told (M) | 🔎 — built, looked at and reviewed on 2026-12-30; that the message wakes an idle session is still to be seen live | the four points above |
+| **P1** The still worker seen and told (M) | ✅ — built, looked at and reviewed on 2026-12-30; on 2026-12-31 and 2027-01-01 nine notices in a real flow, one for each silence, each waking its session | the four points above |
 
 ## Acceptance
 

@@ -12,7 +12,7 @@ export type Tile = TileTag & Place & { top: number; isSlim: boolean }
 /** `label`: what the letter says, without the round. */
 export type CordLetter = { isReply: boolean; color: string; label: string }
 
-const TILE_W = 134
+const TILE_W = 139
 const CORD_X = 40
 const CORD_LOOK = 'stroke-width="2.500" stroke-dasharray="4 4"'
 const PIN_R = 3

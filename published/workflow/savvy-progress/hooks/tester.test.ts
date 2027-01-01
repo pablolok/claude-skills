@@ -1,14 +1,17 @@
 import { expect, test } from 'claude-code/testing'
 
-import type { AgentRun, OpenWork, TesterAnswer, Trial, TrialOutcome } from '../types'
+import type { AgentRun, KnownMiss, OpenWork, SetAside, TesterAnswer, Trial, TrialOutcome } from '../types'
 import type { Judgement } from './tester'
-import { answered, defectCount, handedIn, isDisputing, isOwnLaunch, judged, keyFrom, keyPathOf, lostKeyLines, notTried, orphanTesters, outcomeToTell, promptOf, refusalOf, reportLine, roundUnderRepair, roundUnderWay, stepAfter, TESTER_WORDS, testerFindings, testerModeOf, trialKept, trialTagOf, whyNoVerdict } from './tester'
+import { answered, defectCount, handedIn, isDisputing, isOwnLaunch, judged, keyFrom, keyPathOf, lostKeyLines, notTried, orphanTesters, outcomeToTell, promptOf, refusalOf, reportLine, roundUnderRepair, roundUnderWay, stepAfter, TEST_TAG_COLORS, TEST_TAG_WORDS, TESTER_WORDS, testerFindings, testerModeOf, testerResult, testerResultAfter, trialKept, trialTagOf, whyNoVerdict } from './tester'
 
 const MINUTE = 60_000
 const said = (text: string): TesterAnswer => ({ status: 'completed', text })
 const EN = TESTER_WORDS.en
 /** So many changes, all of them sure ones. */
 const made = (count: number) => ({ possible: count, sure: count })
+const fault = (piece: string): KnownMiss => ({ piece, known: 'fault' })
+const good = (piece: string): KnownMiss => ({ piece, known: 'good' })
+const setAside = (missed: KnownMiss[], failed: SetAside['failed'] = []): Judgement => ({ kind: 'untrusted', missed, failed })
 
 // ---------------------------------------------------------------------------
 // The verdict.
@@ -156,8 +159,64 @@ for (const [name, line] of [
   expect(judged(said(`VERDICT: FAIL\np01 PASS\np04 FAIL\np13 PASS\n${line}\nThe far arm reads FAIL`), KEY).kind).toBe('passed')
 })
 
-test('a verdict set aside names the known pieces it was wrong on', () => {
-  expect(judged(pieces('p01 PASS', 'p04 PASS'), KEY)).toEqual({ kind: 'untrusted', missed: ['p04', 'p13'] })
+test('a verdict set aside names the known pieces it was wrong on, what each was, and the one it left out', () => {
+  expect(judged(pieces('p01 PASS', 'p04 PASS'), KEY)).toEqual({ kind: 'untrusted', missed: [{ piece: 'p04', known: 'fault' }, { piece: 'p13', known: 'good', isLeftOut: true }], failed: [] })
+})
+
+// ---------------------------------------------------------------------------
+// What is kept of a tester set aside.
+
+/** What is kept of the new pieces failed, in an answer that fails the good p13. */
+const failedOf = (...lines: string[]): SetAside['failed'] => {
+  const judgement = judged(said(['VERDICT: FAIL', ...lines].join('\n')), keyFrom('p13 good'))
+  if (judgement.kind !== 'untrusted') throw new Error(judgement.kind)
+  return judgement.failed
+}
+
+const KEPT: [name: string, lines: string[], failed: SetAside['failed']][] = [
+  ['a row with the defect in its cells', ['p01 FAIL | an invoice | the total is cut | high', 'p13 FAIL | a receipt | pale | high'], [{ piece: 'p01', said: 'an invoice | the total is cut' }]],
+  ['a bare list, and a table under it that says what each shows', ['p01 FAIL', 'p02 PASS', 'p13 FAIL', '', '`piece | what it shows | verdict | worst fault | grade`', '- p01 | An invoice. | FAIL | Page 2: the total is cut | high',
+    '- p02 | A label. | PASS | pale | medium', '- p13 | A receipt. | FAIL | pale | high'], [{ piece: 'p01', said: 'An invoice. | Page 2: the total is cut' }]],
+  ['a bare list, and the defects in rows with no verdict', ['p01 FAIL', 'p13 FAIL', '', 'Defects (piece | what it shows | fault | grade):', '- p01 | an invoice | the total is cut | high', '- p13 | a receipt | pale | high'],
+    [{ piece: 'p01', said: 'an invoice | the total is cut' }]],
+  ['a bare list, and a table that ends with the verdict', ['p01 FAIL', 'p13 FAIL', '- p01 | an invoice | FAIL', '- p13 | a receipt | FAIL', '1. high, p01: the total is cut'], [{ piece: 'p01', said: 'the total is cut; an invoice' }]],
+  ['the list of graded defects, two of them on one piece', ['p01 FAIL', 'p13 FAIL', '1. high, p01: the total is cut', '2. high, p01: no date', '3. high, p13: pale'], [{ piece: 'p01', said: 'the total is cut; no date' }]],
+  ['a defect told on the row and in the list is kept once', ['p01 FAIL | the total is cut | high', 'p13 FAIL', '1. high, p01: the total is cut'], [{ piece: 'p01', said: 'the total is cut' }]],
+  ['one defect for more pieces than one', ['p01 FAIL', 'p02 FAIL', 'p13 FAIL', '1. high, p01 and p02: the total is cut'], [{ piece: 'p01', said: 'p01 and p02: the total is cut' }, { piece: 'p02', said: 'p01 and p02: the total is cut' }]],
+  ['a remark with no grade', ['p01 FAIL: the total is cut', 'p13 FAIL'], [{ piece: 'p01', said: 'the total is cut' }]],
+  ['a piece compared with another is the first one’s defect', ['p01 FAIL', 'p02 FAIL', 'p13 FAIL', '1. high, p01: cut as in p02'], [{ piece: 'p01', said: 'cut as in p02' }, { piece: 'p02' }]],
+  ['a name that begins another one', ['Search FAIL', 'Search filter FAIL', 'p13 FAIL', '1. high, Search filter: it is empty'], [{ piece: 'search' }, { piece: 'search filter', said: 'it is empty' }]],
+  ['a name that holds a colon, beside the one it begins with', ['Settings FAIL', 'Settings: Export FAIL', 'p13 FAIL', '1. high, Settings: Export: the button is missing'],
+    [{ piece: 'settings' }, { piece: 'settings: export', said: 'the button is missing' }]],
+  ['a name that holds a bar, beside the one it begins with', ['Left FAIL', 'Left | Right FAIL', 'p13 FAIL', '1. high, Left | Right: the button is missing'],
+    [{ piece: 'left' }, { piece: 'left | right', said: 'the button is missing' }]],
+  ['two names with a colon in one defect', ['Settings FAIL', 'Settings: Export FAIL', 'Settings: Import FAIL', 'p13 FAIL', '1. high, Settings: Export and Settings: Import: no button'],
+    [{ piece: 'settings' }, { piece: 'settings: export', said: 'Settings: Export and Settings: Import: no button' }, { piece: 'settings: import', said: 'Settings: Export and Settings: Import: no button' }]],
+  ['a name with a colon that is not first in its defect', ['Settings FAIL', 'Settings: Export FAIL', 'p13 FAIL', '1. high: in Settings: Export the button is missing'],
+    [{ piece: 'settings' }, { piece: 'settings: export', said: 'in Settings: Export the button is missing' }]],
+  ['a cell with a slight grade of its own, after the high one', ['p01 FAIL | HIGH: bad cut | medium: pale', 'p13 FAIL'], [{ piece: 'p01', said: 'bad cut' }]],
+  ['the same before it', ['p01 FAIL | low: pale | HIGH: bad cut', 'p13 FAIL'], [{ piece: 'p01', said: 'bad cut' }]],
+  ['the grades in cells after the defects', ['p01 FAIL | an invoice | pale | medium | bad cut | high', 'p13 FAIL'], [{ piece: 'p01', said: 'an invoice | bad cut' }]],
+  ['the grades in cells before the defects', ['p01 FAIL | medium | pale | high | bad cut', 'p13 FAIL'], [{ piece: 'p01', said: 'bad cut' }]],
+  ['the grades in brackets, after each defect', ['p01 FAIL | bad cut (high) | pale (medium)', 'p13 FAIL'], [{ piece: 'p01', said: 'bad cut (high)' }]],
+  ['a high defect that mentions a slight one in its own cell stays', ['p01 FAIL | bad cut. Also pale (medium) | high', 'p13 FAIL'], [{ piece: 'p01', said: 'bad cut. Also pale (medium)' }]],
+  ['the same defect in the list and on a row that says what the piece shows', ['p01 FAIL | an invoice | the total is cut | high', 'p13 FAIL', '1. high, p01: The total is cut.'], [{ piece: 'p01', said: 'an invoice | the total is cut' }]],
+  ['the same the other way round', ['p01 FAIL', 'p13 FAIL', '- p01 | an invoice | the total is cut | high', '- p01 | the total is cut | high'], [{ piece: 'p01', said: 'an invoice | the total is cut' }]],
+  ['a defect whose word is only part of another’s is another one', ['p01 FAIL', 'p13 FAIL', '1. high, p01: the shortcut is lost', '2. high, p01: cut'], [{ piece: 'p01', said: 'the shortcut is lost; cut' }]],
+  ['a name in the genitive is part of the words', ['p01 FAIL', 'p02 FAIL', 'p13 FAIL', "1. high: p01's total is cut: as in p02"], [{ piece: 'p01', said: "p01's total is cut: as in p02" }, { piece: 'p02' }]],
+  ['medium and low defects, and doubts, are not kept', ['p01 FAIL | pale | medium', 'p02 FAIL', 'p13 FAIL', '1. low, p02: a gap', 'Doubts', 'p02: perhaps cut (high)'], [{ piece: 'p01' }, { piece: 'p02' }]],
+  ['a piece that passed is not there, whatever is said of it', ['p01 PASS | pale | high', 'p13 FAIL'], []],
+]
+for (const [name, lines, failed] of KEPT) test(`kept of a tester set aside: ${name}`, () => expect(failedOf(...lines)).toEqual(failed))
+
+test('what is kept of a piece is cut short, from the cells before the defect first', () => {
+  const [kept] = failedOf(`p01 FAIL | ${'what it shows '.repeat(10)}| ${'the total is cut '.repeat(6)}| high`, 'p13 FAIL')
+  expect(kept?.said).toBe('the total is cut '.repeat(6).trim())
+  const [long] = failedOf(`p01 FAIL: ${'x'.repeat(500)}`, 'p13 FAIL')
+  expect(long?.said).toBe(`${'x'.repeat(159)}…`)
+  // What a second defect's row shows goes before any defect does.
+  const [two] = failedOf('p01 FAIL', 'p13 FAIL', '1. high, p01: no date', `- p01 | ${'what it shows '.repeat(10)}| the total is cut | high`)
+  expect(two?.said).toBe('no date; the total is cut')
 })
 
 test('the prompt names the brief, never the key, and asks for every piece only where there is a key', () => {
@@ -382,12 +441,46 @@ test('work changed after a pass at the last round is not tried again, and is not
 })
 
 test('a tester set aside gives its place to one more, in the same round; after that nobody is trusted', () => {
-  const second = answered(running(), { kind: 'untrusted', missed: ['p04'] }, made(4), 2000)
-  expect(second).toMatchObject({ kind: 'due', run: { round: 1, startedAt: 2000, isSecond: true } })
-  expect(answered(second.trial, { kind: 'untrusted', missed: ['p13'] }, made(4), 3000)).toEqual({ kind: 'settled', outcome: { kind: 'untrusted', missed: ['p13'] },
-    trial: { rounds: 0, outcome: { kind: 'untrusted', missed: ['p13'] }, changesAt: 4, sureAt: 4 } })
+  const second = answered(running(), setAside([fault('p04')]), made(4), 2000)
+  expect(second).toMatchObject({ kind: 'due', run: { round: 1, startedAt: 2000, isSecond: true, first: { missed: [fault('p04')], failed: [] } } })
+  const outcome: TrialOutcome = { kind: 'untrusted', missed: ['p13'], wrongOn: [[fault('p04')], [good('p13')]] }
+  expect(answered(second.trial, setAside([good('p13')]), made(4), 3000)).toEqual({ kind: 'settled', outcome, trial: { rounds: 0, outcome, changesAt: 4, sureAt: 4 } })
   // The next hand-in has its own two, and the round is still the first.
   expect(handedIn({ rounds: 0, outcome: { kind: 'untrusted', missed: ['p13'] }, changesAt: 4, sureAt: 4 }, made(5), 4000)).toMatchObject({ kind: 'due', run: { round: 1 } })
+})
+
+/** What comes of two testers set aside, one after the other. */
+const bothAside = (first: Judgement, second: Judgement): TrialOutcome => {
+  const step = answered(answered(running(), first, made(4), 2000).trial, second, made(4), 3000)
+  if (step.kind !== 'settled') throw new Error(step.kind)
+  return step.outcome
+}
+
+test('of the new pieces only those that both failed are kept, with the words of each, and two that say the same once', () => {
+  const first = setAside([fault('p04')], [{ piece: 'p01', said: 'the total is cut' }, { piece: 'p02', said: 'pale' }, { piece: 'p03' }, { piece: 'p05', said: 'no date' }])
+  const second = setAside([fault('p04')], [{ piece: 'p03' }, { piece: 'p01', said: 'no date' }, { piece: 'p06', said: 'pale' }, { piece: 'p05', said: 'no date' }])
+  expect(bothAside(first, second)).toEqual({ kind: 'untrusted', missed: ['p04'], wrongOn: [[fault('p04')], [fault('p04')]],
+    bothFailed: [{ piece: 'p01', said: ['the total is cut', 'no date'] }, { piece: 'p03' }, { piece: 'p05', said: ['no date'] }] })
+})
+
+test('two long names that begin the same are two pieces, and only what is shown of them is cut', () => {
+  const start = 'page '.repeat(40)
+  const [one, two] = [`${start}one`, `${start}two`]
+  expect(failedOf(`${one} FAIL`, 'p13 FAIL')).toEqual([{ piece: one }])
+  expect(bothAside(setAside([fault('p04')], [{ piece: one }]), setAside([fault('p04')], [{ piece: two }]))).not.toHaveProperty('bothFailed')
+  const line = linesAfter(untrustedOn([fault('p04')], [fault('p04')], [{ piece: one, said: ['pale'] }]))[1]
+  expect(line).toBe(`- ${start.slice(0, 159)}…: pale`)
+})
+
+test('of more pieces than the report shows only the names are kept', () => {
+  const failed = Array.from({ length: 12 }, (_, i) => ({ piece: `n${i + 1}`, said: 'pale' }))
+  const outcome = bothAside(setAside([fault('p04')], failed), setAside([fault('p04')], failed))
+  expect(outcome.kind === 'untrusted' && outcome.bothFailed?.map(({ said: words }) => words?.length)).toEqual([...Array.from({ length: 10 }, () => 1), undefined, undefined])
+})
+
+test('a second tester that an earlier version started has nothing of the first: the names alone are kept', () => {
+  const trial = running()
+  expect(answered({ ...trial, run: { ...trial.run!, isSecond: true } }, setAside([good('p13')]), made(4), 3000)).toMatchObject({ kind: 'settled', outcome: { kind: 'untrusted', missed: ['p13'] } })
 })
 
 test('no verdict takes no round', () => {
@@ -406,9 +499,9 @@ test('the end of a tester counts once, however many hand-ins waited for it', () 
 
 test('the end of a tester set aside does not count for the one that took its place in the same instant', () => {
   const trial = running({ rounds: 0 }, 1000)
-  const second = answered(trial, { kind: 'untrusted', missed: ['p04'] }, made(4), 1000).trial
+  const second = answered(trial, setAside([fault('p04')]), made(4), 1000).trial
   // Another hand-in that waited for the first one goes on to wait for the second.
-  expect(stepAfter(second, trial.run!, open => answered(open, FAILED, made(4), 1000))).toEqual({ kind: 'open', trial: second, run: { round: 1, startedAt: 1000, isSecond: true, changesAt: 4, sureAt: 4 } })
+  expect(stepAfter(second, trial.run!, open => answered(open, FAILED, made(4), 1000))).toEqual({ kind: 'open', trial: second, run: { round: 1, startedAt: 1000, isSecond: true, first: { missed: [fault('p04')], failed: [] }, changesAt: 4, sureAt: 4 } })
 })
 
 test('a report that went through with its tester still open is told as not tried, whatever came of the round before', () => {
@@ -548,11 +641,75 @@ test('the line under the report, for each outcome', () => {
   expect(reportLine({ kind: 'notPassed', round: 3, defects: 'D' }, EN)).toBe('Tester: NOT passed after 3 rounds. Open defects:\nD')
   expect(reportLine({ kind: 'disputed', round: 1, defects: 'D' }, EN)).toBe('Tester: disputed. The worker changed nothing after round 1, whose defects are:\nD')
   expect(reportLine({ kind: 'sentBack', round: 1, defects: 'D' }, EN)).toBe('Tester: NOT passed at round 1, and not tried again since. Open defects:\nD')
-  expect(reportLine({ kind: 'untrusted', missed: ['p04', 'p13'] }, EN)).toContain('not trusted')
   expect(reportLine({ kind: 'noVerdict', why: 'late' }, EN)).toBe('Tester: no verdict (it was not over in 15 minutes)')
   expect(reportLine({ kind: 'noVerdict', why: 'noLine', said: 'no server' }, EN)).toBe('Tester: no verdict (its answer has no verdict line)\nno server')
   expect(reportLine({ kind: 'noVerdict', why: 'notStarted', said: 'no such agent' }, EN)).toBe('Tester: no verdict (it was not started: no such agent)')
   expect(reportLine(undefined, EN)).toBe('Tester: no verdict (it was not started)')
+})
+
+const IT = TESTER_WORDS.it
+const untrustedOn = (first: KnownMiss[], second: KnownMiss[], bothFailed?: Extract<TrialOutcome, { kind: 'untrusted' }>['bothFailed']): TrialOutcome =>
+  ({ kind: 'untrusted', missed: second.map(({ piece }) => piece), wrongOn: [first, second], ...(bothFailed ? { bothFailed } : {}) })
+
+test('two testers wrong on the same known pieces: the line says which and how, and to look at them first', () => {
+  const outcome = untrustedOn([fault('p08'), good('p13'), good('p16')], [fault('p08'), good('p13'), good('p16'), good('p20')])
+  expect(reportLine(outcome, EN)).toBe('Tester: not trusted. Two in a row were wrong on the same known pieces: p13, p16 (good, failed); p08 (fault, passed). '
+    + 'Look at these first: is a good one still right today and made like the new ones, can the fault be seen at all?')
+  expect(reportLine(outcome, IT)).toBe('Tester: non affidabile. Due di fila hanno sbagliato sugli stessi pezzi noti: p13, p16 (buono, bocciato); p08 (guasto, passato). '
+    + 'Guarda prima questi: un pezzo buono è ancora giusto oggi e fatto come i nuovi, il guasto si può davvero vedere?')
+})
+
+test('the line asks only about what the known pieces missed were', () => {
+  expect(reportLine(untrustedOn([good('p13')], [good('p13')]), EN)).toBe('Tester: not trusted. Two in a row were wrong on the same known pieces: p13 (good, failed). '
+    + 'Look at these first: is a good one still right today and made like the new ones?')
+  expect(reportLine(untrustedOn([fault('p04')], [fault('p04')]), EN)).toBe('Tester: not trusted. Two in a row were wrong on the same known pieces: p04 (fault, passed). Look at these first: can the fault be seen at all?')
+})
+
+test('a known piece left out is told as such, by both or by one of them', () => {
+  const out = (miss: KnownMiss): KnownMiss => ({ ...miss, isLeftOut: true })
+  expect(reportLine(untrustedOn([out(good('p13'))], [out(good('p13'))]), EN)).toBe('Tester: not trusted. Two in a row were wrong on the same known pieces: p13 (good, left out). '
+    + 'Look at these first: does the test brief name the ones left out?')
+  const mixed = untrustedOn([out(fault('p04'))], [fault('p04')])
+  expect(reportLine(mixed, EN)).toContain(': p04 (fault, passed by one and left out by the other). Look at these first: can the fault be seen at all, does the test brief name the ones left out?')
+  expect(reportLine(mixed, IT)).toContain(': p04 (guasto, passato da uno e tralasciato dall\'altro). Guarda prima questi: il guasto si può davvero vedere, il documento di prova nomina quelli tralasciati?')
+})
+
+test('two testers wrong on different known pieces: both lists, and that the brief may not be clear', () => {
+  const outcome = untrustedOn([fault('p04')], [good('p13')])
+  expect(reportLine(outcome, EN)).toBe('Tester: not trusted. Two in a row were wrong on known pieces, none of them the same: the first on p04 (fault, passed), the second on p13 (good, failed). The test brief may not be clear')
+  expect(reportLine(outcome, IT)).toBe('Tester: non affidabile. Due di fila hanno sbagliato sui pezzi noti, nessuno in comune: il primo su p04 (guasto, passato), il secondo su p13 (buono, bocciato). Il documento di prova potrebbe non essere chiaro')
+})
+
+test('an outcome saved with the names alone reads as it did', () => {
+  expect(reportLine({ kind: 'untrusted', missed: ['p04', 'p13'] }, EN)).toBe('Tester: not trusted. Two in a row were wrong on known pieces (the last on p04, p13): the test brief is not clear')
+})
+
+const linesAfter = (outcome: TrialOutcome, words = EN): string[] => reportLine(outcome, words).split('\n').slice(1)
+
+test('the new pieces that both failed follow, a line each with the words of both, and one without words is named', () => {
+  const outcome = untrustedOn([fault('p04')], [fault('p04')], [{ piece: 'p01', said: ['the total is cut', 'no date'] }, { piece: 'p02', said: ['pale'] }, { piece: 'p03' }])
+  expect(linesAfter(outcome)).toEqual(['New pieces that both failed, not counted. Mend each, or tell the user with the testers\' grade; never lower it in silence:', '- p01: the total is cut / no date', '- p02: pale', '- p03'])
+  expect(linesAfter(outcome, IT)[0]).toBe('Pezzi nuovi bocciati da tutti e due, non contati. Ognuno va corretto, o riferito all\'utente con il voto dei tester; mai abbassato in silenzio:')
+  expect(linesAfter(untrustedOn([fault('p04')], [fault('p04')]))).toEqual([])
+  expect(linesAfter({ ...outcome, lostKeyLines: 1 }).at(-1)).toBe('Key of the test brief: 1 line was not understood and left out')
+})
+
+test('of the new pieces that both failed ten are told, and how many more there are', () => {
+  const failed = Array.from({ length: 12 }, (_, i) => ({ piece: `n${i + 1}` }))
+  expect(linesAfter(untrustedOn([fault('p04')], [fault('p04')], failed)).slice(-2)).toEqual(['- n10', 'and 2 more: n11, n12'])
+  expect(linesAfter(untrustedOn([fault('p04')], [fault('p04')], failed.slice(0, 10))).at(-1)).toBe('- n10')
+  expect(linesAfter(untrustedOn([fault('p04')], [fault('p04')], failed), IT).at(-1)).toBe('e altri 2: n11, n12')
+  expect(linesAfter(untrustedOn([fault('p04')], [fault('p04')], failed.slice(0, 11)), IT).at(-1)).toBe('e un altro: n11')
+  const many = Array.from({ length: 90 }, (_, i) => ({ piece: `n${i + 1}` }))
+  const last = linesAfter(untrustedOn([fault('p04')], [fault('p04')], many)).at(-1)
+  expect(last).toMatch(/^and 80 more: n11, n12, .*…$/)
+  expect(last).toHaveLength(200)
+})
+
+test('the words of each tester are cut on their own: a defect that one tells second is not lost beside the other’s', () => {
+  const aside = (words: string) => judged(said(`VERDICT: FAIL\np01 FAIL\np13 FAIL\n1. high, p01: ${words}`), keyFrom('p13 good'))
+  const first = 'a stain runs over the address and the date, and the stamp covers the name of the sender; the seal hangs off the page'
+  expect(linesAfter(bothAside(aside(first), aside('y'.repeat(500))))[1]).toBe(`- p01: ${first} / ${'y'.repeat(159)}…`)
 })
 
 test('a report that is a pause is told as not tried yet, with what the worker waits on', () => {
@@ -706,6 +863,30 @@ test('why there is no verdict is told without the name before it', () => {
   expect(whyNoVerdict({ trial: { rounds: 1, outcome: { kind: 'passed', round: 1 }, changesAt: 1 }, possibleChanges: 2 }, EN)).toBe('it passed, but the work may have changed since')
 })
 
+test('the card has the known pieces and how they were missed, without the new ones', () => {
+  const reasonOf = (outcome: TrialOutcome, words = EN) => whyNoVerdict({ trial: { rounds: 0, outcome } }, words)
+  const same = untrustedOn([good('p13'), fault('p04')], [good('p13'), fault('p04')], [{ piece: 'p01', said: ['pale'] }])
+  expect(reasonOf(same)).toBe('Two in a row were wrong on the same known pieces: p13 (good, failed); p04 (fault, passed)')
+  expect(reasonOf(same, IT)).toBe('Due di fila hanno sbagliato sugli stessi pezzi noti: p13 (buono, bocciato); p04 (guasto, passato)')
+  expect(reasonOf(untrustedOn([fault('p04')], [good('p13')]))).toBe('Two in a row were wrong on known pieces, none of them the same: the first on p04 (fault, passed), the second on p13 (good, failed)')
+})
+
+test('a tester set aside has a tag of its own, in the grey of no verdict', () => {
+  const untrusted: TrialOutcome = { kind: 'untrusted', missed: ['p04'] }
+  expect(testerResult(untrusted)).toEqual({ kind: 'untrusted' })
+  expect(trialTagOf({ trial: { rounds: 0, outcome: untrusted } })).toEqual({ tag: { kind: 'untrusted' }, round: 1 })
+  expect([TEST_TAG_WORDS.en, TEST_TAG_WORDS.it].map(({ tag, letter }) => [tag({ kind: 'untrusted' }), letter({ kind: 'untrusted' }, 2)]))
+    .toEqual([['not trusted', 'not trusted, round 2'], ['non affidabile', 'non affidabile, giro 2']])
+  expect(TEST_TAG_COLORS.untrusted).toBe(TEST_TAG_COLORS.noVerdict)
+})
+
+test('the first tester has it as soon as the second takes its place, and one that only ended has no verdict', () => {
+  expect(testerResultAfter(answered(running(), setAside([fault('p04')]), made(4), 2000))).toEqual({ kind: 'untrusted' })
+  expect(testerResultAfter(answered(running(), FAILED, made(4), 2000))).toEqual({ kind: 'defects' })
+  expect(testerResultAfter(notTried(running(), 'late'))).toEqual({ kind: 'noVerdict' })
+  expect(testerResultAfter(handedIn(undefined, made(4), 2000))).toEqual({ kind: 'noVerdict' })
+})
+
 test('the tag says when no tester started for the outcome: refused, or gone with none', () => {
   const second: Trial = { rounds: 0, run: { round: 1, startedAt: 0, isSecond: true } }
   const { trial } = notTried(second, 'notStarted', 'no such agent')
@@ -718,6 +899,7 @@ test('a closed row keeps the round of its decision, and why', () => {
   const closed = { testDecision: 'noVerdict', testStanding: { round: 2, why: 'it was not started: no such agent', isUnstarted: true } } as const
   expect(trialTagOf(closed)).toEqual({ tag: { kind: 'noVerdict' }, round: 2, isUnstarted: true })
   expect(whyNoVerdict(closed, EN)).toBe('it was not started: no such agent')
+  expect(trialTagOf({ ...closed, testDecision: 'untrusted' })).toEqual({ tag: { kind: 'untrusted' }, round: 2, isUnstarted: true })
   expect(trialTagOf({ testDecision: 'disputed' })).toEqual({ tag: { kind: 'disputed' } })
   expect(whyNoVerdict({ testDecision: 'noVerdict' }, EN)).toBeUndefined()
 })

@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.15.2] - 2027-01-01
+- A tester's high is mended or told to the user, never lowered in silence; known pieces are made like the new ones; testers run short scripts from standard input
+
+
 ## [2.15.1] - 2027-01-01
 - Tester rules: a known good must still be right today; when two testers fail the same one, look at it first
 

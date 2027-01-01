@@ -9338,7 +9338,26 @@ test('two in a row set aside: the report goes through saying that no tester coul
   const { handIn, delivered, testers } = await testedWorker($, on, KEYED_WORK)
   expect(await handIn(byTool, BLIND, BLIND)).toBeUndefined()
   expect(testers).toHaveLength(2)
-  expect(await delivered()).toBe('Report.\nTester: not trusted. Two in a row were wrong on known pieces (the last on p04): the test brief is not clear')
+  // Its one defect is on the piece that both failed.
+  expect(await delivered()).toBe('Report.\nTester: not trusted. Two in a row were wrong on the same known pieces: p04 (fault, passed). Look at these first: can the fault be seen at all?'
+    + '\nNew pieces that both failed, not counted. Mend each, or tell the user with the testers\' grade; never lower it in silence:\n- p02: the arm is wrung')
+})
+
+test('a tester set aside is told as not trusted, the first too while the second is at work, and the row left for another task keeps it', async ($, on) => {
+  const { state, clock, comes, says, testers } = await testedWorker($, on, KEYED_WORK)
+  state.seed(AGENTS, state.agents().map(a => ({ ...a, tokens: 10, steps: 1 })))
+  const held = byTool($)
+  await comes(() => testers.length === 1)
+  await says('tester-1', BLIND)
+  await comes(() => testers.length === 2)
+  const resultsOf = () => ['tester-1', 'tester-2'].map(id => byId(state.agents(), id)?.testResult?.kind)
+  expect(resultsOf()).toEqual(['untrusted', undefined])
+  await says('tester-2', BLIND)
+  await held
+  expect(resultsOf()).toEqual(['untrusted', 'untrusted'])
+  await clock.advance(1000)
+  await resume($, 'another task')
+  expect(state.past().filter(a => a.agentId === 'worker')).toMatchObject([{ testDecision: 'untrusted', testStanding: { round: 1, why: 'Two in a row were wrong on the same known pieces: p04 (fault, passed)' } }])
 })
 
 test('a key that cannot be read is not the same as none: no tester starts, and the line says why', async ($, on) => {

@@ -217,6 +217,7 @@ const RESULTS: [string, NonNullable<CircuitRun['testResult']>, TestTag, string, 
   ['passed', { kind: 'passed' }, { kind: 'passed' }, 'passed', '#4fd69c'],
   ['failed', { kind: 'defects', highCount: 2 }, { kind: 'defects', highCount: 2 }, '2 defects', '#ff8a7a'],
   ['gave no verdict', { kind: 'noVerdict' }, { kind: 'noVerdict' }, 'no verdict', '#b3b9c4'],
+  ['was set aside', { kind: 'untrusted' }, { kind: 'untrusted' }, 'not trusted', '#b3b9c4'],
 ]
 for (const [name, testResult, tag, word, color] of RESULTS) {
   test(`the tile, the developer's card and the tester's own agree on a tester that ${name}`, () => {
