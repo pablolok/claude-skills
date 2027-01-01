@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.15.1] - 2027-01-01
+- Tester rules: a known good must still be right today; when two testers fail the same one, look at it first
+
+
 ## [2.15.0] - 2026-12-30
 - One request holds for the session: each later piece of work opens its own flow, unasked, until the user says to stop; a yes to Codex holds only for the work it covers.
 

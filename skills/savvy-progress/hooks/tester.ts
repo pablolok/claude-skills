@@ -423,6 +423,8 @@ export const TEST_TAG_COLORS: Readonly<Record<TestTag['kind'], string>> = {
 export type TestTagWords = {
   tag: (result: TestTag) => string
   round: (round: number) => string
+  /** What one says to the other. */
+  message: (result: TestTag) => string
   letter: (result: TestTag, round: number) => string
 }
 
@@ -431,13 +433,15 @@ export const TEST_TAG_WORDS: Readonly<Record<'en' | 'it', TestTagWords>> = {
     tag: result => result.kind === 'defects' && result.highCount !== undefined ? `${result.highCount} ${result.highCount === 1 ? 'defect' : 'defects'}`
       : ({ trying: 'trying', defects: 'defects', passed: 'passed', disputed: 'disputed', noVerdict: 'no verdict' })[result.kind],
     round: round => `round ${round}`,
-    letter: (result, round) => `${result.kind === 'trying' ? 'to try' : TEST_TAG_WORDS.en.tag(result)}, ${TEST_TAG_WORDS.en.round(round)}`,
+    message: result => result.kind === 'trying' ? 'to try' : TEST_TAG_WORDS.en.tag(result),
+    letter: (result, round) => `${TEST_TAG_WORDS.en.message(result)}, ${TEST_TAG_WORDS.en.round(round)}`,
   },
   it: {
     tag: result => result.kind === 'defects' && result.highCount !== undefined ? `${result.highCount} ${result.highCount === 1 ? 'difetto' : 'difetti'}`
       : ({ trying: 'in prova', defects: 'difetti', passed: 'promosso', disputed: 'contestato', noVerdict: 'nessun esito' })[result.kind],
     round: round => `giro ${round}`,
-    letter: (result, round) => `${result.kind === 'trying' ? 'da provare' : TEST_TAG_WORDS.it.tag(result)}, ${TEST_TAG_WORDS.it.round(round)}`,
+    message: result => result.kind === 'trying' ? 'da provare' : TEST_TAG_WORDS.it.tag(result),
+    letter: (result, round) => `${TEST_TAG_WORDS.it.message(result)}, ${TEST_TAG_WORDS.it.round(round)}`,
   },
 }
 
@@ -521,10 +525,13 @@ export const stepAfter = (trial: Trial | undefined, run: TesterRun, step: (trial
 
 const DELIVERED: ReadonlySet<TrialOutcome['kind']> = new Set(['passed', 'notPassed', 'disputed'])
 
-/** What a further attempt at the same task keeps: the verdict its report went through with, which stands until the worker changes
- * something. A question to it is no new work. */
-export const trialKept = ({ outcome, changesAt, sureAt }: Trial): Trial | undefined =>
-  outcome && DELIVERED.has(outcome.kind) ? settledAs(NO_TRIAL, outcome, { changesAt, sureAt }).trial : undefined
+/** What a worker written to again about the same task keeps. After its report has gone through, the verdict it went through with,
+ * which stands until the worker changes something: a question to it is no new work. While it mends, the attempt goes on, and so do
+ * its rounds. */
+export const trialKept = ({ rounds, outcome, changesAt, sureAt }: Trial): Trial | undefined => {
+  const isMending = outcome?.kind === 'sentBack'
+  return outcome && (isMending || DELIVERED.has(outcome.kind)) ? settledAs(isMending ? { rounds } : NO_TRIAL, outcome, { changesAt, sureAt }).trial : undefined
+}
 
 /** What came of a trial, once its worker's report has gone through: with a tester still open, the wait for it broke. */
 export const outcomeToTell = (row: Tried): ToldOutcome | undefined => (row.trial?.run ? { kind: 'noVerdict', why: 'lost' } : standingOutcome(row))

@@ -20,14 +20,14 @@ request, never from the plan or the solution:
 - what the grades mean here, where it is not plain: high (wrong or impossible) alone fails; medium (right in substance,
   something slight off) passes and is listed.
 
-Nothing on what changed, why or by whom. The tester's own rules are in its definition.
+Nothing on what changed, why or by whom.
 
 ## Work judged by eye
 
-- **Known faults and goods, mixed in and not told**: two faults the user refused, one of them grave yet easy to miss, and
-  two results they accepted; what they refuse later joins them. The worker's brief gives their paths, and asks for a
-  script that mixes them with the new pieces under neutral names (`p01`, `p02`…) in one folder, and keeps the list of
-  which is which elsewhere.
+- **Known faults and goods, mixed in and not told**: two faults the user refused, one grave yet easy to miss, and two results
+  they accepted, still right today and like the new pieces; what they refuse later joins them. The worker's brief gives
+  their paths, and asks for a script that mixes them with the new pieces under neutral names (`p01`, `p02`…) in one
+  folder, and keeps the list of which is which elsewhere.
 - The script also writes the key, beside the test brief and with its name, ending in `.key`: one line for each known
   piece, `p04 fault` or `p13 good`. The test brief names the folder and its pieces, never the key.
 - **When something that existed was mended**, from the second round on, the brief also asks for before against after,
@@ -45,7 +45,7 @@ Nothing on what changed, why or by whom. The tester's own rules are in its defin
 | a piece fails that an earlier round passed, unchanged | testers differ on a doubtful piece: look at it yourself |
 | no verdict, with the reason | not tried as it is now: mend the reason (a shorter brief, the key) and start a tester yourself |
 | not tried yet: a command of the worker still runs | wait for its next report; a server, have it stopped first |
-| no tester could be trusted | the test brief is not clear: rewrite the givens and the grades, then try again |
+| no tester could be trusted | both failed one known good: look at it first. Else the test brief is unclear: rewrite the givens and the grades |
 
 A tester replaces your own checks of that task along the way. The diff review (section 5) stays yours, and so does the
 last look, at the same enlarged pictures: show the user the result with what is still wrong.

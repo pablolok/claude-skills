@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.49.0] - 2027-01-01
+- The tester hangs from its developer by a cord, letters between the two are seen on it, and both cards hold their conversation; the count of rounds goes on when a worker that is mending is written to
+
+
 ## [1.48.0] - 2026-12-31
 - The tester is a strip along its developer's chip, always with its word, and the whole of it opens the tester; the developer's card lists the rounds, the tester's card tells its result and what it found; no tester is amber any more.
 

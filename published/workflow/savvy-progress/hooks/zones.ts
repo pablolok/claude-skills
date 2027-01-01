@@ -14,39 +14,30 @@ export type Zone = ZonePress & { key: string; label: string; x: number; y: numbe
 /** What the button of the Gantt is called; the word is the same in every language. */
 export const GANTT_LABEL = 'Gantt'
 
-/** `above` is the space over it in its column. */
-export type GridCell = { above: number; w: number; h: number; zone: Zone }
-/** Zones of one width, one under the other. `before` is the space on its left. */
-export type GridColumn = { before: number; cells: GridCell[] }
+/** `before` is the space on its left, `above` the one over it in its row. */
+export type GridCell = { before: number; above: number; w: number; h: number; zone: Zone }
 /** `before` is the space between it and the row over it. */
-export type GridRow = { before: number; columns: GridColumn[] }
+export type GridRow = { before: number; cells: GridCell[] }
 
 type Placed = { zone: Zone; x: number; y: number; right: number; bottom: number }
 
-/** The zones as rows of columns, in whole pixels. Zones that share some height make one row, and those of a row between the
- * same two edges one column: a chip in two parts beside a whole one. No two may overlap. */
+/** The zones as rows of cells, in whole pixels. Zones that share some height make one row; no two may overlap. */
 export const gridOf = (zones: readonly Zone[]): GridRow[] => {
   // The edges are rounded, not the sizes, which would add up.
   const placed = zones.map((zone): Placed => ({ zone, x: Math.round(zone.x), y: Math.round(zone.y), right: Math.round(zone.x + zone.w), bottom: Math.round(zone.y + zone.h) }))
     .sort((a, b) => a.y - b.y)
-  const rows: { top: number; bottom: number; columns: Placed[][] }[] = []
+  const rows: { top: number; bottom: number; zones: Placed[] }[] = []
   for (const p of placed) {
     const row = rows.at(-1)
     if (row && p.y < row.bottom) {
-      const column = row.columns.find(([first]) => first?.x === p.x && first.right === p.right)
-      if (column) column.push(p)
-      else row.columns.push([p])
+      row.zones.push(p)
       row.bottom = Math.max(row.bottom, p.bottom)
-    } else rows.push({ top: p.y, bottom: p.bottom, columns: [[p]] })
+    } else rows.push({ top: p.y, bottom: p.bottom, zones: [p] })
   }
-  return rows.map(({ top, columns }, i) => {
-    let left = 0
+  return rows.map(({ top, zones: own }, i) => {
+    const across = own.sort((a, b) => a.x - b.x)
     return { before: top - (rows[i - 1]?.bottom ?? 0),
-      columns: columns.sort(([a], [b]) => (a?.x ?? 0) - (b?.x ?? 0)).map(column => {
-        const before = (column[0]?.x ?? 0) - left
-        left = column[0]?.right ?? left
-        return { before, cells: column.map(({ zone, x, y, right, bottom }, k) => ({ zone, above: y - (column[k - 1]?.bottom ?? top), w: right - x, h: bottom - y })) }
-      }) }
+      cells: across.map(({ zone, x, y, right, bottom }, k) => ({ zone, before: x - (across[k - 1]?.right ?? 0), above: y - top, w: right - x, h: bottom - y })) }
   })
 }
 

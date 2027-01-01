@@ -156,20 +156,23 @@ judge. A tester asked only what the pictures show (21 s, 60k tokens) found two t
 Chosen by the owner on 2026-12-30, on a drawing made with the panel's own graphics. A tester shown as a chip under "outside
 the plan" said nothing of whom it was testing, and one that had found defects read "delivered", in green.
 
-- **The tester is a strip in its developer's chip**, along the whole lower edge: its small figure, one word and the round.
-  `trying` (violet, the only one that pulses), `2 defects` (red; how many fail the work, or just `defects` when its answer does
-  not let them be counted), `passed` (green), `disputed` (red), `no verdict` (grey). One strip a task, that of the last round. A chip
-  with one is taller by it. A press on the strip opens the tester, on the rest of the chip its developer. A tester has no chip of
-  its own, running or ended.
-  First a tag on the chip's edge, which looked for room among the wires: in a real flow it lost its word, answered a press in seven
-  pixels only, and its amber read as a worker at work (the owner, 2026-12-31). No tester is amber since.
-- **In the developer's card** a section with a row a round: the word, how long it took, a press that opens that tester, and why there
-  is no verdict. **In the tester's card** its result in place of "delivered", whose work it tries, and what it found, eight at most.
-  Back returns the way one came.
+- **The tester hangs from its developer**: a tile of its own under the chip, joined by a cord, with its figure, one word and the
+  round. `trying` (violet, the only one that moves), `2 defects` (red; how many fail the work, or just `defects` when its answer
+  does not let them be counted), `passed` (green), `disputed` (red), `no verdict` (grey). One tile a task, that of the last round.
+  The layout makes the room: a row with a tester is taller, and the wires of its chip go down beside the tile. Under a delivered chip
+  the tile is lower and on one line. A press on the tile or the cord opens the tester, on the chip its developer.
+  Two shapes were tried before: a tag that looked for room among the wires (in a real flow it lost its word, answered a press in seven
+  pixels only, and its amber read as a worker at work: no tester is amber since) and a strip inside the chip (savvy-progress 1.48.0; the
+  owner did not understand it). The tile is the owner's choice of 2026-12-31.
+- **One sees them talk**: a letter goes down the cord with the work to try and up with the answer, slow enough to be read, with its
+  words beside it; while the tester is at work the cord runs.
+- **The conversation is in both cards**: a bubble each, round by round, the last three: the developer hands in, the tester answers with
+  its word, how long it took and what it found, or why there is no verdict; the developer may dispute it. It is what was said: a pass
+  stays a pass there when the work changed later. A bubble of a tester opens its card. Back returns the way one came. Only facts the
+  panel already keeps, nothing for a model to read or write.
 - **Their letters are in the messages**: `A → Tester: to try, round 1`, `Tester → A: 2 defects, round 1`, `Tester → A:
-  passed, round 2`, in the tag's colours, by time among the orchestrator's; the list stays four long. In the animated board
-  a letter travels between the figure in the chip and the strip, as the orchestrator's do.
-- **It has a look of its own**: violet, a visor and a lens, in the list, in the tag and on its card, whatever the theme.
+  passed, round 2`, in the tile's colours, by time among the orchestrator's; the list stays four long.
+- **It has a look of its own**: violet, a visor and a lens, in the list, in the tile and on its card, whatever the theme.
 - **In the list** its row follows its developer's.
 - With no tester in the flow every drawing stays as it was, byte for byte.
 
@@ -179,7 +182,7 @@ the plan" said nothing of whom it was testing, and one that had found defects re
 |---|---|---|
 | **P1** Check | ✅ — shipped in savvy-progress 1.35.0 and savvy-flow 2.6.0; proven in a command-line session, proven on 2026-12-30 | section 2, and the defect of section 1 |
 | **P2** Tester | 🔎 — built and reviewed on 2026-12-30; the whole round (failed, mended, passed) seen live on both roads in command-line sessions; to see in the real panel | section 3 |
-| **P3** The tester beside its developer, and their letters | 🔎 — built and looked at in pictures on 2026-12-30; seen by the owner in a real flow on 2026-12-31, who could hardly read or press it; made again as a strip the same day, with the two cards, to see in the real panel | section 4 |
+| **P3** The tester beside its developer, and their letters | 🔎 — built and looked at in pictures on 2026-12-30; seen by the owner in a real flow on 2026-12-31, who could hardly read or press it; made again the same day, as a strip and then, on their choice, as a tile that hangs from the chip, with letters and a conversation; to see in the real panel | section 4 |
 | **P4** Trial | ⏳ — the first real job, on 2026-12-30 ([[BKLG-016]]): two real defects with every test green, both mended before the hand-in, none false; an independent review after it still found eight points, five worth a mend. The second, on 2026-12-31, by another session on work judged by eye: 95 s and about 100k tokens, passed at round 1, the five known pieces right, no false alarm that cost a round, by that session's account. Its slight defects never reached the orchestrator: the answer gave each grade in the last cell of its piece's row (`p01 PASS \| what is seen \| defect \| medium`), and the panel read a grade only at the start of a line. Mended the same day: grades are read on the rows too, and a line whose grade cannot be read, or a high beside a piece that passed, is quoted | one real job done with the tester, measured against the previous one |
 
 **The trial decides.** The tester stays only if, together: the Claude cost per accepted task is not higher; it found at

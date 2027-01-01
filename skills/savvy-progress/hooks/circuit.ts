@@ -9,14 +9,14 @@ import { currentOf, inOrder } from './run-order'
 import type { RunState } from './run-order'
 import { fitting, FOLD_SECONDS, FOLD_STILL_CSS, foldingOf, foldMarkup, LINE_H, lineMarkup, lineZone, NO_LINES, openingsOf, OUTSIDE } from './round-lines'
 import type { FlowLines } from './round-lines'
-import { BOARD_COLOR as COLOR, cut, joinPixels, num, rect, SOURCE_LIMIT, text as write, widthOf } from './sketch'
+import { BOARD_COLOR as COLOR, cut, envelope, joinPixels, num, rect, SOURCE_LIMIT, text as write, widthOf } from './sketch'
 import type { TextLook } from './sketch'
 import { TESTER_FIGURE } from './sprite'
-import { resultOf, roundOf, standingTest, testersOf, testsIn } from './test-rounds'
+import { isJudged, resultOf, roundOf, standingTest, testersOf, testsIn } from './test-rounds'
 import { TEST_TAG_COLORS, TEST_TAG_WORDS, TESTER_WORDS } from './tester'
 import type { TestTag, TestTagWords, TrialTag } from './tester'
-import { STRIP_FIGURE_ID, STRIP_H, STRIP_PULSE_CSS, STRIP_PULSE_STILL_CSS, stripFigureAt, stripMarkup, stripPulse } from './tester-strip'
-import type { Strip, StripTag } from './tester-strip'
+import { CORD_CSS, CORD_STILL_CSS, cordLetter, hangOf, LETTER_SECONDS, tilesMarkup, tileUnder, tileZone, tryingMarkup } from './tester-tile'
+import type { CordLetter, Tile, TileTag } from './tester-tile'
 import { FONT } from './text'
 import { GANTT_LABEL } from './zones'
 import type { Zone } from './zones'
@@ -122,7 +122,7 @@ export type Chip = Face & {
   isSeated: boolean
   /** Outside the plan. */
   isOutside: boolean
-  tester?: StripTag
+  tester?: TileTag
   /** The key of the line it is under; none in a flow with no rounds. */
   line?: string
 }
@@ -130,7 +130,7 @@ export type Chip = Face & {
 type TestLetter = { tester: string; color: string }
 export type Mail = { worker: string; isReply: boolean; text: string; test?: TestLetter }
 export type Trip = { kind: 'letter' | 'walk'; worker: string; from: string | null; to: string | null; at: number; state?: 'done' | 'failed';
-  test?: { isReply: boolean; color: string } }
+  test?: CordLetter }
 /** `workers` and `reuses` are the flow's own; `tally` is what its rounds make the orchestrator say. */
 export type Board = { chips: Chip[]; mail: Mail[]; trips: Trip[]; workers: number; reuses: number; words: CircuitWords } & FlowLines
 
@@ -159,12 +159,12 @@ const dependencies = (tasks: CircuitTask[]): number[][] => {
   return kept
 }
 
-const stripTag = (run: CircuitRun, testers: readonly CircuitRun[], words: TestTagWords): StripTag | undefined => {
+const tileTag = (run: CircuitRun, testers: readonly CircuitRun[], words: TestTagWords): TileTag | undefined => {
   const standing = standingTest(run, testers)
   if (!standing) return undefined
   const { tag, round, tester } = standing
   return { ...(tester ? { worker: tester.worker } : {}), label: words.tag(tag), color: TEST_TAG_COLORS[tag.kind],
-    ...(round === undefined ? {} : { round: words.round(round) }), ...(tag.kind === 'trying' ? { isTrying: true } : {}) }
+    ...(round === undefined ? {} : { round: words.round(round) }), ...(tag.kind === 'trying' && tester && tester.endedAt === undefined ? { isTrying: true } : {}) }
 }
 
 /** `flow` holds the lines the chips are under, made of these same tasks and runs: a row is told by what it is, not by its title. */
@@ -188,7 +188,7 @@ export const boardOf = (tasks: CircuitTask[], runs: CircuitRun[], words: Circuit
     shownOn.set(r, id)
     const isSeated = r.isLive && !seated.has(r.worker)
     if (isSeated) seated.add(r.worker)
-    const tester = stripTag(r, testersOf(r, tests), testWords)
+    const tester = tileTag(r, testersOf(r, tests), testWords)
     return { id, ...rest, tag: r.tag, color: r.color, model: r.model, figure: r.figure, title: r.title, state: r.state, note: r.note, ...(r.isStill ? { isStill: true } : {}), count: r.count,
       progress: r.progress, round: Math.max(r.round, own.length), worker: letter(r), workerId: r.worker, isSeated,
       ...(tester ? { tester } : {}) }
@@ -251,14 +251,13 @@ export const boardOf = (tasks: CircuitTask[], runs: CircuitRun[], words: Circuit
     const worker = letter(developer)
     for (const [i, tester] of attempts.entries()) {
       const round = roundOf(developer, attempts, i)
-      const send = (at: number, tag: TestTag, isReply: boolean): void => {
+      const send = (at: number, tag: TestTag, isReply: boolean, isSeen = true): void => {
         const color = TEST_TAG_COLORS[tag.kind]
         mail.push({ at, worker, isReply, text: testWords.letter(tag, round), test: { tester: TESTER_WORDS.en.tester, color } })
-        trips.push({ kind: 'letter', worker, from: id, to: id, at, test: { isReply, color } })
+        if (isSeen) trips.push({ kind: 'letter', worker, from: id, to: id, at, test: { isReply, color, label: testWords.message(tag) } })
       }
       send(tester.startedAt, { kind: 'trying' }, false)
-      if (tester.endedAt === undefined) continue
-      send(tester.endedAt, resultOf(developer, attempts, i) ?? { kind: 'noVerdict' }, true)
+      if (tester.endedAt !== undefined) send(tester.endedAt, resultOf(developer, attempts, i) ?? { kind: 'noVerdict' }, true, isJudged(tester, developer, attempts))
     }
   }
   mail.sort((a, b) => a.at - b.at || Number(b.isReply) - Number(a.isReply))
@@ -279,8 +278,8 @@ type Point = readonly [number, number]
 type LinePlace = { y: number; isOpen: boolean }
 export type Layout = {
   boxes: Map<string, Box>
-  /** The strips of the testers, by the chip each is in. */
-  strips: Map<string, Strip>
+  /** The tiles of the testers, by the chip each hangs from. */
+  tiles: Map<string, Tile>
   /** `halo` is the width of the dark edge that cuts what a wire crosses, 0 where the wires are too close for one. */
   wires: { from: string; to: string; points: Point[]; halo: number }[]
   /** Where the orchestrator's line leaves the gutter above each row. */
@@ -317,6 +316,8 @@ const WIRE_BUSY = 3.5
 const LEAD_TOP = 8
 const BUS_X = 10
 const BUS_GUTTER = 7
+// How far from its left edge that line reaches a chip.
+const BUS_IN = 16
 const FOLD_H = 22
 const LABEL_H = 20
 // A line has this much over it, and a bit more under a row of chips.
@@ -339,7 +340,7 @@ const lineWidth = (W: number): number => W - LEFT - RIGHT
 const busToLine = ({ y }: LinePlace): [Point, Point] => [[BUS_X, y + LINE_H / 2], [LEFT, y + LINE_H / 2]]
 
 const busTo = (layout: Layout, b: Box): [Point, Point, Point] => {
-  const x = b.x + 16
+  const x = b.x + BUS_IN
   const y = (layout.gutters[b.row] ?? 0) + BUS_GUTTER
   return [[BUS_X, y], [x, y], [x, b.y]]
 }
@@ -458,7 +459,7 @@ export const layoutOf = (board: Board, W: number, isFolded: boolean, open: Reado
   const spacingOf = (c: number): number => Math.min(LANE, TRACKS_W / Math.max(1, ...placed.filter(p => p.col === c).map(p => p.track)))
 
   const boxes = new Map<string, Box>()
-  const strips = new Map<string, Strip>()
+  const tiles = new Map<string, Tile>()
   const gutters: number[] = []
   const labels: number[] = []
   const folds: Layout['folds'] = []
@@ -471,10 +472,11 @@ export const layoutOf = (board: Board, W: number, isFolded: boolean, open: Reado
     const h = isSlim ? SLIM_H : isLong ? LONG_H : OPEN_H
     for (const c of row) {
       const x = LEFT + (col.get(c.id) ?? 0) * (w + GAP)
-      boxes.set(c.id, { x, y, w, h: h + (c.tester ? STRIP_H : 0), row: i, col: col.get(c.id) ?? 0, isSlim })
-      if (c.tester) strips.set(c.id, { ...c.tester, x, y: y + h, w, h: STRIP_H })
+      const box = { x, y, w, h, row: i, col: col.get(c.id) ?? 0, isSlim }
+      boxes.set(c.id, box)
+      if (c.tester) tiles.set(c.id, tileUnder(box, c.tester))
     }
-    y += h + (row.some(c => c.tester) ? STRIP_H : 0)
+    y += h + (row.some(c => c.tester) ? hangOf(isSlim) : 0)
   }
   for (const [i, band] of bands.entries()) {
     if (band.kind === 'line') {
@@ -500,8 +502,11 @@ export const layoutOf = (board: Board, W: number, isFolded: boolean, open: Reado
   const laneY = (gutter: number, source: string): number => (gutters[gutter] ?? 0) + 14 + (lanes[gutter]?.get(source) ?? 0) * LANE
   const wires = links.map(({ from, to, i, of }) => {
     const [p, q] = [boxes.get(from)!, boxes.get(to)!]
+    const tile = tiles.get(from)
+    // All the wires of a chip leave as one: beside its tile, half way to where the orchestrator's line goes down to the chip below.
+    const x0 = tile ? (p.x + BUS_IN + tile.x) / 2 : p.x + p.w * .55
     // Up to six ends stand a tenth of the chip apart; more share its right side, clear of where the wires above leave.
-    const [x0, x1] = [p.x + p.w * .55, q.x + q.w * (of > 6 ? .6 + i * .35 / (of - 1) : .4 + i * .1)]
+    const x1 = q.x + q.w * (of > 6 ? .6 + i * .35 / (of - 1) : .4 + i * .1)
     const y0 = laneY(p.row + 1, from)
     const start: Point[] = [[x0, p.y + p.h], [x0, y0]]
     const way = tracks.get(trackKey(from, to))
@@ -513,7 +518,7 @@ export const layoutOf = (board: Board, W: number, isFolded: boolean, open: Reado
     return { from, to, halo, points: [...start, [gap, y0], [gap, y1], [x1, y1], [x1, q.y]] as Point[] }
   })
   const height = y + 12
-  return { boxes, strips, wires, gutters, labels, folds, folded: folds.reduce((sum, f) => sum + f.count, 0), lines, homes, isLong, height }
+  return { boxes, tiles, wires, gutters, labels, folds, folded: folds.reduce((sum, f) => sum + f.count, 0), lines, homes, isLong, height }
 }
 
 // ---------------------------------------------------------------------------
@@ -574,8 +579,14 @@ const movingAt = (board: Board, at: number, since: number): Moves => {
   const fold = folding && folding.at > since ? folding : undefined
   const newest = trips.reduce((last, t) => Math.max(last, t.at), fold?.at ?? 0)
   if (at - newest >= TRIPS_KEPT_MS) return NO_MOVES
-  const moving = trips.map(trip => ({ trip, seconds: (newest - trip.at) / SECOND_MS }))
-    .filter(({ trip, seconds }) => seconds < (isBirth(trip) ? HATCH_SECONDS : MOVE_SECONDS))
+  // One letter at a time on a cord, by time. The rows are oldest first: an answer is before what is sent to the next at that moment.
+  const [starts, cordFreeAt] = [new Map<Trip, number>(), new Map<string | null, number>()]
+  for (const trip of trips.filter(t => t.test).sort((a, b) => a.at - b.at)) {
+    starts.set(trip, Math.max(trip.at, cordFreeAt.get(trip.to) ?? 0))
+    cordFreeAt.set(trip.to, (starts.get(trip) ?? 0) + LETTER_SECONDS * SECOND_MS)
+  }
+  const moving = trips.map(trip => ({ trip, seconds: (newest - (starts.get(trip) ?? trip.at)) / SECOND_MS }))
+    .filter(({ trip, seconds }) => seconds < (isBirth(trip) ? HATCH_SECONDS : trip.test ? LETTER_SECONDS : MOVE_SECONDS))
   const seats = new Map(board.chips.filter(c => c.isSeated).map(c => [c.worker, c.id]))
   // Keep one walker when a worker is sent again before it lands.
   const walks = new Map<string, Trip>()
@@ -598,13 +609,6 @@ const wayTo = (layout: Layout, id: string): Point[] | undefined => {
 const tripWay = (trip: Trip, layout: Layout, W: number): Point[] => {
   const lead: Point = [BUS_X, LEAD_TOP + leadHeight(W)]
   if (trip.kind === 'letter') {
-    if (trip.test && trip.to !== null) {
-      const box = layout.boxes.get(trip.to)
-      const strip = layout.strips.get(trip.to)
-      if (!box || !strip) return []
-      const way: Point[] = [shellPoint(layout, box), stripFigureAt(strip)]
-      return trip.test.isReply ? way.reverse() : way
-    }
     const way = wayTo(layout, trip.to ?? trip.from ?? '')
     if (!way) return []
     return trip.to === null ? [lead, ...way].reverse() : [lead, ...way]
@@ -652,10 +656,6 @@ const tripFrames = (name: string, corners: Corner[], end: Corner, trip: Trip): s
   })
   return `@keyframes ${name}{${frames.join('')}}`
 }
-
-const envelope = (color: string): string =>
-  rect(-9, -6, 18, 12, COLOR.strong, ` rx="2" stroke="${color}" style="filter:drop-shadow(0 0 3px ${color})"`)
-  + `<path d="M-9-5 0 1 9-5" fill="none" stroke="${COLOR.ink}"/>`
 
 const DOT_DASH = 6
 const DOT_GAP = 18
@@ -722,8 +722,6 @@ const drawBoard = (board: Board, W: number, look: CircuitLook, layout: Layout): 
       if (!isPlanned) g += rect(SIDE_X, 60 + down, room, 5, COLOR.track, ' rx="2"') + (c.progress ? rect(SIDE_X, 60 + down, room * c.progress, 5, tone, ' rx="2"') : '')
       g += text(SIDE_X, 82 + down, cut(c.model, room), { fill: model })
     }
-    const strip = layout.strips.get(c.id)
-    if (strip) g += stripMarkup(strip, strip.y - b.y)
     return `<g class="chip" data-w="${num(b.w)}" transform="translate(${num(b.x)},${num(b.y)})">${g}<!--chip--></g>`
   }
 
@@ -767,6 +765,7 @@ const drawBoard = (board: Board, W: number, look: CircuitLook, layout: Layout): 
     const b = layout.boxes.get(c.id)
     if (b) body += chip(c, b)
   }
+  body += tilesMarkup([...layout.tiles.values()], () => joinPixels(look.figure(TESTER_FIGURE, false)))
   if (board.mail.length) {
     body += rect(0, mailY, W, height - mailY, '#0a0e14') + text(12, mailY + 18, words.messages, { fill: COLOR.strong, isBold: true })
     const mailStart = (from: string, to: string): number => 12 + widthOf(`${from} → ${to}`, BOLD) + 10
@@ -780,8 +779,7 @@ const drawBoard = (board: Board, W: number, look: CircuitLook, layout: Layout): 
       body += text(12, y, route, { fill: m.test?.color ?? (m.isReply ? COLOR.pin : COLOR.model), isBold: true }) + text(x, y, cut(m.text, W - x - 10))
     })
   }
-  const stripFigure = layout.strips.size ? `<g id="${STRIP_FIGURE_ID}">${joinPixels(look.figure(TESTER_FIGURE, false))}</g>` : ''
-  return svgOf(W, height, `<defs><clipPath id="sv-board"><rect width="${W}" height="${num(height)}" rx="8"/></clipPath>${stripFigure}</defs><g clip-path="url(#sv-board)">`
+  return svgOf(W, height, `<defs><clipPath id="sv-board"><rect width="${W}" height="${num(height)}" rx="8"/></clipPath></defs><g clip-path="url(#sv-board)">`
     + `${rect(0, 0, W, height, COLOR.board)}<g fill="none" stroke-linejoin="round"><path d="${dots}" stroke="${COLOR.dot}" stroke-width="2"/><path d="${bus}" stroke="${COLOR.bus}" stroke-width="1.500"/>${wires}</g>${body}</g>`)
 }
 
@@ -833,21 +831,26 @@ const drawActors = (board: Board, W: number, look: CircuitLook, layout: Layout, 
     css += drawn.css
     still += FOLD_STILL_CSS
   }
-  let travelling = ''
+  let [travelling, letters] = ['', '']
   let hasShell = false
   const away = new Set<string>()
   for (const [i, { trip, seconds }] of trips.entries()) {
+    const delay = `${Number((-seconds).toFixed(3)) || 0}s`
+    if (trip.test) {
+      const tile = layout.tiles.get(trip.to ?? '')
+      if (tile) letters += cordLetter(tile, trip.test, delay, W)
+      continue
+    }
     const corners = cornersOf(tripWay(trip, layout, W))
     const end = corners.at(-1)
     if (!end?.distance) continue
     const name = `sv-t${i}`
     // The animation's transform belongs one group inside the position at rest.
-    const delay = `${Number((-seconds).toFixed(3)) || 0}s`
     const travels = (body: string, { duration = MOVE_SECONDS, fill = 'both', cls = 'sv-trip', more = '', style = '' } = {}): string =>
       `<g class="${cls}"${more} style="animation:${name} ${duration}s linear ${delay} ${fill}${style}">${body}</g>`
     if (trip.kind === 'letter') {
       // It is gone once it is delivered: no fill after the end.
-      travelling += placed(end.point, travels(envelope(trip.test?.color ?? (trip.state ? COLOR[trip.state] : COLOR.badge)), { fill: 'backwards', more: ' opacity="0"' }))
+      travelling += placed(end.point, travels(envelope(trip.state ? COLOR[trip.state] : COLOR.badge), { fill: 'backwards', more: ' opacity="0"' }))
     } else {
       const b = trip.to === null ? undefined : layout.boxes.get(trip.to)
       const c = trip.to === null ? undefined : byId.get(trip.to)
@@ -866,10 +869,10 @@ const drawActors = (board: Board, W: number, look: CircuitLook, layout: Layout, 
   if (travelling) still = `.sv-trip{animation:none!important}${hasShell ? SHELL_STILL_CSS : ''}${still}`
   if (hasShell) css += SHELL_CSS
 
-  const pulses = [...layout.strips.values()].filter(strip => strip.isTrying).map(stripPulse).join('')
-  if (pulses) {
-    css += STRIP_PULSE_CSS
-    still += STRIP_PULSE_STILL_CSS
+  const trying = tryingMarkup([...layout.tiles.values()], () => figure(TESTER_FIGURE, false, 0, 0, 1))
+  if (trying || letters) {
+    css += CORD_CSS
+    still += CORD_STILL_CSS
   }
 
   const lead = figure('other', board.chips.some(isOpen), 14, LEAD_TOP + (leadHeight(W) - 34) / 2, 1.2)
@@ -878,22 +881,19 @@ const drawActors = (board: Board, W: number, look: CircuitLook, layout: Layout, 
     return b && c.isSeated && !away.has(c.id) ? placed([b.x, b.y], worker(c, b)) : ''
   }).join('')
   const motionCss = css ? `<style>${css}@media (prefers-reduced-motion: reduce){${still}}</style>` : ''
-  return svgOf(W, boardHeight(board, layout), `${look.css}${motionCss}<defs>${[...defs.values()].join('')}</defs>${dots}${folding}${lead}${seated}${pulses}${travelling}`)
+  return svgOf(W, boardHeight(board, layout), `${look.css}${motionCss}<defs>${[...defs.values()].join('')}</defs>${dots}${folding}${lead}${seated}${trying}${travelling}${letters}`)
 }
 
-// The orchestrator opens the Gantt, each chip somebody took the card of its worker, the strip in it that of its tester, each line
+// The orchestrator opens the Gantt, each chip somebody took the card of its worker, what hangs from it that of its tester, each line
 // what is under it.
 const zonesOf = (board: Board, W: number, layout: Layout, words: CircuitWords): Zone[] => [
   { key: 'lead', opens: 'gantt', label: `${words.lead}: ${GANTT_LABEL}`, x: 4, y: LEAD_TOP, w: W - 8, h: leadHeight(W) },
   ...board.chips.flatMap((c): Zone[] => {
     const b = layout.boxes.get(c.id)
     if (!b || c.workerId === undefined) return []
-    const chip = { key: c.id, opens: 'worker', worker: c.workerId, label: `${c.worker}: ${c.title}`, x: b.x, y: b.y, w: b.w } as const
-    const strip = layout.strips.get(c.id)
-    // With no tester to open, a press on the strip still opens the chip's worker.
-    if (strip?.worker === undefined) return [{ ...chip, h: b.h }]
-    const { worker, label, x, y, w, h } = strip
-    return [{ ...chip, h: b.h - h }, { key: `tester:${c.id}`, opens: 'worker', worker, label: `${TESTER_WORDS.en.tester}: ${label}`, x, y, w, h }]
+    const chip: Zone = { key: c.id, opens: 'worker', worker: c.workerId, label: `${c.worker}: ${c.title}`, x: b.x, y: b.y, w: b.w, h: b.h }
+    const tile = layout.tiles.get(c.id)
+    return tile ? [chip, tileZone(tile, chip)] : [chip]
   }),
   ...board.lines.flatMap((line): Zone[] => {
     const place = layout.lines.get(line.key)

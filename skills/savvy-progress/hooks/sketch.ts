@@ -63,6 +63,11 @@ export const popupFrame = ({ x, y, w, h }: PopupBox, at: number, tone: string): 
     + `V${num(bottom - POPUP_CORNER)}${corner(-POPUP_CORNER, POPUP_CORNER)}H${x + POPUP_CORNER}${corner(-POPUP_CORNER, -POPUP_CORNER)}V${num(y + POPUP_CORNER)}${corner(POPUP_CORNER, -POPUP_CORNER)}z" fill="${COLOR.panel}" stroke="${tone}" stroke-width="1.300"/>`
 }
 
+/** A letter of the circuit, around its middle. */
+export const envelope = (color: string): string =>
+  rect(-9, -6, 18, 12, BOARD_COLOR.strong, ` rx="2" stroke="${color}" style="filter:drop-shadow(0 0 3px ${color})"`)
+  + `<path d="M-9-5 0 1 9-5" fill="none" stroke="${BOARD_COLOR.ink}"/>`
+
 /** The dashed box of what has not happened yet. */
 export const dashedBar = (x: number, y: number, w: number, h: number, color: string): string =>
   rect(x, y, w, h, color, ` rx="3" fill-opacity=".16" stroke="${xml(color)}" stroke-dasharray="4 3"`)

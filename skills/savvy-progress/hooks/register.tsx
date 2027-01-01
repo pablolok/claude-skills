@@ -4588,15 +4588,13 @@ export const register: Register = (on, options) => {
               {gridOf(board.zones).flatMap((row, i) => [
                 ...(row.before ? [spacer(`above-${i}`, 1, row.before)] : []),
                 <Box key={`row-${i}`} flexDirection="row" alignItems="flex-start" gap={0} flexShrink={0}>
-                  {row.columns.flatMap(({ before: left, cells }, k) => [
-                    ...(left ? [spacer(`before-${k}`, left, 1)] : []),
-                    <Box key={`column-${k}`} flexDirection="column" gap={0} flexShrink={0}>
-                      {cells.flatMap(({ zone, ...cell }) => [
-                        ...(cell.above > 0 ? [spacer(`over-${zone.key}`, cell.w, cell.above)] : []),
-                        <Button key={`open-${zone.key}`} plain label={zone.label} onPress={() => press(zone, here)}>
-                          {spacer(`zone-${zone.key}`, cell.w, cell.h)}
-                        </Button>,
-                      ])}
+                  {row.cells.flatMap(({ zone, ...cell }) => [
+                    ...(cell.before ? [spacer(`before-${zone.key}`, cell.before, 1)] : []),
+                    <Box key={`cell-${zone.key}`} flexDirection="column" gap={0} flexShrink={0}>
+                      {cell.above > 0 && spacer(`over-${zone.key}`, cell.w, cell.above)}
+                      <Button key={`open-${zone.key}`} plain label={zone.label} onPress={() => press(zone, here)}>
+                        {spacer(`zone-${zone.key}`, cell.w, cell.h)}
+                      </Button>
                     </Box>,
                   ])}
                 </Box>,

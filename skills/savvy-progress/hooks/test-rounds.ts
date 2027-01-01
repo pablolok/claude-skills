@@ -7,7 +7,9 @@ import type { TestTag } from './tester'
 /** The testers of each run whose work was tried, oldest first. */
 export type Tests = ReadonlyMap<CircuitRun, readonly CircuitRun[]>
 /** `tester`: the one whose card can be opened; none when none started, or its row is gone. */
-export type TestRound = { round?: number; tag: TestTag; tester?: CircuitRun }
+type Standing = { round?: number; tag: TestTag; tester?: CircuitRun }
+/** What a tester said in a round, and `why` there is no verdict on the work. `isDisputed`: its worker holds that the defects are not real. */
+export type TestRound = Standing & { why?: string; isDisputed?: true }
 
 /** A tester goes with the run of its worker that was under way when it started. */
 export const testsIn = (runs: readonly CircuitRun[]): Tests => {
@@ -50,7 +52,7 @@ export const resultOf = (developer: CircuitRun, testers: readonly CircuitRun[], 
 const tagOf = (tester: CircuitRun): TestTag => tester.testResult ?? { kind: isOpen(tester) ? 'trying' : 'noVerdict' }
 
 /** What holds of the task's trial now. */
-export const standingTest = (developer: CircuitRun, testers: readonly CircuitRun[]): TestRound | undefined => {
+export const standingTest = (developer: CircuitRun, testers: readonly CircuitRun[]): Standing | undefined => {
   const held = developer.trialTag
   const last = testers.at(-1)
   const tag = held?.tag ?? (last && tagOf(last))
@@ -63,7 +65,14 @@ export const standingTest = (developer: CircuitRun, testers: readonly CircuitRun
   return { tag, ...(round === undefined ? {} : { round }), ...(tester ? { tester } : {}) }
 }
 
-/** One for each round, oldest first: where two testers had the same one, the later. The last is as `standingTest` has it. */
+/** Whether it is known what came of a tester, or that nothing will: one that has just ended waits for it. */
+export const isJudged = (tester: CircuitRun, developer: CircuitRun, testers: readonly CircuitRun[]): boolean => {
+  const standing = standingTest(developer, testers)
+  return tester.testResult !== undefined || !(isOpen(tester) || (standing?.tester === tester && standing.tag.kind === 'trying'))
+}
+
+/** One for each round, oldest first: where two testers had the same one, the later. The last is of the tester `standingTest` has,
+ * with what it said: a dispute, or work changed since, does not alter that. */
 export const roundsTried = (developer: CircuitRun, testers: readonly CircuitRun[]): TestRound[] => {
   const rounds = new Map<number | undefined, TestRound>()
   testers.forEach((tester, i) => {
@@ -71,23 +80,26 @@ export const roundsTried = (developer: CircuitRun, testers: readonly CircuitRun[
     rounds.set(round, { round, tester, tag: resultOf(developer, testers, i) ?? tagOf(tester) })
   })
   const standing = standingTest(developer, testers)
-  if (standing) rounds.set(standing.round, standing)
+  if (!standing) return [...rounds.values()]
+  const { round, tag, tester } = standing
+  const isDisputed = tag.kind === 'disputed'
+  const said = (tester && tag.kind !== 'trying' ? resultOf(developer, testers, testers.indexOf(tester)) : undefined) ?? (isDisputed ? { kind: 'defects' } : tag)
+  const { testWhy: why } = developer
+  rounds.set(round, { ...standing, tag: said, ...(isDisputed ? { isDisputed } : why === undefined ? {} : { why }) })
   return [...rounds.values()]
 }
 
-/** The run whose work a tester tried, with what that says of the tester. `why`: the reason there is no verdict, on the last one. */
-export const triedBy = (tester: CircuitRun, tests: Tests): { developer: CircuitRun; result?: TestTag; why?: string } | undefined => {
+/** The run whose work a tester tried, with what that says of the tester, and its rounds: `own` is this tester's, in the place of the
+ * one that came after it in the same round. */
+export const triedBy = (tester: CircuitRun, tests: Tests): { developer: CircuitRun; result?: TestTag; rounds: TestRound[]; own: TestRound } | undefined => {
   for (const [developer, testers] of tests) {
     const i = testers.indexOf(tester)
     if (i < 0) continue
-    const standing = standingTest(developer, testers)
-    const isStanding = standing?.tester === tester
     // One that has ended and is not judged yet has said nothing.
-    const isJudged = tester.testResult !== undefined || !(isOpen(tester) || (isStanding && standing.tag.kind === 'trying'))
-    const result = isJudged ? resultOf(developer, testers, i) ?? tagOf(tester) : undefined
-    const { testWhy } = developer
-    const isToldWhy = testWhy !== undefined && result?.kind === 'noVerdict' && isStanding
-    return { developer, ...(result ? { result } : {}), ...(isToldWhy ? { why: testWhy } : {}) }
+    const result = isJudged(tester, developer, testers) ? resultOf(developer, testers, i) ?? tagOf(tester) : undefined
+    const rounds = roundsTried(developer, testers)
+    const own = rounds.findLast(round => round.tester === tester) ?? { round: roundOf(developer, testers, i), tester, tag: result ?? { kind: 'trying' } }
+    return { developer, ...(result ? { result } : {}), rounds: rounds.map(one => (one.round === own.round ? own : one)), own }
   }
   return undefined
 }

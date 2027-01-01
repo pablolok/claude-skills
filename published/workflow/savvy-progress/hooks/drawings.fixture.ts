@@ -2,6 +2,8 @@
 import type { CircuitRun, CircuitTask, CircuitWords } from './circuit'
 import { textWidth } from './text'
 import type { Trail } from './trail'
+import { gridOf } from './zones'
+import type { Zone } from './zones'
 
 export const MIN = 60_000
 /** A round minute, so that a step of the clock is easy to see. */
@@ -63,3 +65,27 @@ export const dashedOf = (source: string): { x: number; w: number }[] =>
 /** Every class, id, keyframe and reference of a source that has not the prefix. */
 export const strangers = (source: string, prefix: string): string[] =>
   [...source.matchAll(/(?: class="| id="|@keyframes |url\(#|href="#|animation:)([\w-]+)/g)].map(m => m[1] ?? '').filter(name => !name.startsWith(prefix) && name !== 'none')
+
+/** Where a surface that stacks the pieces of the grid really puts each zone, as key: x, y, width, height. */
+export const laidOut = (zones: readonly Zone[]): Record<string, number[]> => {
+  const out: Record<string, number[]> = {}
+  let y = 0
+  for (const row of gridOf(zones)) {
+    y += row.before
+    let x = 0
+    for (const { zone, before, above, w, h } of row.cells) {
+      // A piece of less than nothing is not laid at all.
+      x += Math.max(0, before)
+      out[zone.key] = [x, y + Math.max(0, above), w, h]
+      x += w
+    }
+    y += Math.max(...row.cells.map(cell => cell.above + cell.h))
+  }
+  return out
+}
+
+/** Where each zone should be: its own edges, in whole pixels. */
+export const askedFor = (zones: readonly Zone[]): Record<string, number[]> => Object.fromEntries(zones.map(({ key, x, y, w, h }) => {
+  const [left, top] = [Math.round(x), Math.round(y)]
+  return [key, [left, top, Math.round(x + w) - left, Math.round(y + h) - top]]
+}))

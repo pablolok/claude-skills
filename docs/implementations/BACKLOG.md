@@ -13,8 +13,8 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
   value while other sessions are at work
 - **Panel**: [[BKLG-015]] (savvy-progress 1.46.0) — with a worker silent for 20 minutes, see it turn amber and the notice wake an idle session, once
 - **Panel**: [[BKLG-002]] P2 (savvy-progress 1.47.1) — in a real flow whose tester grades slight defects on the pieces' rows, see them under the report
-- **Panel**: [[BKLG-002]] P3 (savvy-progress 1.48.0) — in a real flow of the desktop app, read the strip in the chip, press it and reach the tester's card,
-  go from the developer's card to a tester and back
+- **Panel**: [[BKLG-002]] P3 (savvy-progress 1.49.0) — in a real flow of the desktop app, see the letters on the cord between a worker and its tester, press the
+  tile and reach the tester's card with their conversation
 
 ## Open
 
@@ -76,7 +76,7 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 ## BKLG-002 — savvy-flow: a check before a worker's report, and an optional tester
 
-- **Status**: in-progress — P1, the check, is shipped (savvy-progress 1.35.0, savvy-flow 2.6.0) and proven in real flows on 2026-12-30; P2, the tester that the panel starts when a worker hands in, and P3, its drawing beside the developer, are published on 2026-12-30 (savvy-progress 1.46.0, savvy-flow 2.14.0); P2 is proven in a real flow of the desktop app the same day, P3 was made again as a strip in the chip and rows in the cards on 2026-12-31 (savvy-progress 1.48.0), to see in the real panel; P4, the measured trial, has two real jobs (two real defects found in the first, none false; the second passed at round 1); the medium and low defects that the second one's report lost are mended and published on 2026-12-31 (savvy-progress 1.47.1)
+- **Status**: in-progress — P1, the check, is shipped (savvy-progress 1.35.0, savvy-flow 2.6.0) and proven in real flows on 2026-12-30; P2, the tester that the panel starts when a worker hands in, and P3, its drawing beside the developer, are published on 2026-12-30 (savvy-progress 1.46.0, savvy-flow 2.14.0); P2 is proven in a real flow of the desktop app the same day, P3 was made again on 2026-12-31, as a strip in the chip (savvy-progress 1.48.0) and then, on the owner's choice, as a tile that hangs from the chip with letters and a conversation (1.49.0), to see in the real panel; P4, the measured trial, has seven real jobs (two real defects found in the first, none false; three passed at round 1 or 2; two were set aside as not trusted, one of them for known goods that had real defects; one did not pass in three rounds, every high defect true, and its count of rounds had started again after a message to the worker, mended in 1.49.0); the medium and low defects that the second one's report lost are mended and published on 2026-12-31 (savvy-progress 1.47.1)
 - **Priority**: medium
 - **Size**: L — a check, a tester and a trial
 - **Added**: 2026-12-28
@@ -85,4 +85,4 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 - **Doc**: [spec.md](features/check-before-report/spec.md)
 - **Summary**: a report is sent back to the worker until the task's test command has passed after its last change, so a red
   test no longer wakes the orchestrator. A tester worker, sent where the orchestrator judges it worth it, tries the change before the final review.
-- **Spent**: 3 h 19 min · $61.2
+- **Spent**: 3 h 53 min · $75.1

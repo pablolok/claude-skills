@@ -4855,6 +4855,12 @@ for (const by of ['turn', 'spawn'] as const) {
     expect(terminal).toContain('Claude $2.40')
   })
 
+  test(`a message to a worker that mends its defects does not start the tester's rounds again (${by})`, async ($, on) => {
+    const trial = { rounds: 2, changesAt: 3, sureAt: 3, outcome: { kind: 'sentBack', round: 2, defects: 'VERDICT: FAIL\n1. high: duplicate order' } } as const
+    const state = await reusing($, on, { by, rows: [run('worker', { ...FIRST_DONE, status: 'running', endedAt: undefined, trial })], summary: 'Last round: the order of the rows' })
+    expect(byId(state.agents(), 'worker')).toMatchObject({ description: 'API orders', round: 2, trial })
+  })
+
   test(`without a plan a reused worker takes the summary as its title, and the cost before it stays counted (${by})`, async ($, on) => {
     const state = await reusing($, on, { by, flow: null, summary: 'Something else' })
     expect(byId(state.agents(), 'worker')).toMatchObject({ description: 'Something else', round: 1 })
@@ -5959,9 +5965,16 @@ test('a verdict tag opens the ended tester’s card', { options: { view: 'circui
   const card = await screenOf($)
   expect(card.kind).toBe('card')
   expect(card.board + card.actors).toContain('#7fb4d8')
-  // Its zone lies on the strip, not on the rest of the chip.
+  // The chip itself opens its developer.
   await pressed($, 'back')
   await pressLabel($, 'A: API orders')
+  expect(state.valueOf('opened')).toMatchObject({ kind: 'worker', worker: 'developer' })
+})
+
+test('a tile whose tester has no row opens the card of its developer', { options: { view: 'circuit' } }, async ($, on) => {
+  const { state } = await working($, on, { rows: [run('developer', { description: 'API orders', trial: { rounds: 0, outcome: { kind: 'noVerdict', why: 'notStarted' } } })] })
+  expect((await screenOf($)).board).toContain('>no verdict<')
+  await pressed($, 'open-tester:task:1')
   expect(state.valueOf('opened')).toMatchObject({ kind: 'worker', worker: 'developer' })
 })
 
@@ -5988,7 +6001,7 @@ for (const start of ['circuit', 'gantt'] as const) {
   })
 }
 
-test('from a tester opened on its strip to its developer, Back returns to the tester', { options: { view: 'circuit' } }, async ($, on) => {
+test('from a tester opened on its tile to its developer, Back returns to the tester', { options: { view: 'circuit' } }, async ($, on) => {
   const { state } = await working($, on, { rows: TRIED_ROWS })
   await pressLabel($, 'Tester: 1 defect')
   await pressLabel($, 'A: API orders')
@@ -6022,7 +6035,7 @@ test('a card and rows that an earlier version saved are drawn, and Back works', 
   const card = await screenOf($)
   expect(card.kind).toBe('card')
   expect(card.board).toContain('>Tries the work of<')
-  expect(card.board).not.toContain('What it found')
+  expect(card.board).toContain('>1 defect, round 1<')
   await pressed($, 'back')
   expect((await screenOf($)).kind).toBe('gantt')
 })
@@ -9034,7 +9047,7 @@ test('the row a worker leaves for another task keeps the round of its last teste
   expect((await screenOf($)).labels).toEqual(expect.arrayContaining(['Tester, round 1: 1 defect', 'Tester, round 2: no verdict']))
 })
 
-test('where the second tester of a round could not start, neither strip nor row opens the one set aside', async ($, on) => {
+test('where the second tester of a round could not start, neither its tile nor its bubble opens the one set aside', async ($, on) => {
   const { state, disk: { files }, comes, says, testers } = await testedWorker($, on, { files: { [TEST_KEY]: 'p04 fault' } })
   const held = byTool($)
   await comes(() => testers.length === 1)
@@ -9044,7 +9057,7 @@ test('where the second tester of a round could not start, neither strip nor row 
   expect(testers).toHaveLength(1)
   state.seed('opened', { kind: 'worker', worker: 'worker', from: null, at: 0 })
   const card = await screenOf($)
-  expect(card.board).toContain('>no verdict<')
+  expect(card.board).toContain('>no verdict, round 1<')
   expect(card.labels.filter(label => label.startsWith('Tester'))).toEqual([])
 })
 

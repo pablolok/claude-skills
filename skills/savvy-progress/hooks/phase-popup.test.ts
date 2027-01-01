@@ -2,13 +2,12 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { EntryPhase, PhasePress } from '../types'
-import { AT, CIRCUIT_WORDS, done, labelsOf, MIN, PLAIN, run, task, textsOf, troubles, WIDTHS } from './drawings.fixture'
+import { AT, CIRCUIT_WORDS, done, labelsOf, laidOut, MIN, PLAIN, run, task, textsOf, troubles, WIDTHS } from './drawings.fixture'
 import { gantt, GANTT_WORDS } from './gantt'
 import type { GanttInput, GanttLook } from './gantt'
 import { linesOf, LINE_WORDS } from './round-lines'
 import { roundsOf } from './rounds'
 import { SOURCE_LIMIT } from './sketch'
-import { gridOf } from './zones'
 import type { Zone } from './zones'
 
 const LOOKS: Record<'en' | 'it', GanttLook> = { en: { ...PLAIN, words: { ...CIRCUIT_WORDS.en, ...GANTT_WORDS.en } }, it: { ...PLAIN, words: { ...CIRCUIT_WORDS.it, ...GANTT_WORDS.it } } }
@@ -37,27 +36,7 @@ const boxOf = (source: string) => {
   return { left: Number(left) - 8, top: Number(top), right: Number(right) + 8, bottom: Number(bottom) + 8, tipX: Number(tipX), tipY: Number(tipY), stroke }
 }
 /** Where the grid of buttons really puts each zone. */
-const placed = (zones: Zone[]) => {
-  const out: Record<string, { x: number; y: number; right: number; bottom: number }> = {}
-  let y = 0
-  for (const row of gridOf(zones)) {
-    y += row.before
-    let x = 0
-    let bottom = y
-    for (const { before, cells } of row.columns) {
-      x += before
-      let down = y
-      for (const { zone, above, w, h } of cells) {
-        out[zone.key] = { x, y: down + above, right: x + w, bottom: down + above + h }
-        down += above + h
-      }
-      x += cells[0]?.w ?? 0
-      bottom = Math.max(bottom, down)
-    }
-    y = bottom
-  }
-  return out
-}
+const placed = (zones: Zone[]) => Object.fromEntries(Object.entries(laidOut(zones)).map(([key, [x = 0, y = 0, w = 0, h = 0]]) => [key, { x, y, right: x + w, bottom: y + h }]))
 const zoneOf = (zones: Zone[], label: string): Zone => {
   const zone = zones.find(z => z.label === label)
   if (!zone) throw new Error(`no zone says ${label}`)

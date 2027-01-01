@@ -427,8 +427,15 @@ test('a further attempt keeps the verdict its report went through with, and its 
   }
 })
 
-test('a further attempt keeps no trial that gave no verdict, or whose defects the worker still had', () => {
-  for (const outcome of [{ kind: 'sentBack', round: 1, defects: 'D' }, { kind: 'untrusted', missed: ['p04'] }, { kind: 'noVerdict', why: 'late' }] satisfies TrialOutcome[]) {
+test('a worker written to while it mends goes on with the rounds it had', () => {
+  const outcome: TrialOutcome = { kind: 'sentBack', round: 2, defects: 'D' }
+  const kept = trialKept({ rounds: 2, outcome, changesAt: 7, sureAt: 5, run: { round: 3, startedAt: 0 } })
+  expect(kept).toEqual({ rounds: 2, outcome, changesAt: 7, sureAt: 5 })
+  expect(handedIn(kept, { possible: 8, sure: 6 }, 0)).toMatchObject({ kind: 'due', run: { round: 3 } })
+})
+
+test('a further attempt keeps no trial that gave no verdict', () => {
+  for (const outcome of [{ kind: 'untrusted', missed: ['p04'] }, { kind: 'noVerdict', why: 'late' }] satisfies TrialOutcome[]) {
     expect(trialKept({ rounds: 1, outcome, changesAt: 7 })).toBeUndefined()
   }
   expect(trialKept({ rounds: 0, run: { round: 1, startedAt: 0 } })).toBeUndefined()

@@ -2,15 +2,12 @@ import { expect, test } from 'claude-code/testing'
 
 import { boardOf, circuit, isDrawable, layoutOf } from './circuit'
 import type { CircuitLook, CircuitRun, CircuitTask, CircuitWords } from './circuit'
-import { labelsOf, troubles } from './drawings.fixture'
 import { DRESSES } from './themes'
 import { figureCss, figureSvg } from './register'
 import { LINE_WORDS, linesOf } from './round-lines'
 import { roundsOf } from './rounds'
 import { SOURCE_LIMIT } from './sketch'
 import { TEST_TAG_WORDS } from './tester'
-import type { TrialTag } from './tester'
-import { gridOf } from './zones'
 import { textWidth } from './text'
 
 const WORDS: CircuitWords = {
@@ -654,20 +651,6 @@ test('round replies keep their real times, and the newest four messages share on
   ])
 })
 
-test('a tester letter travels between the worker and the figure on its strip, and stays still with reduced motion', () => {
-  const board = boardOf(PLAN, [run('w', 'Orders'), testerOf('Orders')], WORDS)
-  const strip = layoutOf(board, 430, false).strips.get('task:1')!
-  const { actors } = circuit(board, 430, LOOK, 3000, 1000)!
-  const [, x, y] = /<g transform="translate\(([\d.]+),([\d.]+)\)"><g class="sv-trip" opacity="0"/.exec(actors) ?? []
-  expect(Number(x)).toBeGreaterThan(strip.x)
-  expect(Number(x)).toBeLessThan(strip.x + 30)
-  expect(Number(y)).toBeGreaterThan(strip.y)
-  expect(Number(y)).toBeLessThan(strip.y + strip.h)
-  expect(actors).toContain('stroke="#b79bff"')
-  expect(actors).toContain('@media (prefers-reduced-motion: reduce){.sv-trip{animation:none!important}')
-  expect(circuit(board, 430, LOOK, 3000, 3000)!.actors).not.toContain('sv-trip')
-})
-
 test('a finished tester alone adds no outside heading, even when the flow has rounds', () => {
   const orphan = testerOf('Removed', { state: 'done', endedAt: 8000 })
   const course = { rounds: [{ openedAt: 1000 }], finishedAt: 2000 }
@@ -683,7 +666,7 @@ test('a later round without a tester does not open the earlier tester’s card',
   const board = boardOf(PLAN, [developer, first], WORDS)
   const drawing = circuit(board, 430, LOOK, STILL)!
   expect(board.chips[0]?.tester?.label).toBe('no verdict')
-  expect(drawing.zones.map(z => z.key)).not.toContain('tester:task:1')
+  expect(drawing.zones.find(z => z.key === 'tester:task:1')).toMatchObject({ worker: 'w' })
   expect(board.mail.map(m => m.text)).toContain('2 defects, round 1')
 })
 
@@ -707,83 +690,11 @@ test('opening an earlier round reveals its tag and folding it leaves its chip an
   const tasks = [task('Orders'), task('Export', [1], { flowRound: 2 })]
   const flow = linesOf(roundsOf(course, tasks, [orders], 8000), { course, presses: [] }, LINE_WORDS.it)
   const board = boardOf(tasks, [orders, tester], words, flow)
-  expect(layoutOf(board, 430, false).strips.size).toBe(0)
+  expect(layoutOf(board, 430, false).tiles.size).toBe(0)
   const opened = new Set(['round:1', 'round:2'])
-  expect(layoutOf(board, 430, false, opened).strips.get('task:1')).toMatchObject({ label: 'contestato', color: '#ff8a7a' })
-  expect(layoutOf(board, 430, true, opened).strips.size).toBe(0)
+  expect(layoutOf(board, 430, false, opened).tiles.get('task:1')).toMatchObject({ label: 'contestato', color: '#ff8a7a' })
+  expect(layoutOf(board, 430, true, opened).tiles.size).toBe(0)
   expect(board.mail.map(m => m.text)).toContain('2 difetti, giro 1')
-})
-
-// Fourteen tasks whose wires cross everywhere; the first four are at work, so that their row is of full chips and the next slim.
-const CROSSED = [[], [], [], [], [1], [1, 2, 3], [1, 3, 4], [2, 4], [5, 7], [6, 8, 1], [7, 2], [9, 10, 3], [10, 11, 4], [12, 13, 1, 5]]
-  .map((after, i) => task(`Task ${i + 1}`, after))
-const TRIED: [number, TrialTag['tag']][] = [[1, { kind: 'passed' }], [3, { kind: 'trying' }], [5, { kind: 'disputed' }], [6, { kind: 'defects', highCount: 12 }], [7, { kind: 'noVerdict' }], [8, { kind: 'defects' }]]
-const crossed = (words = WORDS) => boardOf(CROSSED, [
-  ...CROSSED.slice(0, 8).map((_, i) => {
-    const tag = TRIED.find(([n]) => n === i + 1)?.[1]
-    return run(`w${i + 1}`, `Task ${i + 1}`, { ...(i < 4 ? { state: 'running' } : DONE), endedAt: i < 4 ? undefined : 9000,
-      ...(tag ? { trialTag: { tag, round: 2, ...(tag.kind === 'trying' ? { testerId: `t${i + 1}` } : {}) } } : {}) })
-  }),
-  ...TRIED.map(([n, tag]) => testerOf(`Task ${n}`, { worker: `t${n}`, testWorker: `w${n}`, testRound: 2, ...(tag.kind === 'trying' ? {} : { state: 'done', endedAt: 5000 }) })),
-], words)
-
-const TAGS = { en: ['passed', 'trying', 'disputed', '12 defects', 'no verdict', 'defects'], it: ['promosso', 'in prova', 'contestato', '12 difetti', 'nessun esito', 'difetti'] }
-for (const W of [240, 430, 900]) for (const lang of ['en', 'it'] as const) {
-  test(`every strip says its word and its round at ${W} in ${lang}, however many wires cross, and nothing in a chip lies over another`, () => {
-    const board = crossed({ ...WORDS, tester: TEST_TAG_WORDS[lang] })
-    const { strips, boxes } = layoutOf(board, W, false)
-    const { source } = circuit(board, W, LOOK, STILL)!
-    const chips = [...source.matchAll(/<g class="chip" data-w="([^"]+)" transform="translate\(([^,]+),([^)]+)\)">(.*?)<!--chip-->/g)].map(([, w, , y, body = '']) => ({ w: Number(w), y: Number(y), body }))
-    const inStrips = chips.filter(({ body }) => body.includes('class="tester-strip"'))
-    expect(inStrips.flatMap(({ body }) => labelsOf(body.slice(body.indexOf('tester-strip'))).map(l => l.text)).filter(said => TAGS[lang].includes(said)).sort()).toEqual([...TAGS[lang]].sort())
-    expect(inStrips.every(({ body }) => labelsOf(body).at(-1)?.text === (lang === 'en' ? 'round 2' : 'giro 2'))).toBe(true)
-    for (const { w, body } of chips) expect(troubles(body, w)).toEqual([])
-    // Whole over the wires: the strip is within its chip, which no wire crosses.
-    for (const [id, strip] of strips) {
-      const box = boxes.get(id)!
-      expect([strip.x, strip.w, strip.y + strip.h]).toEqual([box.x, box.w, box.y + box.h])
-    }
-    expect(source.indexOf('<g class="chip"')).toBeGreaterThan(source.lastIndexOf('stroke-dasharray="5 5"'))
-  })
-}
-
-test('a chip with a tester is taller by its strip, the others in its row are as they were, and the row below starts under the tallest', () => {
-  const layout = layoutOf(crossed(), 900, false)
-  const boxesOf = (...numbers: number[]) => numbers.map(n => layout.boxes.get(`task:${n}`)!)
-  expect(boxesOf(1, 2, 3, 4).map(b => b.h)).toEqual([114, 94, 114, 94])
-  expect(boxesOf(5, 6, 7, 8).map(b => [b.isSlim, b.h])).toEqual([[true, 56], [true, 56], [true, 56], [true, 56]])
-  const [first, second] = boxesOf(1, 2)
-  expect(first!.y).toBe(second!.y)
-  expect(layout.gutters[1]).toBe(first!.y + first!.h)
-  for (const { from, points } of layout.wires) expect(points[0]![1]).toBe(layout.boxes.get(from)!.y + layout.boxes.get(from)!.h)
-})
-
-for (const W of [240, 430, 900]) test(`at ${W} a strip opens its tester and the rest of its chip the developer, with no zone over another`, () => {
-  const board = crossed()
-  const { zones } = circuit(board, W, LOOK, STILL)!
-  const { boxes } = layoutOf(board, W, false)
-  for (const [n] of TRIED) {
-    const box = boxes.get(`task:${n}`)!
-    const chip = zones.find(z => z.key === `task:${n}`)!
-    const strip = zones.find(z => z.key === `tester:task:${n}`)!
-    expect([chip, strip].map(z => z.opens === 'worker' && z.worker)).toEqual([`w${n}`, `t${n}`])
-    expect([chip.y, chip.h, strip.y, strip.h]).toEqual([box.y, box.h - 20, box.y + box.h - 20, 20])
-    expect([strip.x, strip.w]).toEqual([box.x, box.w])
-  }
-  const over = zones.flatMap((a, i) => zones.slice(i + 1).filter(b => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h))
-  expect(over).toEqual([])
-  const columns = gridOf(zones).flatMap(row => row.columns)
-  expect(columns.flatMap(c => c.cells)).toHaveLength(zones.length)
-  expect(columns.filter(c => c.before < 0 || c.cells.some(cell => cell.above < 0))).toEqual([])
-})
-
-test('a strip with no tester to open leaves the whole chip to the developer', () => {
-  const board = boardOf(PLAN, [run('w', 'Orders', { trialTag: { tag: { kind: 'noVerdict' }, round: 1 } })], WORDS)
-  const { zones, source } = circuit(board, 430, LOOK, STILL)!
-  expect(source).toContain('>no verdict<')
-  const box = layoutOf(board, 430, false).boxes.get('task:1')!
-  expect(zones.slice(1)).toEqual([{ key: 'task:1', opens: 'worker', worker: 'w', label: 'A: Orders', x: box.x, y: box.y, w: box.w, h: box.h }])
-  expect(box.h).toBe(114)
 })
 
 test('a worker asked something after its work passed still shows the tester that passed it, and one tried anew does not', () => {
@@ -792,26 +703,10 @@ test('a worker asked something after its work passed still shows the tester that
   const again = (kind: 'passed' | 'noVerdict') => circuit(boardOf(PLAN, [first, tester, run('w', 'Orders', { startedAt: 6000, trialTag: { tag: { kind }, round: 1 } })], WORDS), 430, LOOK, STILL)!
     .zones.flatMap(z => z.key.startsWith('tester:') && z.opens === 'worker' ? [z.worker] : [])
   expect(again('passed')).toEqual(['t'])
-  expect(again('noVerdict')).toEqual([])
-})
-
-test('only the strip of a tester at work pulses, in the drawing that moves, and not with reduced motion', () => {
-  const { source, actors } = circuit(crossed(), 900, LOOK, STILL)!
-  expect(source).not.toContain('sv-trying')
-  expect(actors.match(/<path class="sv-trying"[^>]*>/g)).toHaveLength(1)
-  expect(actors).toMatch(/<path class="sv-trying"[^>]* stroke="#b79bff"/)
-  expect(actors).toMatch(/@media \(prefers-reduced-motion: reduce\)\{[^@]*\.sv-trying\{animation:none;opacity:0\}/)
-  expect(circuit(boardOf(PLAN, [run('w', 'Orders', { trialTag: { tag: { kind: 'noVerdict' } } })], WORDS), 900, LOOK, STILL)!.actors).not.toContain('sv-trying')
-})
-
-test('no word of a tester is amber, the color of a worker at work: strips and letters agree on another', () => {
-  const colors = new Map(crossed().chips.flatMap(c => c.tester ? [[c.tester.label, c.tester.color] as const] : []))
-  expect(Object.fromEntries(colors)).toEqual({ passed: '#4fd69c', trying: '#b79bff', disputed: '#ff8a7a', '12 defects': '#ff8a7a', defects: '#ff8a7a', 'no verdict': '#b3b9c4' })
-  const board = boardOf(PLAN, [run('w', 'Orders'), testerOf('Orders', { state: 'done', endedAt: 5000, testResult: { kind: 'noVerdict' } })], WORDS)
-  expect(board.mail.find(m => m.text === 'no verdict, round 1')?.test?.color).toBe('#b3b9c4')
+  expect(again('noVerdict')).toEqual(['w'])
 })
 
 test('a flow with no tester has nothing of one on its board', () => {
-  const { source, actors } = circuit(boardOf(CROSSED, CROSSED.slice(0, 8).map((t, i) => run(`w${i}`, t.title)), WORDS), 900, LOOK, STILL)!
-  expect(source + actors).not.toMatch(/tester|strip|sv-trying/)
+  const { source, actors } = circuit(boardOf(PLAN, PLAN.map((t, i) => run(`w${i}`, t.title)), WORDS), 900, LOOK, STILL)!
+  expect(source + actors).not.toMatch(/tester|sv-tile|sv-cord|sv-letter|sv-trying/)
 })

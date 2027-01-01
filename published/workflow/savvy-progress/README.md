@@ -241,7 +241,7 @@ the mod needs.
   - A pass beside a command of the worker that is still running, such as a server, stays one until that command ends: its line names the
     command and says to try the work again if the command writes to it.
 
-  A further attempt with something changed has its three rounds again. The report also goes through, saying why, when the test
+  A further attempt with something changed has its three rounds again; a message to a worker that is mending does not start them over. The report also goes through, saying why, when the test
   brief cannot be read, when the tester is refused, and when Claude's budget is held (a window used up, or a wait for the
   5-hour reset). A stop with a command or an agent of the worker's own still in the background may be a pause, so no tester starts
   there; what others left running does not count. The panel stops a
@@ -250,12 +250,14 @@ the mod needs.
   Meanwhile the worker's row reads `with the tester, round 1`, then `mending, round 1`, and the wait is no silence. The tester's
   cost goes to the task it tried and to the entry's `Spent`; it is no task of the plan, and is in no count of tasks or workers and in no tier's record. The plan, budget and
   fit gates do not apply to the panel's own launch of it, and do to one that a model makes.
-  In the circuit the developer's chip has a strip along its lower edge: the tester's figure, its latest verdict, which counts only high
-  defects, and the round. A press on the strip opens the tester's card, one on the rest of the chip the developer's, and the letters
-  between the two are in Messages. A strip whose line pulses has a tester at work; no verdict is grey, defects and a dispute red, a pass green.
-  The developer's card lists the last five rounds, each with its verdict and how long it took, and why where there is no verdict; a press
-  on one opens its tester. An ended tester's card says its verdict in place of a delivery, whose work it tried, with a press back to
-  that worker, and what it found: eight lines at most, the high ones first.
+  In the circuit the tester hangs from its developer's chip by a cord, a small tile with its figure, its latest verdict, which counts only
+  high defects, and the round. A press on the tile or the cord opens the tester's card, one on the chip the developer's. The two are seen
+  talking: a letter goes down the cord with the work to try and up with the answer, and says beside it which; they are in Messages too.
+  While a tester is at work its cord runs and its figure moves; no verdict is grey, defects and a dispute red, a pass green.
+  Both cards have their conversation, the last three rounds of it: the developer hands in, the tester answers with its verdict, how long it
+  took and what it found, the high defects first, or why there is no verdict; the developer may dispute it. The developer's card has three
+  defects of each round, the tester's own all that is kept of its own, eight at most. A press on what a tester says opens its card. An
+  ended tester's card says its verdict in place of a delivery, and whose work it tried, with a press back to that worker.
 
   **The key.** Beside the test brief may stand a file of the same name ending in `.key`, with a line for each known piece mixed in
   with the new work: `p04 fault`, `p13 good`. The tester is never told of it and is asked to list every piece (`p04 FAIL`, the verdict last, then a remark if any). A
@@ -586,10 +588,10 @@ payload and timing are unconfirmed, and that transition order is a tested race s
 | `hooks/hooks.json` | Names the hooks module. |
 | `hooks/register.tsx` | The module: the four tools the models have and the panel's own wait, which no model is offered, the gates on Agent calls, the hand-in, `/agents-info`, `/savvy-theme`, `/savvy-budget`, `/savvy-tester`, usage projections, the bar and the panel with its theme picker. |
 | `hooks/circuit.ts` | The circuit view: rows to chips, wires and messages, their layout, the drawing; its tests are in `circuit.test.ts`. |
-| `hooks/tester-strip.ts` | The strip of a tester in its developer's chip. |
+| `hooks/tester-tile.ts` | The tile of a tester under its developer's chip, the cord and the letters on it; its tests are in `tester-tile.test.ts`. |
 | `hooks/test-rounds.ts` | Who tried whose work and what came of each round, for the circuit and the cards. |
 | `hooks/card.ts`, `gantt.ts` | A worker's card and the plan over time, each with its tests beside it. |
-| `hooks/tester-section.ts` | The testers in a worker's card, and in a tester's own whose work it tries and what it found; its tests are in `tester-section.test.ts`. |
+| `hooks/tester-section.ts` | The conversation of a worker and its testers in both their cards, and in a tester's own whose work it tries; its tests are in `tester-section.test.ts`. |
 | `hooks/opened.ts` | The way through the cards: what a press opens and what Back returns to; its tests are in `opened.test.ts`. |
 | `hooks/backlog.ts` | The pure reader for an entry, its linked phases, and what comes next in the register. |
 | `hooks/entry-board.ts` | The shared entry and `Spent` reading, and the Gantt's file checks. |
