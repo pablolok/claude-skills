@@ -52,7 +52,7 @@ ROUNDS = pathlib.Path("references") / "rounds.md"
 MAX_ROUNDS_BYTES = 4_500
 #: Which tasks get a tester and how its brief is written, out of the core: most tasks have none.
 TESTING = pathlib.Path("references") / "tester.md"
-MAX_TESTING_CHARS = 3_800
+MAX_TESTING_CHARS = 4_120
 #: The tester's rules are read again at each of its steps, and it follows what is written: few words, no repeats.
 MAX_TESTER_WORDS = 460
 #: The size SKILL.md has reached, in bytes: it is paid at every step, so a new subject goes in a reference, not in the core.
@@ -399,6 +399,13 @@ class TestTester(unittest.TestCase):
 
     def test_without_the_panel_s_field_the_orchestrator_starts_it(self) -> None:
         self.assertIn(f"its schema offers no `tester`, start `{TESTER}` yourself before you accept", self.rules)
+
+    def test_a_task_not_passed_is_closed_by_a_ruling(self) -> None:
+        ruling = self.rules.split("## The ruling", 1)[1].split("## ", 1)[0]
+        for outcome in ("redone", "kept", "waits", "approved"):
+            self.assertIn(f"- `{outcome}`: ", ruling)
+        self.assertIn("only with a proof, in `why`, that the tester is wrong", ruling)
+        self.assertIn("not passed: rule on it, never a fourth round of the same", self.rules)
 
     def test_the_rules_stay_short(self) -> None:
         self.assertLess(len(self.definition.split("---\n", 2)[2].split()), MAX_TESTER_WORDS)

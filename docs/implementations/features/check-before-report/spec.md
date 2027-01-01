@@ -176,6 +176,22 @@ the plan" said nothing of whom it was testing, and one that had found defects re
 - **In the list** its row follows its developer's.
 - With no tester in the flow every drawing stays as it was, byte for byte.
 
+### What is decided after the tester
+
+Asked by the owner on 2027-01-01, before a circuit with four testers left red after their third round: nothing there told that two had been
+done again by another method, that one was kept with a proof, and that one had been let through with none.
+
+- **A task its tester did not pass is closed only by a ruling.** Not passed, not trusted or with no verdict, the `progress` call that closes it
+  is refused whole until the orchestrator says one of four things: `redone` by another method, in the task it names; `kept`, with the proof that
+  the tester is wrong; `waits` for the owner, while the other work goes on; `approved`, with the owner's words. A ruling is of the attempt
+  it was given on: work begun again on the task needs its own.
+- **The tile says it first**: `redone in 15` (grey), `kept` (blue), `waits for you` (violet), `approved by you` (green), and the tester's word after
+  it in its own colour. Red alone is left where nobody has decided.
+- **The cards end with it**: under the conversation, in the developer's card and in the tester's, what was decided, why, and what is left.
+- **The pictures open from there**, in a view of their own with what each shows: up to four PNG, 2 MiB together, the limits of the
+  panel. The ruling names the files; they are read when the view opens and kept nowhere else, so a picture moved or changed since is told.
+- A pass can carry a ruling too, so that the owner sees what was accepted of work judged by eye.
+
 ## 5. Phases
 
 | Phase | State | What it delivers |

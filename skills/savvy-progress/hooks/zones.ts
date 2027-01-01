@@ -4,8 +4,9 @@
 
 import type { CardRun, PhasePress } from '../types'
 
-/** What a press does: it opens the plan over time, or a worker's card, or it opens or closes a line of the flow or the popup of a phase. */
-export type ZonePress = { opens: 'gantt' } | CardRun & { opens: 'worker' } | { opens: 'line'; line: string; isOpen: boolean }
+/** What a press does: it opens the plan over time, or a worker's card, or from a card the pictures of what was decided of its
+ * task, or it opens or closes a line of the flow or the popup of a phase. */
+export type ZonePress = { opens: 'gantt' } | CardRun & { opens: 'worker' } | { opens: 'pictures' } | { opens: 'line'; line: string; isOpen: boolean }
   | { opens: 'phase'; press: PhasePress; isOpen: boolean }
 
 /** `key` is the zone's own address: two zones can open the same worker. */

@@ -5,6 +5,8 @@
 import type { RunStep, Size, TesterResult, TestFinding } from '../types'
 import { HATCH_SECONDS, ROLL_SECONDS, rollEasing, rollTimeAt, SHELL_CSS, SHELL_STILL_CSS, SHELL_W, shellHalves, shellMarkup, shellTiming } from './egg'
 import type { Shell } from './egg'
+import type { Ruled } from './ruling'
+import type { RuledWords } from './ruling-words'
 import { currentOf, inOrder } from './run-order'
 import type { RunState } from './run-order'
 import { fitting, FOLD_SECONDS, FOLD_STILL_CSS, foldingOf, foldMarkup, LINE_H, lineMarkup, lineZone, NO_LINES, openingsOf, OUTSIDE } from './round-lines'
@@ -12,10 +14,10 @@ import type { FlowLines } from './round-lines'
 import { BOARD_COLOR as COLOR, cut, envelope, joinPixels, num, rect, SOURCE_LIMIT, text as write, widthOf } from './sketch'
 import type { TextLook } from './sketch'
 import { TESTER_FIGURE } from './sprite'
-import { isJudged, resultOf, roundOf, standingTest, testersOf, testsIn } from './test-rounds'
+import { isJudged, resultOf, roundOf, testersOf, testsIn } from './test-rounds'
 import { TEST_TAG_COLORS, TEST_TAG_WORDS, TESTER_WORDS } from './tester'
 import type { TestTag, TestTagWords, TrialTag } from './tester'
-import { CORD_CSS, CORD_STILL_CSS, cordLetter, hangOf, LETTER_SECONDS, tilesMarkup, tileUnder, tileZone, tryingMarkup } from './tester-tile'
+import { CORD_CSS, CORD_STILL_CSS, cordLetter, hangOf, LETTER_SECONDS, tilesMarkup, tileTag, tileUnder, tileZone, tryingMarkup } from './tester-tile'
 import type { CordLetter, Tile, TileTag } from './tester-tile'
 import { FONT } from './text'
 import { GANTT_LABEL } from './zones'
@@ -55,6 +57,8 @@ export type CircuitRun = Face & {
   /** What a tester found, for its own card. */
   testFound?: readonly TestFinding[]
   trialTag?: TrialTag
+  /** What was decided of its task, of the one it tries for a tester's run. */
+  ruled?: Ruled
   previousTest?: TrialTag
   /** Why the tag of its trial says that there is no verdict, in words. */
   testWhy?: string
@@ -89,6 +93,7 @@ export type CircuitWords = {
   delivered: string
   failed: string
   tester?: TestTagWords
+  ruling?: RuledWords
 }
 
 /** How the board is dressed: the orchestrator's model, the words, and the figures with the CSS that moves them. */
@@ -159,14 +164,6 @@ const dependencies = (tasks: CircuitTask[]): number[][] => {
   return kept
 }
 
-const tileTag = (run: CircuitRun, testers: readonly CircuitRun[], words: TestTagWords): TileTag | undefined => {
-  const standing = standingTest(run, testers)
-  if (!standing) return undefined
-  const { tag, round, tester } = standing
-  return { ...(tester ? { worker: tester.worker } : {}), label: words.tag(tag), color: TEST_TAG_COLORS[tag.kind],
-    ...(round === undefined ? {} : { round: words.round(round) }), ...(tag.kind === 'trying' && tester && tester.endedAt === undefined ? { isTrying: true } : {}) }
-}
-
 /** `flow` holds the lines the chips are under, made of these same tasks and runs: a row is told by what it is, not by its title. */
 export const boardOf = (tasks: CircuitTask[], runs: CircuitRun[], words: CircuitWords, flow: FlowLines = NO_LINES): Board => {
   const rows = inOrder(runs.filter(r => r.testOf === undefined))
@@ -188,7 +185,7 @@ export const boardOf = (tasks: CircuitTask[], runs: CircuitRun[], words: Circuit
     shownOn.set(r, id)
     const isSeated = r.isLive && !seated.has(r.worker)
     if (isSeated) seated.add(r.worker)
-    const tester = tileTag(r, testersOf(r, tests), testWords)
+    const tester = tileTag(r, testersOf(r, tests), testWords, words.ruling)
     return { id, ...rest, tag: r.tag, color: r.color, model: r.model, figure: r.figure, title: r.title, state: r.state, note: r.note, ...(r.isStill ? { isStill: true } : {}), count: r.count,
       progress: r.progress, round: Math.max(r.round, own.length), worker: letter(r), workerId: r.worker, isSeated,
       ...(tester ? { tester } : {}) }
@@ -476,7 +473,7 @@ export const layoutOf = (board: Board, W: number, isFolded: boolean, open: Reado
       boxes.set(c.id, box)
       if (c.tester) tiles.set(c.id, tileUnder(box, c.tester))
     }
-    y += h + (row.some(c => c.tester) ? hangOf(isSlim) : 0)
+    y += h + Math.max(0, ...row.map(c => hangOf(tiles.get(c.id))))
   }
   for (const [i, band] of bands.entries()) {
     if (band.kind === 'line') {

@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.51.0] - 2027-01-01
+- What is decided after a tester is asked for, kept and shown: a task its tester did not pass is closed only by a ruling (redone by another method, kept with a proof, waits for the user, approved by them), its word is on the tester's tile, and the cards end with the reason, what is left and the pictures, which open in a view of their own
+
+
 ## [1.50.0] - 2027-01-01
 - A tester set aside says which known pieces both testers missed and how, and what both saw on the new ones; its tag reads not trusted
 

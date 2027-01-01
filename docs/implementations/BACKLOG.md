@@ -13,8 +13,8 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
   value while other sessions are at work
 - **Panel**: [[BKLG-002]] P3 (savvy-progress 1.49.0) — in a real flow of the desktop app, see the letters move on the cord between a worker and its
   tester, and the conversation in the tester's card (the tile, the cord and the outcomes are seen)
-- **Flow**: [[BKLG-002]] P4 (savvy-progress 1.50.0, savvy-flow 2.15.2) — in a real flow with two testers set aside, see the report name the known pieces
-  both missed and what both saw, and the tile say `not trusted`
+- **Flow**: [[BKLG-002]] P4 (savvy-progress 1.51.0, savvy-flow 2.16.0) — in a real flow of the desktop app, see a task that was not passed closed by
+  a ruling, its word on the tile, and its pictures open from the card in their right proportions
 
 ## Open
 
@@ -63,7 +63,7 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 
 ## BKLG-002 — savvy-flow: a check before a worker's report, and an optional tester
 
-- **Status**: in-progress — P1 and P2 are shipped and proven in real flows; P3, the tester that hangs from its developer (savvy-progress 1.49.0), is seen in a real flow on 2027-01-01, its moving letters are still to see there; P4, the measured trial, has fourteen real jobs, in the doc: what a tester set aside tells is mended (savvy-progress 1.50.0, savvy-flow 2.15.2), to see in a real flow; then the owner's word on keeping the tester
+- **Status**: in-progress — P1 and P2 are shipped and proven in real flows; P3, the tester that hangs from its developer (savvy-progress 1.49.0), is seen in a real flow on 2027-01-01, its moving letters are still to see there; P4, the measured trial, has fourteen real jobs, in the doc: what a tester set aside tells is mended (savvy-progress 1.50.0) and seen in a real flow on 2027-01-01; what was decided after a tester is asked for and shown (savvy-progress 1.51.0, savvy-flow 2.16.0), to see in a real flow; then the owner's word on keeping the tester
 - **Priority**: medium
 - **Size**: L — a check, a tester and a trial
 - **Added**: 2026-12-28
@@ -72,4 +72,4 @@ validate` and the Python suite in `tests/`; it ships through `skills/skill-publi
 - **Doc**: [spec.md](features/check-before-report/spec.md)
 - **Summary**: a report is sent back to the worker until the task's test command has passed after its last change, so a red
   test no longer wakes the orchestrator. A tester worker, sent where the orchestrator judges it worth it, tries the change before the final review.
-- **Spent**: 4 h 24 min · $83.2
+- **Spent**: 5 h 13 min · $101.5

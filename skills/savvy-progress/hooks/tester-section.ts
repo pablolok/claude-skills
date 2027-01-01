@@ -1,7 +1,10 @@
 // The tester in the worker's card: under the steps of a task what it and its testers said to each other, and in a tester's own card
-// whose work it tries, then the same. Pure: the rounds come in, the drawing and what a press opens go out.
+// whose work it tries, then the same; last, what the orchestrator decided (`ruling-section.ts`). Pure: the rounds come in, the drawing
+// and what a press opens go out.
 import type { TestFinding } from '../types'
 import type { CircuitRun, CircuitTask, CircuitWords } from './circuit'
+import { drawRuling, rulingFacts } from './ruling-section'
+import type { RulingFacts } from './ruling-section'
 import { isOpen } from './run-order'
 import { COLOR, cut, HEADING, joinPixels, LABEL, lasted, num, rect, text, widthOf, wrapped } from './sketch'
 import { TESTER_FIGURE } from './sprite'
@@ -35,7 +38,7 @@ export const TRIAL_WORDS: Readonly<Record<'en' | 'it', TrialWords>> = {
     toTry: 'Ho finito: da provare', toTryAgain: 'Corretto: da riprovare', disputes: 'Contesta i difetti', more: TESTER_WORDS.it.more, grades: { high: 'alto', medium: 'medio', low: 'basso' } },
 }
 
-type SectionWords = Pick<CircuitWords, 'tester'> & { trial: TrialWords }
+type SectionWords = Pick<CircuitWords, 'tester' | 'ruling'> & { trial: TrialWords }
 type Look = { words: SectionWords; figure: (name: string, isWalking: boolean) => string }
 type TrialSection = { body: string; bottom: number; zones: Zone[] }
 
@@ -46,14 +49,16 @@ type TrialSection = { body: string; bottom: number; zones: Zone[] }
 type Tried = { title: string; letter: string; run?: CircuitRun }
 /** `rounds` are those of the task, `figure` its worker's. The rest is there for a tester alone: whose work it tries, what it said,
  * and which of the rounds is its own. */
-export type TrialFacts = { rounds: readonly TestRound[]; figure: string; tried?: Tried; result?: TestTag; own?: TestRound }
+export type TrialFacts = { rounds: readonly TestRound[]; figure: string; ruling?: RulingFacts; tried?: Tried; result?: TestTag; own?: TestRound }
 
 // Who a task was, when neither its worker's row nor the plan tells.
 const NOBODY = 'other'
 
 export const trialIn = (run: CircuitRun, runs: readonly CircuitRun[], tasks: readonly CircuitTask[], letters: ReadonlyMap<string, string>): TrialFacts => {
   const tests = testsIn(runs)
-  if (run.testOf === undefined) return { rounds: roundsTried(run, testersOf(run, tests)), figure: run.figure }
+  const facts = rulingFacts(run, runs)
+  const ruling = facts ? { ruling: facts } : {}
+  if (run.testOf === undefined) return { rounds: roundsTried(run, testersOf(run, tests)), figure: run.figure, ...ruling }
   const task = tasks.find(({ key }) => key === run.testOf)
   const tried = triedBy(run, tests)
   const developer = tried?.developer
@@ -62,7 +67,7 @@ export const trialIn = (run: CircuitRun, runs: readonly CircuitRun[], tasks: rea
   const tag = tried ? undefined : result ?? (isOpen(run) ? { kind: 'trying' } as const : undefined)
   const alone = tag && { tester: run, tag, ...(run.testRound === undefined ? {} : { round: run.testRound }) }
   const title = task?.title ?? developer?.title
-  return { figure: (developer ?? task)?.figure ?? NOBODY, ...(result ? { result } : {}), ...(alone ? { rounds: [alone], own: alone } : { rounds, ...(own ? { own } : {}) }),
+  return { figure: (developer ?? task)?.figure ?? NOBODY, ...ruling, ...(result ? { result } : {}), ...(alone ? { rounds: [alone], own: alone } : { rounds, ...(own ? { own } : {}) }),
     ...(title === undefined ? {} : { tried: { title, letter: letters.get(run.testWorker ?? '') ?? '', ...(developer ? { run: developer } : {}) } }) }
 }
 
@@ -195,10 +200,15 @@ const drawTalk = ({ rounds: all, own, figure: developer }: TrialFacts, now: numb
   return { body, bottom: y - BUBBLE_GAP, zones }
 }
 
-/** What a worker and its testers said to each other, under the work it tries in a tester's own card. Null where there is neither. */
+/** What a worker and its testers said to each other, under the work it tries in a tester's own card, and what was decided of it. Null
+ * where there is none of them. */
 export const drawTrial = ({ now, trial }: { now: number; trial: TrialFacts }, look: Look, W: number, above: number): TrialSection | null => {
   const tried = trial.tried ? drawTried(trial.tried, { W, above }, look.words.trial) : null
-  if (!trial.rounds.length) return tried
-  const talk = drawTalk(trial, now, { W, above: tried?.bottom ?? above }, look)
-  return { body: (tried?.body ?? '') + talk.body, bottom: talk.bottom, zones: [...(tried?.zones ?? []), ...talk.zones] }
+  const under = tried?.bottom ?? above
+  const talk = trial.rounds.length ? drawTalk(trial, now, { W, above: under }, look)
+    : trial.ruling ? { body: text(PAD, under + 24, look.words.trial.conversation, HEADING), bottom: under + 24, zones: [] } : null
+  const ruled = trial.ruling && talk ? drawRuling(trial.ruling, { W, above: talk.bottom + BUBBLE_GAP }, look.words) : null
+  const parts = [tried, talk, ruled].filter(part => part !== null)
+  const bottom = parts.at(-1)?.bottom
+  return bottom === undefined ? null : { body: parts.map(part => part.body).join(''), bottom, zones: parts.flatMap(part => part.zones) }
 }

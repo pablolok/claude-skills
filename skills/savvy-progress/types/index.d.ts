@@ -238,6 +238,13 @@ export type TrialOutcome = { lostKeyLines?: number } & (
   | { kind: 'noVerdict'; why: 'stopped' | 'failed' | 'late' | 'lost' | 'noLine' | 'noPieces' | 'noRounds' | 'notStarted' | 'changedSince' | 'keyUnreadable' | 'keyNotUnderstood'; said?: string
     /** No tester started for it: one of the same round was set aside before. */
     isUnstarted?: true })
+/** A PNG file that shows a task's result. `modifiedAt`: when the file had last changed as the ruling was given. */
+export type RulingPicture = { file: string; says?: string; modifiedAt?: number }
+/** What the orchestrator decided of a task that had a tester. `redone`: another task does it with another method, whose title is
+ * `by`. `waits`: left to the user. `left`: what is still wrong. `lapsedFrom`: the task has changed since, and the ruling counts no
+ * more; it is the start of the run that changed it, and those before it still have the ruling. */
+export type Ruling = { outcome: 'redone' | 'kept' | 'waits' | 'approved'; why: string; left?: string; by?: string; pictures?: RulingPicture[]; at: number; lapsedFrom?: number }
+export type TaskRuling = Ruling & { title: string }
 /** Work that a worker left running in the background. `command`: the shell command it is, cut short; another agent has none.
  * `isHarmless`: it surely changes nothing, as the task's check. */
 export type OpenWork = { id: string; command?: string; isHarmless?: true }
@@ -470,13 +477,16 @@ export type UsageReadings = {
 /**
  * What the panel shows in place of its list or circuit. `at` is when it was opened, 0 for one that was gone back to, which
  * does not come in again. `origin` is the middle of the pressed chip on its drawing. `via` are the cards that led to
- * this one, the last the nearest; absent for none, and in what an earlier version saved.
+ * this one, the last the nearest; absent for none, and in what an earlier version saved. `pictures` are those of the ruling on the
+ * task of `card`, which they were opened from.
  */
 /** A worker's run, by its start; with none, the one the worker is at, or its last. */
 export type CardRun = { worker: string; startedAt?: number }
+export type OpenedCard = CardRun & { kind: 'worker'; from: null | 'gantt'; via?: CardRun[]; at: number; origin?: { x: number; y: number } }
 export type Opened =
   | { kind: 'gantt'; at: number }
-  | CardRun & { kind: 'worker'; from: null | 'gantt'; via?: CardRun[]; at: number; origin?: { x: number; y: number } }
+  | OpenedCard
+  | { kind: 'pictures'; card: OpenedCard; at: number }
 
 /** The card's worker trail, the last backlog reading, and how long each tier's tasks took: this flow's apart from the others'.
  * `sizeDurations` are the same tasks by size, those that had one. */
@@ -493,6 +503,8 @@ export type PaneView = {
   plan?: PlannedTask[]
   /** Absent as above. */
   course?: FlowCourse
+  /** Absent as above. */
+  rulings?: TaskRuling[]
   /** Absent as above. */
   lead?: Lead | null
   now: number
@@ -534,6 +546,9 @@ declare module 'claude-code' {
       plan: PlannedTask[]
       /** The flow's rounds and its end. It outlives the flow as `plan` does: what runs after the end is told apart by it. */
       course: FlowCourse
+      /** What was decided of the tasks with a tester, one for each, the last given last. It goes with the flow's tasks, when another
+       * flow clears the board, and not with a row or with a place in the plan, which a task can lose before. */
+      rulings: TaskRuling[]
       /** The circuit's lines the user opened or closed, the last pressed last; the others are open or not by themselves. Gone with the flow's rounds. */
       linePresses: LinePress[]
       /** The phase whose popup is open in the Gantt; null for none. */

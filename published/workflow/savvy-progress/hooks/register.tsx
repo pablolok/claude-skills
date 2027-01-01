@@ -1,13 +1,13 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, CommandRunInput, EngineInterface, Register, SessionMessage, SessionRateLimit, ToolCallResult } from 'claude-code'
 
-import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CardRun, CodexStatus, CodexTokens, EntryLog, EntryPanel, Flow, FlowCourse, KeptRates, Lead, LedgerReading, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PhasePress, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanRates, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RecordedTask, Reminders, Runs, Size, TesterAnswer, TesterRun, Trail, TrialOutcome, UsageReadings, WindowHistory, RunStep } from '../types'
+import type { AgentRun, BudgetPolicy, FiveHourCap, GateRefusal, BudgetSummary, CardRun, CodexStatus, CodexTokens, EntryLog, EntryPanel, Flow, FlowCourse, KeptRates, Lead, LedgerReading, LinePress, ModelHints, Opened, OpenedData, PaneView, Panel, PanelView, PastRun, Phase, PhasePress, PlannedTask, PlanFamily, PlanHistory, PlanProjection, PlanRates, PlanUsage, PlanWindow, PlanWindowKey, Recorded, RecordedTask, Reminders, Runs, Size, TaskRuling, TesterAnswer, TesterRun, Trail, TrialOutcome, UsageReadings, WindowHistory, RunStep } from '../types'
 import { boardOf, circuit, isDrawable } from './circuit'
 import { CARD_WORDS, workerCard } from './card'
 import type { WorkerCard } from './card'
 import { changesOf, endedIn, mayChange, openedWork, withEnded, withOpen, withPossible } from './changes'
 import { isChange, isCheckRun, startFailure } from './check'
-import { backFrom, cardFrom } from './opened'
+import { backFrom, cardFrom, picturesFrom } from './opened'
 import { observedShellOutcome } from './outcome'
 import { EMPTY_TRAIL, began, ended, flowDurations, isCounted, recordedAfter, relayActionFrom, relayed, runsFrom, withSample } from './record'
 import type { EndedRun, Token } from './record'
@@ -35,6 +35,11 @@ import { LINE_H, LINE_WORDS, lineMarkup, linesOf, withPress } from './round-line
 import type { FlowLine, FlowLines } from './round-lines'
 import { NO_COURSE, courseAfter, isOutsideFlow, roundOfTask, roundsOf } from './rounds'
 import type { CourseCall } from './rounds'
+import { leftOutLine, picturesSeen, picturesShown } from './ruling-pictures'
+import { lapsedBy, overtakenLine, ruledBy, rulingOf, RULINGS_SCHEMA, waitsLine, withRulings } from './ruling'
+import type { RulingCall } from './ruling'
+import { openingOf, pictureShelf, ruledTaskOf, rulingView } from './ruling-view'
+import { RULED_WORDS } from './ruling-words'
 import { entriesOf, entryCost, followed, isSameEntry, settled, workTime } from './spent'
 import type { EntryReading } from './spent'
 import { isSilent, isTold, noticeOf, silenceOf, STILL_AFTER_MS, withCodexSigns, withoutNotices, withSign, workersLine } from './silence'
@@ -49,7 +54,7 @@ import { isDisputing, isOwnLaunch, orphanTesters, outcomeToTell, refusalOf, repo
 import type { HandIn, TesterMode } from './tester'
 import { sharedStarts, triedReport } from './tester-run'
 import type { DuringHandIn, TesterPort } from './tester-run'
-import { FONT, fitText, fmtCost, textWidth, xml } from './text'
+import { FONT, fitText, fmtCost, norm, textWidth, xml } from './text'
 import { DRESSES, THEMES, THEME_CSS, THEME_LABEL, THEME_LABEL_IT, costumeIn, themeOf, themeOn } from './themes'
 import type { Dress, Theme } from './themes'
 import { blank as blankSvg, GANTT_LABEL, gridOf } from './zones'
@@ -71,6 +76,7 @@ const past = atom({ plugin: 'savvy-progress', key: 'past' } as const, [])
 const lastPlan = atom({ plugin: 'savvy-progress', key: 'plan' } as const, [])
 const COURSE_STATE = { plugin: 'savvy-progress', key: 'course' } as const
 const course = atom(COURSE_STATE, NO_COURSE)
+const rulings = atom({ plugin: 'savvy-progress', key: 'rulings' } as const, [])
 const linePresses = atom({ plugin: 'savvy-progress', key: 'linePresses' } as const, [])
 const phasePress = atom({ plugin: 'savvy-progress', key: 'phasePress' } as const, null)
 const entryLog = atom({ plugin: 'savvy-progress', key: 'entry' } as const, null)
@@ -122,6 +128,7 @@ type ProgressInput = {
   round?: unknown
   entry?: unknown
   standing?: unknown
+  rulings?: unknown
 }
 
 // ---------------------------------------------------------------------------
@@ -604,10 +611,9 @@ async function openInPane($: EngineInterface, what: Opened, watcher: BacklogWatc
   if (what.kind === 'gantt') lookBacklog($, watcher, true)
 }
 
-// Back to where the press was.
-async function goBack($: EngineInterface, watcher: BacklogWatcher): Promise<void> {
-  const what = await read($, opened)
-  const back = backFrom(what)
+// Back to where the press was. `inPlace`: what the panel shows instead of what is open, whose run is gone.
+async function goBack($: EngineInterface, watcher: BacklogWatcher, inPlace?: Opened): Promise<void> {
+  const back = backFrom(inPlace ?? await read($, opened))
   if (back) return openInPane($, back, watcher)
   watcher.cancel()
   await remounted($)
@@ -657,7 +663,7 @@ async function showPanel($: EngineInterface, isForced = false, isCurrent: () => 
   const { cacheReadAt: _, statusMtimes: __, claudeCacheReadAt: ___, ...usage } = await read($, usageReadings)
   const rows = { agents: await read($, agents), past: await read($, past) }
   const what = await read($, opened)
-  const view: PaneView = { flow: await read($, flow), ...await standingShown($), ...rows, plan: await read($, lastPlan), course: await read($, course), lead: await read($, leadModel), now: hasPlans(usage) ? await $.clock.now() : await read($, now), models: shownModels(await read($, models)), usage,
+  const view: PaneView = { flow: await read($, flow), ...await standingShown($), ...rows, plan: await read($, lastPlan), course: await read($, course), rulings: await read($, rulings), lead: await read($, leadModel), now: hasPlans(usage) ? await $.clock.now() : await read($, now), models: shownModels(await read($, models)), usage,
     ...ratesShown(await read($, planRates), await $.clock.now()),
     ...(what ? { opened: { what, data: await openedData($, what, [...rows.past, ...rows.agents]) } } : {}) }
   const last = await read($, shown)
@@ -1642,8 +1648,6 @@ export const runModel = (a: AgentRun, withEffort = true, hints: ModelHints = EMP
   return withEffort && a.effort ? `${modelName(a.model)} · ${a.effort}` : modelName(a.model)
 }
 
-const norm = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
-
 // The unit is the one the value rounds to: 999_500 is 1.0M, not 1000k; 999.6 is 1k, not 1000.
 export const fmtTokens = (n: number): string => {
   if (Math.round(n) < 1e3) return `${Math.round(n)}`
@@ -2356,7 +2360,7 @@ const circuitRun = (a: PastRun, isLive: boolean, at: number, hints: ModelHints):
 const circuitWords = (): CircuitWords => {
   const s = tr()
   const { parked: _, workLeft: _w, ...words } = s.board
-  return { ...words, attempt: s.attempt, failed: s.failed, tester: TEST_TAG_WORDS[lang] }
+  return { ...words, attempt: s.attempt, failed: s.failed, tester: TEST_TAG_WORDS[lang], ruling: RULED_WORDS[lang] }
 }
 
 const leadName = (lead: Lead | null | undefined): string => (lead ? [modelName(lead.model), lead.effort].filter(Boolean).join(' · ') : '')
@@ -2368,7 +2372,12 @@ const circuitTasks = (view: PaneView): CircuitTask[] => boardTasks(view.plan, vi
 
 const circuitRuns = (view: PaneView, at: number): CircuitRun[] => {
   const hints = view.models ?? EMPTY_MODELS
-  return [...(view.past ?? []).map(a => circuitRun(a, false, at, hints)), ...view.agents.map(a => circuitRun(a, true, at, hints))]
+  const { rulings: kept = [] } = view
+  const tasks = kept.length ? circuitTasks(view) : []
+  return [...(view.past ?? []).map(a => circuitRun(a, false, at, hints)), ...view.agents.map(a => circuitRun(a, true, at, hints))].map(run => {
+    const ruled = rulingOf(run, tasks, kept)
+    return ruled ? { ...run, ruled } : run
+  })
 }
 
 // The lines of every view: the flow's rounds, and what ran outside it.
@@ -2466,7 +2475,7 @@ const circuitOf = (view: PaneView, W: number, at: number, moveAt: number, since:
 const isOpenedRun = ({ worker, startedAt }: CardRun, a: AgentRun): boolean => (a.agentId ?? a.id) === worker && (startedAt === undefined || a.startedAt === startedAt)
 
 // The card or the Gantt that is open, `W` wide; null when it cannot be drawn, and the view under it is.
-const openedOf = (what: Opened, data: OpenedData, view: PaneView, W: number, at: number, moveAt: number, pressed: { lines: LinePress[]; phase: PhasePress | null }): (GanttDrawing & Pick<WorkerCard, 'hover'> & Partial<Pick<WorkerCard, 'startedAt'>>) | null => {
+const openedOf = (what: Exclude<Opened, { kind: 'pictures' }>, data: OpenedData, view: PaneView, W: number, at: number, moveAt: number, pressed: { lines: LinePress[]; phase: PhasePress | null }): (GanttDrawing & Pick<WorkerCard, 'hover'> & Partial<Pick<WorkerCard, 'startedAt'>>) | null => {
   try {
     const usage = view.usage ?? EMPTY_USAGE
     const tasks = circuitTasks(view)
@@ -2942,7 +2951,8 @@ async function clearDone($: EngineInterface): Promise<void> {
   await update($, agents, list => clearFinished(list))
   await update($, past, rows => clearFinished(rows))
   await pruneTrails($)
-  const what = await read($, opened)
+  const shownNow = await read($, opened)
+  const what = shownNow?.kind === 'pictures' ? shownNow.card : shownNow
   if (what?.kind !== 'worker') return
   const isKept = [...await read($, agents), ...await read($, past)].some(a => !a.isCleared && isOpenedRun(what, a))
   if (!isKept) await update($, opened, () => null)
@@ -3363,9 +3373,35 @@ async function followStanding($: EngineInterface, asked: unknown, change: Parame
   await update($, reminders, held => afterProgress(held, change))
 }
 
-// A call that says only whether savvy flow is on: no flow opens or changes.
-const isStandingAlone = ({ standing: asked, title, total, done, phase, finished, tasks, clearFinished, round, entry }: ProgressInput): boolean =>
-  typeof asked === 'boolean' && [title, total, done, phase, finished, tasks, clearFinished, round, entry].every(value => value === undefined)
+// A call that says only whether savvy flow is on, or only gives rulings: no flow opens or changes.
+const PROGRESS_FIELDS: readonly (keyof ProgressInput)[] = ['title', 'total', 'done', 'phase', 'finished', 'tasks', 'clearFinished', 'round', 'entry', 'standing', 'rulings']
+const isAlone = (input: ProgressInput, field: keyof ProgressInput): boolean => PROGRESS_FIELDS.every(name => name === field || input[name] === undefined)
+
+const pictureFiles = ($: EngineInterface) => ({
+  stat: (path: string) => $.fs.stat(path),
+  head: async (path: string, length: number) => (await $.fs.read(path, { as: 'bytes', offset: 0, length })).base64,
+  whole: async (path: string) => (await $.fs.read(path, { as: 'bytes' })).base64,
+})
+
+// The rulings of a `progress` call with what its answer says of them, before anything of the call is applied; or why it is not.
+async function rulingsOf($: EngineInterface, call: RulingCall, open: Flow | null): Promise<{ deny: string } | { given: TaskRuling[]; lines: string[] }> {
+  const view: PaneView = { flow: open, now: 0, past: await read($, past),
+    // A report handed in ends the run, though its row may not say so yet.
+    agents: (await read($, agents)).map(a => (a.isHandedBack && a.status === 'running' ? { ...a, status: 'done' } : a)) }
+  const runs = circuitRuns(view, 0)
+  const ruled = ruledBy(call, { flow: open, board: await readTasks($), runs, kept: await read($, rulings) }, lang)
+  if ('refused' in ruled) return { deny: ruled.refused }
+  const at = await $.clock.now()
+  const files = pictureFiles($)
+  const given: TaskRuling[] = []
+  const lines: string[] = []
+  for (const { pictures: asked, ...ruling } of ruled.asked) {
+    const { pictures, leftOut } = asked === undefined ? { leftOut: [] } : await picturesShown(asked, files)
+    given.push({ ...ruling, ...(pictures ? { pictures } : {}), at })
+    lines.push(...leftOutLine(ruling.title, leftOut, lang))
+  }
+  return { given, lines }
+}
 
 export const register: Register = (on, options) => {
   // An observer failure must not turn a later hand-back into a refusal.
@@ -3381,6 +3417,9 @@ export const register: Register = (on, options) => {
   let width = { W: 0, since: 0 }
   let entering: { openedAt: number; whole: string; drawn: Actors } | undefined
   let hovering: HeldHover | undefined
+  const shelf = pictureShelf()
+  // A call that reads pictures meanwhile tells by it that its flow is no longer the one open.
+  let flowsOpened = 0
   const watcher = backlogWatcher()
   // A notice the session refused (a Stop stands) is tried again, but not at every tick.
   let tellFrom = 0
@@ -3423,6 +3462,7 @@ export const register: Register = (on, options) => {
         'Report /savvy-flow progress to the progress bar above the prompt and the agents panel. ' +
         'Call it after presenting the plan (title, total, tasks, phase "delegate"), each time a task is accepted (done), ' +
         'when switching phase or re-planning (tasks), and once at the end with finished: true. Fields left out keep their previous value. ' +
+        'A call that closes a task its tester did not pass is refused whole without its ruling (rulings). ' +
         'Returns a string: an ok: acknowledgement first, then a budget: line with compact JSON per family/window ' +
         '(used, resetsAt, projectedAtReset, exhaustsAt, pace, policy, verdict). ' +
         'A verdict of ask needs the user\'s decision before long work (the Agent tool refuses a costly tier of that family until it is recorded); over is accepted by full policy; ' +
@@ -3494,6 +3534,7 @@ export const register: Register = (on, options) => {
               required: ['title', 'tier'],
             },
           },
+          rulings: RULINGS_SCHEMA,
         },
       },
     })
@@ -3694,7 +3735,7 @@ export const register: Register = (on, options) => {
     const input = e as unknown as ProgressInput
     const prev = await read($, flow)
     const away = await read($, putAway)
-    if (isStandingAlone(input)) {
+    if (typeof input.standing === 'boolean' && isAlone(input, 'standing')) {
       await followStanding($, input.standing, { before: prev, after: prev, isNew: false })
       await showPanel($)
       return { result: [`ok: ${label(prev ?? blank(), runningOf(await read($, agents)))}`, await budgetLines($)].join('\n') }
@@ -3703,7 +3744,24 @@ export const register: Register = (on, options) => {
     // With savvy flow on the last flow stays under the bar, its course with it, until a call opens another.
     const isLeftClosed = isOn && staysClosed(prev, merge(prev, input, false), input)
     const isAnotherFlow = isNewFlow(prev, input) && input.title !== undefined && !isLeftClosed
-    const sent = cleanTasks(input.tasks) ?? []
+    const planned = cleanTasks(input.tasks)
+    const sent = planned ?? []
+    // The flow whose bar was put away goes on under its title, as far as the rulings go.
+    const opensFlow = isAnotherFlow && isNewFlow(prev ?? away, input)
+    const flowsBefore = flowsOpened
+    const ruled = await rulingsOf($, { rulings: input.rulings, sent: planned, isFinished: input.finished === true, opensFlow }, prev ?? away)
+    if ('deny' in ruled) return ruled
+    const keepRulings = async (): Promise<string[]> => {
+      if (opensFlow) flowsOpened += 1
+      else if (flowsOpened !== flowsBefore) return overtakenLine(ruled.given, lang)
+      if (opensFlow || ruled.given.length) await update($, rulings, kept => withRulings(opensFlow ? [] : kept, ruled.given))
+      return [...ruled.lines, ...(input.rulings !== undefined || input.finished === true ? waitsLine(await read($, rulings), lang) : [])]
+    }
+    if (input.rulings !== undefined && isAlone(input, 'rulings')) {
+      const rulingLines = await keepRulings()
+      await showPanel($)
+      return { result: [`ok: ${label(prev ?? blank(), runningOf(await read($, agents)))}`, await budgetLines($), ...rulingLines].join('\n') }
+    }
     const rows = [...await read($, agents), ...await read($, past)]
     const log = await read($, entryLog)
     await followSpend($, 0)
@@ -3721,6 +3779,7 @@ export const register: Register = (on, options) => {
     const { step, previous, started } = await advanceCourse($, {
       round: isLeftClosed ? undefined : input.round, at: await $.clock.now(), isNewFlow: isAnotherFlow, isFinished: input.finished === true,
     }, sent)
+    const rulingLines = await keepRulings()
     let moved: MovedTask[] = []
     // Keep the writes together so overlapping calls apply the course to the flow and the board plan.
     if (step.isAfresh) {
@@ -3760,7 +3819,7 @@ export const register: Register = (on, options) => {
     const card = input.tasks ? routingCard(next) : undefined
     const roundLine = step.fullRound ? tr().roundFull(step.fullRound.number, step.fullRound.accepted) : moved.length ? tr().movedTasks(moved) : undefined
     const testerLine = input.tasks && testerMode !== 'auto' ? [`tester: ${testerMode}`] : []
-    return { result: [`ok: ${label(next ?? merge(prev, input, step.opensRound), runningOf(await read($, agents)))}`, await budgetLines($), ...spent, ...testerLine, ...(roundLine ? [roundLine] : []), ...(card ? [card] : [])].join('\n') }
+    return { result: [`ok: ${label(next ?? merge(prev, input, step.opensRound), runningOf(await read($, agents)))}`, await budgetLines($), ...spent, ...rulingLines, ...testerLine, ...(roundLine ? [roundLine] : []), ...(card ? [card] : [])].join('\n') }
   })
 
   // A worker's own progress: the call runs in the worker's loop, so agentId names it.
@@ -3942,7 +4001,16 @@ export const register: Register = (on, options) => {
         await update($, agents, list => list.map(a => (a.agentId === agentId && norm(a.description) === norm(taskTitle) ? then(a) : a)))
       } catch { /* Recording must never affect the tool. */ }
     }
+    const lapse = async (hasChanged: boolean): Promise<void> => {
+      try {
+        const kept = await read($, rulings)
+        if (lapsedBy(kept, { title: taskTitle, startedAt: taskStartedAt }, hasChanged) === kept) return
+        await update($, rulings, now => lapsedBy(now, { title: taskTitle, startedAt: taskStartedAt }, hasChanged))
+      } catch { /* Recording must never affect the tool. */ }
+    }
     if (isPossible) await onTask(withPossible)
+    // Nobody tells what one without a tester changes: a later run of its task is enough.
+    if (isPossible || !isTried) await lapse(isPossible)
     let changesAtStart: number | undefined
     try {
       const input = e as unknown as Record<string, unknown>
@@ -3987,7 +4055,10 @@ export const register: Register = (on, options) => {
       }
       return result
     } finally {
-      if (isPossible) await onTask(withPossible)
+      if (isPossible) {
+        await onTask(withPossible)
+        await lapse(true)
+      }
       if (token) {
         try {
           const at = await $.clock.now()
@@ -4444,7 +4515,7 @@ export const register: Register = (on, options) => {
     // started and not refreshed since, or held by the picker): the live values then.
     const copy = await read($, shown)
     const isBehind = copy !== null && (await read($, runningIds)).some(id => !copy.agents.some(a => a.id === id && a.status === 'running'))
-    const view: PaneView = copy && !isBehind ? copy : { flow: await read($, flow), ...await standingShown($), agents: await read($, agents), past: await read($, past), plan: await read($, lastPlan), course: await read($, course), lead: await read($, leadModel), now: await $.clock.now(), models: await read($, models), usage: await read($, usageReadings), ...ratesShown(await read($, planRates), await $.clock.now()) }
+    const view: PaneView = copy && !isBehind ? copy : { flow: await read($, flow), ...await standingShown($), agents: await read($, agents), past: await read($, past), plan: await read($, lastPlan), course: await read($, course), rulings: await read($, rulings), lead: await read($, leadModel), now: await $.clock.now(), models: await read($, models), usage: await read($, usageReadings), ...ratesShown(await read($, planRates), await $.clock.now()) }
     const hints = view.models ?? EMPTY_MODELS
     const usage = view.usage ?? EMPTY_USAGE
     const history = view.past ?? []
@@ -4550,6 +4621,11 @@ export const register: Register = (on, options) => {
       const alt = [title ? `${title}: ${summaryOf(costs.said)}` : '', ...standingLines(), title ? '' : summaryOf(costs.said)].filter(Boolean).join('. ')
       const header = <Svg source={headerSvg(W, title, t, costs, at, usage, drawnLines)} alt={alt} width={W} height={headerHeight(title, W, usage, drawnLines)} />
       const openGantt = async () => openInPane($, { kind: 'gantt', at: await $.clock.now() }, watcher)
+      const held = await read($, opened)
+      const ruledTask = held?.kind === 'pictures' ? ruledTaskOf(held.card, circuitTasks(view), circuitRuns(view, at)) : undefined
+      // Pictures with no ruling any more give way to the card they were opened from.
+      const inPlace = held?.kind === 'pictures' && !ruledTask ? held.card : undefined
+      const backButton = <Button key="back" label={s.back} plain onPress={() => goBack($, watcher, inPlace)} />
       const ganttButton = <Button key="gantt" label={GANTT_LABEL} plain onPress={openGantt} />
       const openWorker = async (run: CardRun, here: Opened | null, origin?: { x: number; y: number }) =>
         openInPane($, { ...cardFrom(here, run), at: await $.clock.now(), ...(origin ? { origin } : {}) }, watcher)
@@ -4557,6 +4633,7 @@ export const register: Register = (on, options) => {
         switch (zone.opens) {
           case 'gantt': return openGantt()
           case 'worker': return openWorker(zone, here, { x: zone.x + zone.w / 2, y: zone.y + zone.h / 2 })
+          case 'pictures': return here?.kind === 'worker' ? $.clock.now().then(now => openInPane($, { ...picturesFrom(here), at: now }, watcher)) : undefined
           case 'line': return pressLine(zone.line, zone.isOpen)
           case 'phase': return update($, phasePress, () => (zone.isOpen ? zone.press : null))
           default: return zone satisfies never
@@ -4603,9 +4680,29 @@ export const register: Register = (on, options) => {
           )}
         </Box>
       )
-      const what = await read($, opened)
-      const held = view.opened
-      const inside = what && openedOf(what, held && JSON.stringify(held.what) === JSON.stringify(what) ? held.data : await openedData($, what, everyRun), view, W, at, clockAt, { lines: presses, phase: await read($, phasePress) })
+      if (held && ruledTask) {
+        const { pictures = [] } = ruledTask.facts.ruling
+        const seen = await shelf.seenIn(openingOf(held.at, pictures), () => picturesSeen(pictures, pictureFiles($)))
+        const shownView = rulingView(ruledTask, seen, W, RULED_WORDS[lang], lang)
+        const Image = 'Image' in ui ? ui.Image : undefined
+        return (
+          <Box flexDirection="column" gap={1}>
+            {header}
+            {controls({ first: backButton })}
+            <Svg key="ruling" source={shownView.head.source} alt={shownView.head.alt} width={W} height={shownView.head.height} />
+            {shownView.pictures.map(({ png, alt: says, columns, rows, caption }, i) => (
+              <Box key={`picture-${i}`} flexDirection="column">
+                {png !== undefined && (Image ? <Image key={`picture-${i}`} source={{ png }} columns={columns} rows={rows} alt={says} /> : <Text dimColor>{says}</Text>)}
+                <Svg key={`says-${i}`} source={caption.source} alt={caption.alt} width={W} height={caption.height} />
+              </Box>
+            ))}
+          </Box>
+        )
+      }
+      shelf.clear()
+      const what = inPlace ?? held
+      const copied = view.opened
+      const inside = what && what.kind !== 'pictures' && openedOf(what, copied && JSON.stringify(copied.what) === JSON.stringify(what) ? copied.data : await openedData($, what, everyRun), view, W, at, clockAt, { lines: presses, phase: await read($, phasePress) })
       if (what && inside) {
         // Replaced during the entrance, what moves goes on from there. Past it the entrance leaves the source, so that a
         // panel the host puts on the screen again does not play it again.
@@ -4616,7 +4713,7 @@ export const register: Register = (on, options) => {
         return (
           <Box flexDirection="column">
             {header}
-            {controls({ first: <Button key="back" label={s.back} plain onPress={() => goBack($, watcher)} /> })}
+            {controls({ first: backButton })}
             {layers({ ...inside, hover: hovering?.hover }, gone < ENTRANCE_MS ? entering.drawn : inside.actorsAt(gone), { ...what, ...(inside.startedAt === undefined ? {} : { startedAt: inside.startedAt }) })}
           </Box>
         )

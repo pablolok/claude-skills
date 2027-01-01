@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.16.0] - 2027-01-01
+- A task not passed, or not trusted, by its tester is closed by a ruling: redone by another method first, kept only with a proof that the tester is wrong, otherwise left to the user while the other work goes on; work judged by eye carries its last pictures
+
+
 ## [2.15.2] - 2027-01-01
 - A tester's high is mended or told to the user, never lowered in silence; known pieces are made like the new ones; testers run short scripts from standard input
 

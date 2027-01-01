@@ -1,7 +1,5 @@
 // The way through the cards: what a press opens, and what Back returns to.
-import type { CardRun, Opened } from '../types'
-
-type OpenedCard = Extract<Opened, { kind: 'worker' }>
+import type { CardRun, Opened, OpenedCard } from '../types'
 
 const runOf = ({ worker, startedAt }: CardRun): CardRun => ({ worker, ...(startedAt === undefined ? {} : { startedAt }) })
 
@@ -16,8 +14,12 @@ export const cardFrom = (here: Opened | null, pressed: CardRun): Omit<OpenedCard
   return { ...card, from: here.from, ...(via.length ? { via } : {}) }
 }
 
+/** The pictures of what was decided of the task of a card. */
+export const picturesFrom = ({ origin: _, ...card }: OpenedCard): Omit<Extract<Opened, { kind: 'pictures' }>, 'at'> => ({ kind: 'pictures', card: { ...card, at: 0 } })
+
 /** What Back returns to; null for the list or the circuit. */
 export const backFrom = (here: Opened | null): Opened | null => {
+  if (here?.kind === 'pictures') return here.card
   if (here?.kind !== 'worker') return null
   const { from, via = [] } = here
   const last = via.at(-1)

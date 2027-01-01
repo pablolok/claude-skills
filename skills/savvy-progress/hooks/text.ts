@@ -1,4 +1,4 @@
-// Text in the panel's drawings: the font, its rough measure, the escaping, money and shares.
+// Text in the panel's drawings: the font, its rough measure, the escaping, money and shares; and the key of a title.
 
 export const FONT = "-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',sans-serif"
 
@@ -7,6 +7,9 @@ const NOT_XML = /[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu
 
 export const xml = (s: string): string =>
   s.replace(NOT_XML, '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c)
+
+/** What a title is matched by: a run's, a task's, a ruling's. */
+export const norm = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 
 // Rough advance of system UI text, in em; good enough to size the title's slot.
 const charEm = (ch: string): number =>

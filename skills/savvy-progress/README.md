@@ -273,6 +273,22 @@ the mod needs.
   tester: the report says that there is no verdict, and why. Where only some lines are not understood the others
   are the key, and the report says how many were left out.
 
+  **The ruling.** A task whose tester did not pass it (defects after the last round or left open, a dispute, a tester not trusted, no
+  verdict) closes only with a word of the orchestrator on it. The `progress` call that would leave it out of `tasks`, or end the flow
+  with it still there, is refused whole until `rulings` says one of four: `redone`, another task does it with another method; `kept`,
+  accepted, with the proof that the tester is wrong; `waits`, left to the user while the rest goes on; `approved`, the user said yes, in
+  their words. It says why, what is still wrong and, with up to four PNG files, what the result looks like. A task that passed may have
+  one too. The last ruling of a task replaces the one before; they stay until another flow opens, and a flow whose bar was put away
+  goes on under its own title. A ruling is of the work it was given on: at the first call of a worker that may change something of the
+  task it counts no more, for good, and the task owes another if it does not pass. A worker woken only to answer leaves it. Where the
+  task has no tester, a later run that uses any tool ends it.
+
+  The tile under the chip then says what was decided, in its color, with the tester's own word after it: `kept` over `1 defect · round
+  3`. The conversation ends with the orchestrator's word, why and what is left, in the worker's card and in its testers'. A press on it
+  opens the pictures, large, each with its words under it, or for a task done again the card of the worker that does it. The pictures
+  are read from their files when they are opened: one that has changed since says so, one that is gone leaves its path. If the ruling
+  ends while they are open, the card is shown in their place. They are seen where the circuit is, on the desktop.
+
   `/savvy-tester <auto|off|always>` says which tasks get one, and alone it says the value: `auto`, those the plan names; `off`, none;
   `always`, the orchestrator is asked for one on every task that changes something (the panel cannot write a test brief itself).
 - **Routing card**: a `progress` call that sets `tasks` on an open flow answers, after the budget and estimates lines,
@@ -401,6 +417,14 @@ the mod needs.
   A task may name `tester`, the absolute path of its test brief: a fresh agent tries the work by that file alone at the hand-in
   (see Tester above). The answer to a call that sets tasks has the line `tester: off` or `tester: always` when the option is
   not `auto`.
+  `rulings` says what was decided of tasks that had a tester (see The ruling above): a list of
+  `{ title, outcome, why, left?, by?, pictures?: [{ file, says? }] }`, where `outcome` is `redone` (`by` is the title of the task that
+  does it), `kept`, `waits` or `approved`. It comes with the call that closes the task, or alone at any time. A ruling that lacks
+  something refuses the call; a picture that cannot be shown (not a PNG, a side over 4096 pixels, over 2 MiB in all for the ruling, a
+  relative path) is only left out, and the answer says which and why. A new ruling that names no `pictures` keeps those of the one
+  before, while that one still counts; `[]` takes them off. If another flow is opened while the files are read, the rulings are not
+  kept and the answer says so. A call with `rulings` or `finished: true` answers also with the
+  tasks that still wait for the user.
   A long flow works in rounds: `round` names the one its `tasks` belong to, without a number. A new name closes the round
   before and opens this one; the name under way, in any case and spacing, is the same round, and the name of a closed one
   opens another. The tasks a flow had before its first opening are round 1, with no name. A call that opens a round with
@@ -597,7 +621,7 @@ payload and timing are unconfirmed, and that transition order is a tested race s
 | `hooks/test-rounds.ts` | Who tried whose work and what came of each round, for the circuit and the cards. |
 | `hooks/card.ts`, `gantt.ts` | A worker's card and the plan over time, each with its tests beside it. |
 | `hooks/tester-section.ts` | The conversation of a worker and its testers in both their cards, and in a tester's own whose work it tries; its tests are in `tester-section.test.ts`. |
-| `hooks/opened.ts` | The way through the cards: what a press opens and what Back returns to; its tests are in `opened.test.ts`. |
+| `hooks/opened.ts` | The way through the cards and the pictures: what a press opens and what Back returns to; its tests are in `opened.test.ts`. |
 | `hooks/backlog.ts` | The pure reader for an entry, its linked phases, and what comes next in the register. |
 | `hooks/entry-board.ts` | The shared entry and `Spent` reading, and the Gantt's file checks. |
 | `hooks/phases.ts` | The phase stops and entry details drawn around the Gantt, with tests beside it. |
@@ -621,6 +645,11 @@ payload and timing are unconfirmed, and that transition order is a tested race s
 | `hooks/changes.ts` | Whether a worker may have changed something, which the tester goes by; its tests are in `changes.test.ts`. |
 | `hooks/tester.ts` | The tester's rules: how its answer and the key are read, what a hand-in does, and the words; its tests are in `tester.test.ts`. |
 | `hooks/tester-run.ts` | The wait for a tester, from the hand-in to what comes of it; its tests are in `tester-run.test.ts`. |
+| `hooks/ruling.ts` | What was decided of a task that had a tester: which calls are refused without it, how it is read and kept, the words; its tests, with the panel's own calls, are in `ruling.test.ts`. |
+| `hooks/ruling-words.ts` | The word and the color of each ruling in the drawings. |
+| `hooks/ruling-section.ts` | The orchestrator's word, last in the conversation of both cards; its tests are in `ruling-section.test.ts`. |
+| `hooks/ruling-view.ts` | The pictures of a ruling opened from a card: how large each is, what is written with them, the bytes of the open view; its tests are in `ruling-view.test.ts`. |
+| `hooks/ruling-pictures.ts` | Which pictures of a ruling can be shown, from the first bytes of their files, and those files looked at again; its tests are in `ruling-pictures.test.ts`. |
 | `hooks/crew.ts`, `forecast.ts` | Who worked on what, and when the rest should end. |
 | `hooks/egg.ts` | The shell a new worker arrives in on the circuit: an egg, or a tree ball at Christmas; its tests are in `egg.test.ts`. |
 | `hooks/text.ts` | Text in the drawings: the font, its rough measure, cutting to a width, escaping, and how costs and shares are written. |

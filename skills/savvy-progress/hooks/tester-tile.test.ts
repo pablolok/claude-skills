@@ -3,7 +3,10 @@ import { expect, test } from 'claude-code/testing'
 import { boardOf, circuit, layoutOf } from './circuit'
 import type { CircuitLook, CircuitRun, Layout } from './circuit'
 import { askedFor, AT, CIRCUIT_WORDS, done, face, labelsOf, laidOut, MIN, run, task, troubles } from './drawings.fixture'
+import type { Ruling } from '../types'
 import { figureCss, figureSvg } from './register'
+import type { Ruled } from './ruling'
+import { RULED_WORDS } from './ruling-words'
 import { TEST_TAG_WORDS } from './tester'
 import type { TrialTag } from './tester'
 
@@ -229,4 +232,78 @@ test('with reduced motion nothing of it moves, and no letter is left on the cord
   // Its own opacity, which only the movement lifts.
   expect(lettersIn(actors)).toHaveLength(1)
   expect(actors).toContain('<g class="sv-letter" opacity="0"')
+})
+
+// ---------------------------------------------------------------------------
+// With a ruling: what was decided, then what the tester said.
+
+type Outcome = Ruling['outcome']
+const ruledAs = (outcome: Outcome, redoneIn?: number): Ruled => ({ ruling: { title: 't', outcome, why: 'w', at: AT }, ...(redoneIn === undefined ? {} : { redoneIn }) })
+const RULED_LOOK = { redone: ['redone in 14', 'rifatto nel 14', '#a5bcb6'], kept: ['kept', 'tenuto', '#8fc4ff'], waits: ['waits for you', 'aspetta te', '#b79cff'], approved: ['approved by you', 'approvato da te', '#4fd69c'] } as const
+const ruledWordsIn = (lang: 'en' | 'it') => ({ ...wordsIn(lang), ruling: RULED_WORDS[lang] })
+const ruledLook = (lang: 'en' | 'it'): CircuitLook => ({ ...lookIn(lang), words: ruledWordsIn(lang) })
+/** The crossed flow with that ruling on every task tried: the one that passed and the one at the tester have it too. */
+const ruledCrossed = (ruled: Ruled | undefined, atWork: number, lang: 'en' | 'it' = 'en') => {
+  const board = crossed({ atWork, lang })
+  const runs = [...CROSSED.slice(0, 8).map((_, i) => {
+    const tag = TRIED.find(([n]) => n === i + 1)?.[1]
+    return run(`w${i + 1}`, `Task ${i + 1}`, { ...(i < atWork ? { startedAt: AT - 30 * MIN } : done(-30, -5)), ...(ruled ? { ruled } : {}),
+      ...(tag ? { trialTag: { tag, round: 2, ...(tag.kind === 'trying' ? { testerId: `t${i + 1}` } : {}) } } : {}) })
+  }), ...TRIED.map(([n, { kind }]) => testerOf(n, kind === 'trying' ? { state: 'running', endedAt: undefined } : {}))]
+  return ruled ? boardOf(CROSSED, runs, ruledWordsIn(lang)) : board
+}
+const VERDICTS = { en: ['not trusted', 'disputed', '12 defects', 'no verdict', 'defects'], it: ['non affidabile', 'contestato', '12 difetti', 'nessun esito', 'difetti'] }
+const VERDICT_COLOR = { 'not trusted': '#b3b9c4', 'no verdict': '#b3b9c4', 'non affidabile': '#b3b9c4', 'nessun esito': '#b3b9c4' } as Record<string, string>
+
+for (const [rows, atWork] of FLOWS) for (const W of [240, 430, 900]) for (const outcome of Object.keys(RULED_LOOK) as Outcome[]) {
+  const [en, it, color] = RULED_LOOK[outcome]
+  for (const lang of ['en', 'it'] as const) test(`with ${rows}, a tile ${outcome} says both words whole at ${W} in ${lang}, each in its color, inside itself`, () => {
+    const board = ruledCrossed(ruledAs(outcome, outcome === 'redone' ? 14 : undefined), atWork, lang)
+    const { tiles } = layoutOf(board, W, false)
+    const drawn = tilesIn(circuit(board, W, ruledLook(lang), STILL)!.source)
+    const told = [...tiles.values()].flatMap((tile, i) => (tile.ruled ? [{ tile, source: drawn[i]! }] : []))
+    const round = lang === 'en' ? 'round 2' : 'giro 2'
+    // The verdict, with the round where it has room.
+    expect(told.map(({ source }) => labelsOf(source)[1]!.text.replace(` · ${round}`, '')).sort()).toEqual([...VERDICTS[lang]].sort())
+    for (const { tile: { x, y, w, h }, source } of told) {
+      const labels = labelsOf(source)
+      expect(labels).toHaveLength(2)
+      expect(labels[0]).toMatchObject({ text: lang === 'en' ? en : it, fill: color })
+      expect(labels[1]!.fill).toBe(VERDICT_COLOR[labels[1]!.text.replace(` · ${round}`, '')] ?? DISPUTED)
+      expect(source).toContain(`stroke="${color}"`)
+      expect(troubles(source, W)).toEqual([])
+      expect(labels.filter(l => l.x < x || l.r > x + w || l.top < y || l.bottom > y + h)).toEqual([])
+    }
+  })
+
+  test(`with ${rows} ${outcome} at ${W}, no wire goes under a tile or its cord, and no tile lies over a chip or another`, () => {
+    const layout = layoutOf(ruledCrossed(ruledAs(outcome, 14), atWork, 'it'), W, false)
+    const hanging = hangingAreas(layout)
+    expect([hanging.length, layout.wires.length]).toEqual([7, 26])
+    expect(layout.wires.filter(wire => paintOf(wire).some(paint => hanging.some(area => isOver(paint, area))))).toEqual([])
+    const chips = [...layout.boxes.values()]
+    expect(hanging.filter((area, i) => chips.some(chip => isOver(area, chip)) || hanging.slice(i + 1).some(other => isOver(area, other)))).toEqual([])
+    for (const { y, h, top } of layout.tiles.values()) expect(layout.gutters.filter(gutter => gutter > top && gutter < y + h)).toEqual([])
+  })
+}
+
+test('a ruling leaves the tile of a pass, and of a tester still at it, as it was', () => {
+  for (const W of [240, 430, 900]) for (const atWork of [0, 8]) {
+    const tileFor = (ruled: Ruled | undefined, word: string) => tilesIn(circuit(ruledCrossed(ruled, atWork), W, ruledLook('en'), STILL)!.source).find(tile => tile.includes(`>${word}<`))!
+      // Where it is depends on the tiles over it.
+      .replace(/ y="[\d.]+"/g, '').replace(/translate\([^)]*\)/g, '').replace(/ cy="[\d.]+"/g, '').replace(/ d="[^"]*"/g, '')
+    for (const word of ['passed', 'trying']) expect(tileFor(ruledAs('kept'), word)).toBe(tileFor(undefined, word))
+  }
+})
+
+test('what the tile opens is called by both words, and so is a tile with no tester to open', () => {
+  const labelOf = (testerId?: string) => {
+    const developer = run('w1', 'Orders', { ...done(-30, -5), ruled: ruledAs('kept'), trialTag: { tag: { kind: 'defects', highCount: 2 }, round: 3, ...(testerId ? { testerId } : {}) } })
+    const board = boardOf([task('Orders')], [developer, ...(testerId ? [testerOf(1, { worker: testerId, key: 'tester orders', testOf: 'orders', testRound: 3 })] : [])], ruledWordsIn('en'))
+    const { zones } = circuit(board, 430, ruledLook('en'), STILL)!
+    return zones.find(z => z.key.startsWith('tester:'))!
+  }
+  expect(labelOf('t1')).toMatchObject({ label: 'Tester: kept, 2 defects, round 3', opens: 'worker', worker: 't1' })
+  expect(labelOf()).toMatchObject({ opens: 'worker', worker: 'w1' })
+  expect(labelOf().label).toMatch(/Orders.*, kept, 2 defects, round 3$/)
 })

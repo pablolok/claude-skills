@@ -130,6 +130,12 @@ export const layStats = (stats: readonly Stat[], { x, right, y, colW }: StatBox)
   return { isListed, hasRoomFor: value => steadyWidth(value, LISTED_VALUE) <= most, markup: rows.join('') }
 }
 
+/** The first of `sizes`, the largest first, at which `s` has room; the last where it has none. */
+export const sizeIn = (s: string, room: number, sizes: readonly number[], face: Face = {}): number => sizes.find(size => widthOf(s, { ...face, size }) <= room) ?? sizes.at(-1) ?? TEXT_PX
+
+/** Words that may have come with breaks of their own. */
+export const flat = (s: string): string => s.replace(/\s+/g, ' ').trim()
+
 /** `s` over at most `most` lines, broken at spaces where there are any; the last one is cut. */
 export const wrapped = (s: string, room: number, most: number, face: Face = {}): string[] => {
   const fits = (part: string): boolean => widthOf(part, face) <= room
